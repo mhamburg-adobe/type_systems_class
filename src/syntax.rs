@@ -45,10 +45,11 @@ pub struct TypeParam {
 #[derive(Debug, Clone)]
 pub enum TypeKind {
     Base,
-    Func(Rc<TypeKindFunc>),
+    Func(Box<TypeKindFunc>),
+    Parens(Box<TypeKind>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TypeKindFunc {
     type_kind_arg: TypeKind,
     type_kind_result: TypeKind,
@@ -59,25 +60,19 @@ impl TypeKind {
         TypeKind::Base
     }
     pub fn func(arg: Self, result: Self) -> Self {
-        TypeKind::Func(Rc::new(TypeKindFunc {
+        TypeKind::Func(Box::new(TypeKindFunc {
             type_kind_arg: arg,
             type_kind_result: result,
         }))
+    }
+    pub fn parens(sub_kind: Self) -> Self {
+        TypeKind::Parens(Box::new(sub_kind))
     }
 }
 
 #[derive(Debug)]
 pub enum TypeDef {
     Opaque,
-}
-
-impl TypeKind {
-    pub fn make_func(type_kind_arg: TypeKind, type_kind_result: TypeKind) -> Self {
-        Self::Func(Rc::new(TypeKindFunc {
-            type_kind_arg,
-            type_kind_result,
-        }))
-    }
 }
 
 impl Statement {

@@ -118,7 +118,7 @@ fn parse_type_kind<'a>(tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Error<'a>>
             advance(&mut remaining);
             let sub_kind = parse_type_kind(&mut remaining)?;
             let _ = require_token(&mut remaining, TkRightParen)?;
-            sub_kind
+            TypeKind::parens(sub_kind)
         }
         (TkEOF, _) => return Err(Error::UnexpectedEndOfFileParsingTypeKind),
         _ => return Err(Error::UnexpectedTokenParsingTypeKind(remaining)),

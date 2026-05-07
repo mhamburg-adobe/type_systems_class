@@ -8,6 +8,6 @@ fn main() {
     let tokenizer_result = tokenizer::scan_tokens(TEST_TEXT, &mut tokens);
     println!("Tokenizer Result: {:#?}", tokenizer_result);
     println!("Tokens: {:#?}", tokens);
-    let parser_result = parser::parse_doc(&tokens);
+    let parser_result = parser::parse_doc(&tokens[..]);
     println!("Parser Result: {:#?}", parser_result);
 }

@@ -42,7 +42,7 @@ pub struct TypeParam {
     param_kind: Option<TypeKind>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum TypeKind {
     Base,
     Func(Rc<TypeKindFunc>),
@@ -52,6 +52,18 @@ pub enum TypeKind {
 pub struct TypeKindFunc {
     type_kind_arg: TypeKind,
     type_kind_result: TypeKind,
+}
+
+impl TypeKind {
+    pub fn base() -> Self {
+        TypeKind::Base
+    }
+    pub fn func(arg: Self, result: Self) -> Self {
+        TypeKind::Func(Rc::new(TypeKindFunc {
+            type_kind_arg: arg,
+            type_kind_result: result,
+        }))
+    }
 }
 
 #[derive(Debug)]

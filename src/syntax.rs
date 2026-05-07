@@ -4,7 +4,7 @@ use std::rc::Rc;
 pub struct Name(Rc<str>);
 
 impl Name {
-    fn make(text: &str) -> Self {
+    pub fn new(text: &str) -> Self {
         Self(text.into())
     }
 }
@@ -69,7 +69,7 @@ impl TypeKind {
 }
 
 impl Statement {
-    pub fn make_opaque(type_name: Name, kind: TypeKind) -> Result<Self, Error> {
+    pub fn make_opaque_type_decl(type_name: Name, kind: TypeKind) -> Result<Self, Error> {
         Ok(Self::TypeDecl {
             type_name,
             params: None,

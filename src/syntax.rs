@@ -1,0 +1,80 @@
+use std::rc::Rc;
+
+#[derive(Clone, Debug)]
+pub struct Name(Rc<str>);
+
+impl Name {
+    fn make(text: &str) -> Self {
+        Self(text.into())
+    }
+}
+
+/* Errors manipulating syntax elements. Generally sanity check errors. */
+
+#[derive(Debug)]
+pub enum Error {
+    NotYetImplemented,
+}
+
+/* At the outer level we are going to parse into a document. It will consist of a sequence
+of statements. */
+
+#[derive(Debug)]
+pub struct Doc {
+    pub statements: Vec<Statement>,
+}
+
+/* Statements are either type declarations or value declarations. */
+
+#[derive(Debug)]
+pub enum Statement {
+    TypeDecl {
+        type_name: Name,
+        params: Option<Vec<TypeParam>>,
+        kind: TypeKind,
+        def: TypeDef,
+    },
+}
+
+#[derive(Debug)]
+pub struct TypeParam {
+    param_name: Name,
+    param_kind: Option<TypeKind>,
+}
+
+#[derive(Debug)]
+pub enum TypeKind {
+    Base,
+    Func(Rc<TypeKindFunc>),
+}
+
+#[derive(Debug)]
+pub struct TypeKindFunc {
+    type_kind_arg: TypeKind,
+    type_kind_result: TypeKind,
+}
+
+#[derive(Debug)]
+pub enum TypeDef {
+    Opaque,
+}
+
+impl TypeKind {
+    pub fn make_func(type_kind_arg: TypeKind, type_kind_result: TypeKind) -> Self {
+        Self::Func(Rc::new(TypeKindFunc {
+            type_kind_arg,
+            type_kind_result,
+        }))
+    }
+}
+
+impl Statement {
+    pub fn make_opaque(type_name: Name, kind: TypeKind) -> Result<Self, Error> {
+        Ok(Self::TypeDecl {
+            type_name,
+            params: None,
+            kind,
+            def: TypeDef::Opaque,
+        })
+    }
+}

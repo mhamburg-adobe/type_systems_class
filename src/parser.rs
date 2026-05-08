@@ -126,6 +126,12 @@ fn parse_type_kind<'a>(tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Error<'a>>
 
     // If we have a light arrow, then we need to parse the result and build a function.
 
+    /* Note: It is tempting to instead build this with a loop but but the function
+    arrow is right-associative and a loop-based approach would require building a
+    stack and then popping values back off of it to construct the eventual result.
+    That stack would require less space than recursion, but it would be space on the
+    heap which would carry with it costs in allocation and deallocation.  */
+
     if match_token(&mut remaining, TkLightArrow).is_some() {
         let result_type_kind = parse_type_kind(&mut remaining)?;
         *tokens = remaining;

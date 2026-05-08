@@ -1,9 +1,10 @@
 use crate::syntax;
-use crate::tokenizer::Token;
+use crate::tokenizer;
 use Token::*;
 use syntax::{Doc, Name, Statement, TypeKind};
+use tokenizer::{Token, TokenData};
 
-pub type TokenSeq<'a> = &'a [(Token, &'a str)];
+pub type TokenSeq<'a> = &'a [TokenData<'a>];
 
 #[derive(Debug)]
 pub enum Error<'a> {
@@ -26,13 +27,15 @@ fn advance<'a>(seq: &mut TokenSeq<'a>) {
 
 /* Check for the next token if any. Generates EOF if out of tokens. */
 
-static END_OF_FILE_TOKEN: (Token, &str) = (TkEOF, "");
-
-fn peek_token<'a>(tokens: TokenSeq<'a>) -> &'a (Token, &'a str) {
+fn peek_token_data<'a>(tokens: TokenSeq<'a>) -> &'a TokenData<'a> {
     match tokens.first() {
-        None => &END_OF_FILE_TOKEN,
-        Some(token_and_string) => token_and_string,
+        None => &tokenizer::TOKEN_DATA_END_OF_FILE,
+        Some(token_data) => token_data,
     }
+}
+
+fn peek_token(tokens: TokenSeq<'_>) -> Token {
+    peek_token_data(tokens).token
 }
 
 /* Require that the next token be the supplied token and consume it if successful. */
@@ -40,21 +43,21 @@ fn peek_token<'a>(tokens: TokenSeq<'a>) -> &'a (Token, &'a str) {
 fn require_token<'a>(
     tokens: &mut TokenSeq<'a>,
     required_token: Token,
-) -> Result<&'a str, Error<'a>> {
-    let (peeked_token, peeked_text) = peek_token(tokens);
-    if *peeked_token == required_token {
+) -> Result<&'a TokenData<'a>, Error<'a>> {
+    let peeked_token_data = peek_token_data(tokens);
+    if peeked_token_data.token == required_token {
         advance(tokens);
-        Ok(peeked_text)
+        Ok(peeked_token_data)
     } else {
         Err(Error::UnexpectedTokenWanted(required_token, tokens))
     }
 }
 
-fn match_token<'a>(tokens: &mut TokenSeq<'a>, sought_token: Token) -> Option<&'a str> {
-    let (peeked_token, peeked_text) = peek_token(tokens);
-    if *peeked_token == sought_token {
+fn match_token<'a>(tokens: &mut TokenSeq<'a>, sought_token: Token) -> Option<&'a TokenData<'a>> {
+    let peeked_token_data = peek_token_data(tokens);
+    if peeked_token_data.token == sought_token {
         advance(tokens);
-        return Some(peeked_text);
+        return Some(peeked_token_data);
     };
     None
 }
@@ -62,12 +65,13 @@ fn match_token<'a>(tokens: &mut TokenSeq<'a>, sought_token: Token) -> Option<&'a
 /* Require an uppercase identifier. */
 
 fn require_upper_ident<'a>(tokens: &mut TokenSeq<'a>) -> Result<Name, Error<'a>> {
-    match peek_token(tokens) {
-        (TkUpperIdent, ident) => {
+    let peeked_token_data = peek_token_data(tokens);
+    match peeked_token_data.token {
+        TkUpperIdent => {
             advance(tokens);
-            Ok(Name::new(ident))
+            Ok(Name::new(peeked_token_data.text))
         }
-        (TkEOF, _) => Err(Error::UnexpectedEndOfFileWantedUppercaseIdentifier),
+        TkEOF => Err(Error::UnexpectedEndOfFileWantedUppercaseIdentifier),
         _ => Err(Error::UnexpectedTokenWantedUppercaseIdentifier(tokens)),
     }
 }
@@ -78,11 +82,11 @@ pub fn parse_doc<'a>(tokens: TokenSeq<'a>) -> Result<Doc, Error<'a>> {
 
     loop {
         match peek_token(remaining) {
-            (TkType, _) => {
+            TkType => {
                 let statement = parse_type_decl(&mut remaining)?;
                 statements.push(statement)
             }
-            (TkEOF, _) => break,
+            TkEOF => break,
             _ => return Err(Error::UnexpectedToken(remaining)),
         }
     }
@@ -109,18 +113,18 @@ fn parse_type_decl<'a>(tokens: &mut TokenSeq<'a>) -> Result<Statement, Error<'a>
 
 fn parse_type_kind<'a>(tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Error<'a>> {
     let mut remaining = *tokens;
-    let lead = match peek_token(remaining) {
-        (TkAsterisk, _) => {
+    let lead_type_kind = match peek_token(remaining) {
+        TkAsterisk => {
             advance(&mut remaining);
             TypeKind::base()
         }
-        (TkLeftParen, _) => {
+        TkLeftParen => {
             advance(&mut remaining);
             let sub_kind = parse_type_kind(&mut remaining)?;
             let _ = require_token(&mut remaining, TkRightParen)?;
             TypeKind::parens(sub_kind)
         }
-        (TkEOF, _) => return Err(Error::UnexpectedEndOfFileParsingTypeKind),
+        TkEOF => return Err(Error::UnexpectedEndOfFileParsingTypeKind),
         _ => return Err(Error::UnexpectedTokenParsingTypeKind(remaining)),
     };
 
@@ -135,9 +139,9 @@ fn parse_type_kind<'a>(tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Error<'a>>
     if match_token(&mut remaining, TkLightArrow).is_some() {
         let result_type_kind = parse_type_kind(&mut remaining)?;
         *tokens = remaining;
-        Ok(TypeKind::func(lead, result_type_kind))
+        Ok(TypeKind::func(lead_type_kind, result_type_kind))
     } else {
         *tokens = remaining;
-        Ok(lead)
+        Ok(lead_type_kind)
     }
 }

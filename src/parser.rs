@@ -45,10 +45,10 @@ where
 
 fn parse_seq_onto_vector<Src, X, E>(
     input: &mut Src,
-    parser: fn(&mut Src) -> Result<Option<X>, E>,
+    match_element: fn(&mut Src) -> Result<Option<X>, E>,
     vector: &mut Vec<X>,
 ) -> Result<(), E> {
-    while let Some(x) = parser(input)? {
+    while let Some(x) = match_element(input)? {
         vector.push(x)
     }
     Ok(())
@@ -58,10 +58,10 @@ fn parse_seq_onto_vector<Src, X, E>(
 
 fn parse_seq_to_vector<Src, X, E>(
     input: &mut Src,
-    parser: fn(&mut Src) -> Result<Option<X>, E>,
+    match_element: fn(&mut Src) -> Result<Option<X>, E>,
 ) -> Result<Vec<X>, E> {
     let mut vector = Vec::with_capacity(0);
-    parse_seq_onto_vector(input, parser, &mut vector)?;
+    parse_seq_onto_vector(input, match_element, &mut vector)?;
     vector.shrink_to_fit();
     Ok(vector)
 }
@@ -71,10 +71,10 @@ the empty case. */
 
 fn parse_seq_to_opt_vector<Src, X, E>(
     input: &mut Src,
-    parser: fn(&mut Src) -> Result<Option<X>, E>,
+    match_element: fn(&mut Src) -> Result<Option<X>, E>,
 ) -> Result<Option<Vec<X>>, E> {
     let mut vector = Vec::with_capacity(0);
-    parse_seq_onto_vector(input, parser, &mut vector)?;
+    parse_seq_onto_vector(input, match_element, &mut vector)?;
     if vector.is_empty() {
         Ok(None)
     } else {
@@ -160,10 +160,10 @@ fn require_lower_ident<'a>(tokens: &mut TokenSeq<'a>) -> Result<Name, Error<'a>>
     }
 }
 
-fn parse_opt_statement<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<Statement>, Error<'a>> {
+fn match_statement<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<Statement>, Error<'a>> {
     match peek_token(tokens) {
         TkType => {
-            let statement = parse_type_decl(tokens)?;
+            let statement = require_type_decl(tokens)?;
             Ok(Some(statement))
         }
         _ => Ok(None),
@@ -174,12 +174,12 @@ pub fn parse_doc<'a>(outer_tokens: TokenSeq<'a>) -> Result<Doc, Error<'a>> {
     let mut inner_tokens = outer_tokens;
     let tokens = &mut inner_tokens;
     let mut statements = Vec::new();
-    parse_seq_onto_vector(tokens, parse_opt_statement, &mut statements)?;
+    parse_seq_onto_vector(tokens, match_statement, &mut statements)?;
     require_token(tokens, TkEOF)?;
     Ok(Doc { statements })
 }
 
-fn parse_type_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, Error<'a>> {
+fn require_type_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, Error<'a>> {
     parse_guarded(outer_tokens, |tokens| {
         require_token(tokens, TkType)?;
 
@@ -187,11 +187,11 @@ fn parse_type_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, Err
         let type_name = require_upper_ident(tokens)?;
 
         // Type parameters. The absence of type parameters means none were supplied.
-        let opt_type_params = parse_seq_to_opt_vector(tokens, parse_opt_type_param)?;
+        let opt_type_params = parse_seq_to_opt_vector(tokens, match_type_param)?;
 
         // Type kind if supplied
         let opt_type_kind = if match_token(tokens, TkColon) {
-            let parsed = parse_type_kind(tokens)?;
+            let parsed = require_type_kind(tokens)?;
             Some(parsed)
         } else {
             None
@@ -205,7 +205,7 @@ fn parse_type_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, Err
 
 /* Parse a type kind: TypeKind = "*" | TypeKind (-> TypeKind)* | "(" TypeKind ")"  */
 
-fn parse_type_kind<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Error<'a>> {
+fn require_type_kind<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Error<'a>> {
     parse_guarded(outer_tokens, |tokens| {
         let lead_type_kind = match peek_token(tokens) {
             TkAsterisk => {
@@ -214,7 +214,7 @@ fn parse_type_kind<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Erro
             }
             TkLeftParen => {
                 advance(tokens);
-                let sub_kind = parse_type_kind(tokens)?;
+                let sub_kind = require_type_kind(tokens)?;
                 require_token(tokens, TkRightParen)?;
                 TypeKind::parens(sub_kind)
             }
@@ -231,7 +231,7 @@ fn parse_type_kind<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Erro
         heap which would carry with it costs in allocation and deallocation.  */
 
         if match_token(tokens, TkLightArrow) {
-            let result_type_kind = parse_type_kind(tokens)?;
+            let result_type_kind = require_type_kind(tokens)?;
             Ok(TypeKind::func(lead_type_kind, result_type_kind))
         } else {
             Ok(lead_type_kind)
@@ -239,7 +239,7 @@ fn parse_type_kind<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Erro
     })
 }
 
-fn parse_opt_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypeParam>, Error<'a>> {
+fn match_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypeParam>, Error<'a>> {
     match peek_token(tokens) {
         TkLowerIdent => {
             let param_name = require_lower_ident(tokens)?;
@@ -253,7 +253,7 @@ fn parse_opt_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypePara
             require_token(tokens, TkLeftParen)?;
             let param_name = require_lower_ident(tokens)?;
             require_token(tokens, TkColon)?;
-            let param_type_kind = parse_type_kind(tokens)?;
+            let param_type_kind = require_type_kind(tokens)?;
             require_token(tokens, TkRightParen)?;
             Ok(Some(TypeParam {
                 param_name,

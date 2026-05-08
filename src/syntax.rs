@@ -42,14 +42,14 @@ pub struct TypeParam {
     param_kind: Option<TypeKind>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum TypeKind {
     Base,
     Func(Box<TypeKindFunc>),
     Parens(Box<TypeKind>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct TypeKindFunc {
     type_kind_arg: TypeKind,
     type_kind_result: TypeKind,
@@ -83,5 +83,38 @@ impl Statement {
             kind,
             def: TypeDef::Opaque,
         })
+    }
+}
+
+impl std::fmt::Display for TypeKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+            Self::Base => write!(f, "*"),
+            Self::Parens(sub_kind) => write!(f, "({})", sub_kind),
+            Self::Func(kind_func) => {
+                /* The data structure is more general than the parser, so we may need to force parentheses
+                when displaying a value. */
+                let needs_parens = matches!(kind_func.type_kind_arg, Self::Func(_));
+                if needs_parens {
+                    write!(
+                        f,
+                        "({}) -> {}",
+                        kind_func.type_kind_arg, kind_func.type_kind_result
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{} -> {}",
+                        kind_func.type_kind_arg, kind_func.type_kind_result
+                    )
+                }
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for TypeKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        std::fmt::Display::fmt(self, f)
     }
 }

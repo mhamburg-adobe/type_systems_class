@@ -30,16 +30,24 @@ pub struct Doc {
 pub enum Statement {
     TypeDecl {
         type_name: Name,
-        params: Option<Vec<TypeParam>>,
-        kind: TypeKind,
-        def: TypeDef,
+        opt_type_params: Option<Vec<TypeParam>>,
+        opt_type_kind: Option<TypeKind>,
+        opt_type_def: Option<TypeDef>,
     },
 }
 
-#[derive(Debug)]
 pub struct TypeParam {
-    param_name: Name,
-    param_kind: Option<TypeKind>,
+    pub param_name: Name,
+    pub opt_param_kind: Option<TypeKind>,
+}
+
+impl std::fmt::Debug for TypeParam {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match &self.opt_param_kind {
+            Some(param_kind) => write!(f, "( {:#?} : {:#?} )", self.param_name.0, param_kind),
+            None => write!(f, "{:#?}", self.param_name.0),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -71,17 +79,19 @@ impl TypeKind {
 }
 
 #[derive(Debug)]
-pub enum TypeDef {
-    Opaque,
-}
+pub enum TypeDef {}
 
 impl Statement {
-    pub fn make_opaque_type_decl(type_name: Name, kind: TypeKind) -> Result<Self, Error> {
+    pub fn make_opaque_type_decl(
+        type_name: Name,
+        opt_type_params: Option<Vec<TypeParam>>,
+        opt_type_kind: Option<TypeKind>,
+    ) -> Result<Self, Error> {
         Ok(Self::TypeDecl {
             type_name,
-            params: None,
-            kind,
-            def: TypeDef::Opaque,
+            opt_type_params,
+            opt_type_kind,
+            opt_type_def: None,
         })
     }
 }

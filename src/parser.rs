@@ -15,6 +15,8 @@ pub enum Error<'a> {
     UnexpectedEndOfFileWanted(Token),
     UnexpectedEndOfFileWantedUppercaseIdentifier,
     UnexpectedTokenWantedUppercaseIdentifier(TokenSeq<'a>),
+    UnexpectedEndOfFileWantedLowercaseIdentifier,
+    UnexpectedTokenWantedLowercaseIdentifier(TokenSeq<'a>),
     UnexpectedEndOfFileParsingTypeKind,
     UnexpectedTokenParsingTypeKind(TokenSeq<'a>),
 }
@@ -22,6 +24,62 @@ pub enum Error<'a> {
 fn advance<B>(seq: &mut &[B]) {
     if !seq.is_empty() {
         *seq = &seq[1..];
+    }
+}
+
+/* Guarded parsing: Only updates the source sequence on success. */
+
+fn parse_guarded<Src: Copy, F, X, E>(seq: &mut Src, parser: F) -> Result<X, E>
+where
+    F: Fn(&mut Src) -> Result<X, E>,
+{
+    let mut local = *seq;
+    let x = parser(&mut local)?;
+    *seq = local;
+    Ok(x)
+}
+
+/* Parse sequences to vectors */
+
+/* Append to an existing vector. */
+
+fn parse_seq_onto_vector<Src, X, E>(
+    input: &mut Src,
+    parser: fn(&mut Src) -> Result<Option<X>, E>,
+    vector: &mut Vec<X>,
+) -> Result<(), E> {
+    while let Some(x) = parser(input)? {
+        vector.push(x)
+    }
+    Ok(())
+}
+
+/* Construct a new vector. */
+
+fn parse_seq_to_vector<Src, X, E>(
+    input: &mut Src,
+    parser: fn(&mut Src) -> Result<Option<X>, E>,
+) -> Result<Vec<X>, E> {
+    let mut vector = Vec::with_capacity(0);
+    parse_seq_onto_vector(input, parser, &mut vector)?;
+    vector.shrink_to_fit();
+    Ok(vector)
+}
+
+/* Construct a new vector but wrap it in Option to distinguish
+the empty case. */
+
+fn parse_seq_to_opt_vector<Src, X, E>(
+    input: &mut Src,
+    parser: fn(&mut Src) -> Result<Option<X>, E>,
+) -> Result<Option<Vec<X>>, E> {
+    let mut vector = Vec::with_capacity(0);
+    parse_seq_onto_vector(input, parser, &mut vector)?;
+    if vector.is_empty() {
+        Ok(None)
+    } else {
+        vector.shrink_to_fit();
+        Ok(Some(vector))
     }
 }
 
@@ -88,6 +146,20 @@ fn require_upper_ident<'a>(tokens: &mut TokenSeq<'a>) -> Result<Name, Error<'a>>
     }
 }
 
+/* Require a lowercase identifier. */
+
+fn require_lower_ident<'a>(tokens: &mut TokenSeq<'a>) -> Result<Name, Error<'a>> {
+    let peeked_token_data = peek_token_data(tokens);
+    match peeked_token_data.token {
+        TkLowerIdent => {
+            advance(tokens);
+            Ok(Name::new(peeked_token_data.text))
+        }
+        TkEOF => Err(Error::UnexpectedEndOfFileWantedLowercaseIdentifier),
+        _ => Err(Error::UnexpectedTokenWantedLowercaseIdentifier(tokens)),
+    }
+}
+
 fn parse_opt_statement<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<Statement>, Error<'a>> {
     match peek_token(tokens) {
         TkType => {
@@ -98,81 +170,84 @@ fn parse_opt_statement<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<Statement
     }
 }
 
-pub fn parse_doc<'a>(tokens: TokenSeq<'a>) -> Result<Doc, Error<'a>> {
+pub fn parse_doc<'a>(outer_tokens: TokenSeq<'a>) -> Result<Doc, Error<'a>> {
+    let mut inner_tokens = outer_tokens;
+    let tokens = &mut inner_tokens;
     let mut statements = Vec::new();
-    let mut remaining = tokens;
-
-    parse_seq_to_vector(&mut remaining, parse_opt_statement, &mut statements)?;
-    require_token(&mut remaining, TkEOF)?;
-
+    parse_seq_onto_vector(tokens, parse_opt_statement, &mut statements)?;
+    require_token(tokens, TkEOF)?;
     Ok(Doc { statements })
 }
 
-fn parse_opt_type_param<'a>(_tokens: &mut TokenSeq<'a>) -> Result<Option<TypeParam>, Error<'a>> {
-    Ok(None)
-}
+fn parse_type_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, Error<'a>> {
+    parse_guarded(outer_tokens, |tokens| {
+        require_token(tokens, TkType)?;
 
-fn parse_seq_to_vector<Src, X, E>(
-    input: &mut Src,
-    parser: fn(&mut Src) -> Result<Option<X>, E>,
-    vector: &mut Vec<X>,
-) -> Result<(), E> {
-    while let Some(x) = parser(input)? {
-        vector.push(x)
-    }
-    Ok(())
-}
+        // Type name
+        let type_name = require_upper_ident(tokens)?;
 
-fn parse_type_decl<'a>(tokens: &mut TokenSeq<'a>) -> Result<Statement, Error<'a>> {
-    let mut remaining: TokenSeq<'a> = tokens;
-    require_token(&mut remaining, TkType)?;
-    let type_name = require_upper_ident(&mut remaining)?;
-    let mut type_params = Vec::with_capacity(0);
-    parse_seq_to_vector(&mut remaining, parse_opt_type_param, &mut type_params)?;
-    let type_kind = if match_token(&mut remaining, TkColon) {
-        parse_type_kind(&mut remaining)?
-    } else {
-        syntax::TypeKind::base()
-    };
-    let statement =
-        Statement::make_opaque_type_decl(type_name, type_kind).map_err(Error::Syntax)?;
-    *tokens = remaining;
-    Ok(statement)
+        // Type parameters. The absence of type parameters means none were supplied.
+        let opt_type_params = parse_seq_to_opt_vector(tokens, parse_opt_type_param)?;
+
+        // Type kind if supplied
+        let opt_type_kind = if match_token(tokens, TkColon) {
+            let parsed = parse_type_kind(tokens)?;
+            Some(parsed)
+        } else {
+            None
+        };
+
+        let statement = Statement::make_opaque_type_decl(type_name, opt_type_params, opt_type_kind)
+            .map_err(Error::Syntax)?;
+        Ok(statement)
+    })
 }
 
 /* Parse a type kind: TypeKind = "*" | TypeKind (-> TypeKind)* | "(" TypeKind ")"  */
 
-fn parse_type_kind<'a>(tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Error<'a>> {
-    let mut remaining = *tokens;
-    let lead_type_kind = match peek_token(remaining) {
-        TkAsterisk => {
-            advance(&mut remaining);
-            TypeKind::base()
+fn parse_type_kind<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Error<'a>> {
+    parse_guarded(outer_tokens, |tokens| {
+        let lead_type_kind = match peek_token(tokens) {
+            TkAsterisk => {
+                advance(tokens);
+                TypeKind::base()
+            }
+            TkLeftParen => {
+                advance(tokens);
+                let sub_kind = parse_type_kind(tokens)?;
+                require_token(tokens, TkRightParen)?;
+                TypeKind::parens(sub_kind)
+            }
+            TkEOF => return Err(Error::UnexpectedEndOfFileParsingTypeKind),
+            _ => return Err(Error::UnexpectedTokenParsingTypeKind(tokens)),
+        };
+
+        // If we have a light arrow, then we need to parse the result and build a function.
+
+        /* Note: It is tempting to instead build this with a loop but but the function
+        arrow is right-associative and a loop-based approach would require building a
+        stack and then popping values back off of it to construct the eventual result.
+        That stack would require less space than recursion, but it would be space on the
+        heap which would carry with it costs in allocation and deallocation.  */
+
+        if match_token(tokens, TkLightArrow) {
+            let result_type_kind = parse_type_kind(tokens)?;
+            Ok(TypeKind::func(lead_type_kind, result_type_kind))
+        } else {
+            Ok(lead_type_kind)
         }
-        TkLeftParen => {
-            advance(&mut remaining);
-            let sub_kind = parse_type_kind(&mut remaining)?;
-            require_token(&mut remaining, TkRightParen)?;
-            TypeKind::parens(sub_kind)
+    })
+}
+
+fn parse_opt_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypeParam>, Error<'a>> {
+    match peek_token(tokens) {
+        TkLowerIdent => {
+            let param_name = require_lower_ident(tokens)?;
+            Ok(Some(TypeParam {
+                param_name,
+                opt_param_kind: None,
+            }))
         }
-        TkEOF => return Err(Error::UnexpectedEndOfFileParsingTypeKind),
-        _ => return Err(Error::UnexpectedTokenParsingTypeKind(remaining)),
-    };
-
-    // If we have a light arrow, then we need to parse the result and build a function.
-
-    /* Note: It is tempting to instead build this with a loop but but the function
-    arrow is right-associative and a loop-based approach would require building a
-    stack and then popping values back off of it to construct the eventual result.
-    That stack would require less space than recursion, but it would be space on the
-    heap which would carry with it costs in allocation and deallocation.  */
-
-    if match_token(&mut remaining, TkLightArrow) {
-        let result_type_kind = parse_type_kind(&mut remaining)?;
-        *tokens = remaining;
-        Ok(TypeKind::func(lead_type_kind, result_type_kind))
-    } else {
-        *tokens = remaining;
-        Ok(lead_type_kind)
+        _ => Ok(None),
     }
 }

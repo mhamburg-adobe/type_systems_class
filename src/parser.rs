@@ -19,7 +19,7 @@ pub enum Error<'a> {
     UnexpectedTokenParsingTypeKind(TokenSeq<'a>),
 }
 
-fn advance<'a>(seq: &mut TokenSeq<'a>) {
+fn advance<b>(seq: &mut &[b]) {
     if !seq.is_empty() {
         *seq = &seq[1..];
     }

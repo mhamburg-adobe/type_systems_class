@@ -248,6 +248,19 @@ fn parse_opt_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypePara
                 opt_param_kind: None,
             }))
         }
+
+        TkLeftParen => parse_guarded(tokens, |tokens| {
+            require_token(tokens, TkLeftParen)?;
+            let param_name = require_lower_ident(tokens)?;
+            require_token(tokens, TkColon)?;
+            let param_type_kind = parse_type_kind(tokens)?;
+            require_token(tokens, TkRightParen)?;
+            Ok(Some(TypeParam {
+                param_name,
+                opt_param_kind: Some(param_type_kind),
+            }))
+        }),
+
         _ => Ok(None),
     }
 }

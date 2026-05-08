@@ -1,3 +1,4 @@
 type Int
 type String
-type List a : * -> *
+type List (a : *)
+type Result e (a : *)

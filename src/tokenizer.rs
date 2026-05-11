@@ -11,11 +11,23 @@ pub enum Token {
     TkRightParen,
     TkColon,
     TkComma,
+    TkAsterisk,
+    TkLightArrow,
+    TkHeavyArrow,
+    TkSemicolon,
+    TkDefEquals,
     TkLowerIdent,
     TkUpperIdent,
     TkType,
-    TkAsterisk,
-    TkLightArrow,
+    TkDef,
+    TkEnd,
+    TkLet,
+    TkLambda,
+    TkIf,
+    TkThen,
+    TkElseIf,
+    TkElse,
+    TkDo,
 }
 
 use Token::*;
@@ -54,6 +66,22 @@ static PATTERNS: &[(Token, &str)] = &[
     (TkComma, ","),
     (TkAsterisk, "*"),
     (TkLightArrow, "->"),
+    (TkHeavyArrow, "=>"),
+    (TkSemicolon, ";"),
+    (TkDefEquals, "="),
+];
+
+static KEYWORDS: &[(Token, &str)] = &[
+    (TkEnd, "end"),
+    (TkLet, "let"),
+    (TkLambda, "lam"),
+    (TkIf, "if"),
+    (TkThen, "then"),
+    (TkElseIf, "elsif"),
+    (TkElse, "else"),
+    (TkDo, "do"),
+    (TkType, "type"),
+    (TkDef, "def"),
 ];
 
 fn scan_token<'a>(text: &mut &'a str) -> Result<TokenData<'a>, Error> {
@@ -126,13 +154,13 @@ fn scan_ident<'a>(text: &mut &'a str) -> Result<TokenData<'a>, Error> {
         None => Err(Error::ScanningIdent(String::from(*text))),
         Some(c) => {
             if c.is_ascii_lowercase() {
-                let token = if ident == "type" {
-                    TkType
-                } else {
-                    TkLowerIdent
-                };
                 *text = remaining;
-                Ok(TokenData::new(token, ident))
+                for (keyword_token, keyword_text) in KEYWORDS {
+                    if *keyword_text == ident {
+                        return Ok(TokenData::new(*keyword_token, ident));
+                    }
+                }
+                Ok(TokenData::new(TkLowerIdent, ident))
             } else if c.is_ascii_uppercase() {
                 *text = remaining;
                 Ok(TokenData::new(TkUpperIdent, ident))

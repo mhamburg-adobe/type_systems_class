@@ -1,7 +1,7 @@
 use crate::syntax;
 use crate::tokenizer;
 use Token::*;
-use syntax::{Doc, Name, Statement, TypeExpr, TypeKind, TypeParam};
+use syntax::{Doc, Expr, Name, Statement, TypeExpr, TypeKind, TypeParam};
 use tokenizer::{Token, TokenData};
 
 pub type TokenSeq<'a> = &'a [TokenData<'a>];
@@ -20,8 +20,20 @@ pub enum Error<'a> {
     UnexpectedTokenWantedLowercaseIdentifier(TokenSeq<'a>),
     UnexpectedEndOfFileParsingTypeKind,
     UnexpectedTokenParsingTypeKind(TokenSeq<'a>),
+    UnexpectedEndOfFileParsingExpr,
+    UnexpectedTokenParsingExpr(TokenSeq<'a>),
     TypeArgumentsDisallowed(TokenSeq<'a>),
     ExpectedSimpleTypeExpr(TokenSeq<'a>),
+    LetStatementInDefinition(TokenSeq<'a>),
+    LetStatementInSelector(TokenSeq<'a>),
+    LambdaExpressionInSelector(TokenSeq<'a>),
+    IfExpressionInSelector(TokenSeq<'a>),
+    DoExpressionInSelector(TokenSeq<'a>),
+    LetStatementAsParameter(TokenSeq<'a>),
+    LambdaExpressionAsParameter(TokenSeq<'a>),
+    IfExpressionAsParameter(TokenSeq<'a>),
+    DoExpressionAsParameter(TokenSeq<'a>),
+    ValuesNeedTypesOrDefinitionsOrBoth(TokenSeq<'a>),
 }
 
 fn advance<B>(seq: &mut &[B]) {
@@ -169,6 +181,10 @@ fn match_statement<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<Statement>, E
             let statement = require_type_decl(tokens)?;
             Ok(Some(statement))
         }
+        TkDef => {
+            let statement = require_value_decl(tokens)?;
+            Ok(Some(statement))
+        }
         _ => Ok(None),
     }
 }
@@ -200,9 +216,43 @@ fn require_type_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, E
             None
         };
 
-        let statement = Statement::make_opaque_type_decl(type_name, opt_type_params, opt_type_kind)
-            .map_err(Error::Syntax)?;
-        Ok(statement)
+        Ok(Statement::opaque_type_decl(
+            type_name,
+            opt_type_params,
+            opt_type_kind,
+        ))
+    })
+}
+
+fn require_value_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, Error<'a>> {
+    parse_guarded(outer_tokens, |tokens| {
+        require_token(tokens, TkDef)?;
+
+        // Value name
+        let value_name = require_lower_ident(tokens)?;
+
+        let opt_type_expr = if match_token(tokens, TkColon) {
+            let type_expr = require_type_expr(tokens)?;
+            Some(type_expr)
+        } else {
+            None
+        };
+
+        let opt_def_expr = if match_token(tokens, TkDefEquals) {
+            let def_expr = require_block_expr(tokens)?;
+            Some(def_expr)
+        } else {
+            None
+        };
+
+        match (opt_type_expr, opt_def_expr) {
+            (Some(type_expr), Some(def_expr)) => Ok(Statement::value_with_type_and_def(
+                value_name, type_expr, def_expr,
+            )),
+            (Some(type_expr), None) => Ok(Statement::value_with_type_only(value_name, type_expr)),
+            (None, Some(def_expr)) => Ok(Statement::value_with_def_only(value_name, def_expr)),
+            (None, None) => Err(Error::ValuesNeedTypesOrDefinitionsOrBoth(tokens)),
+        }
     })
 }
 
@@ -366,4 +416,180 @@ fn require_parenthesized_type_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<TypeE
 
         Ok(TypeExpr::pair(first_type_expr, second_type_expr))
     })
+}
+
+/* We parse expressions at particular levels to avoid ambiguity. */
+
+#[derive(Copy, Clone)]
+enum ExprLevel {
+    General,
+    Control,
+    Selector,
+}
+
+/* Parse a general expression. The level controls the overall restrictions on which
+constructs we can expect. in_param designates when we are parsing a parameter for which
+the restrictions are considerably tighter. */
+
+fn require_expr<'a>(outer: &mut TokenSeq<'a>, expr_level: ExprLevel) -> Result<Expr, Error<'a>> {
+    parse_guarded(outer, |tokens| match peek_token(tokens) {
+        TkIf => match expr_level {
+            ExprLevel::General | ExprLevel::Control => require_if_expr(tokens),
+            ExprLevel::Selector => Err(Error::IfExpressionInSelector(tokens)),
+        },
+        TkLambda => match expr_level {
+            ExprLevel::General | ExprLevel::Control => require_lambda_expr(tokens),
+            ExprLevel::Selector => Err(Error::LambdaExpressionInSelector(tokens)),
+        },
+        TkDo => match expr_level {
+            ExprLevel::General | ExprLevel::Control => require_do_expr(tokens),
+            ExprLevel::Selector => Err(Error::IfExpressionInSelector(tokens)),
+        },
+        TkLet => match expr_level {
+            ExprLevel::General => require_let_expr(tokens),
+            ExprLevel::Control => Err(Error::LetStatementInDefinition(tokens)),
+            ExprLevel::Selector => Err(Error::LetStatementInSelector(tokens)),
+        },
+        TkLeftParen => {
+            advance(tokens);
+            let sub_expr = require_expr(tokens, expr_level)?;
+            require_token(tokens, TkRightParen)?;
+            let parens_expr = Expr::parens(sub_expr);
+            parse_apply(tokens, expr_level, parens_expr)
+        }
+        TkLowerIdent => {
+            let var_name = require_lower_ident(tokens)?;
+            let var_expr = Expr::var(var_name);
+            parse_apply(tokens, expr_level, var_expr)
+        }
+        TkUpperIdent => {
+            let type_name = require_upper_ident(tokens)?;
+            Ok(Expr::const_expr(type_name))
+        }
+        TkEOF => Err(Error::UnexpectedEndOfFileParsingExpr),
+        _ => Err(Error::UnexpectedTokenParsingExpr(tokens)),
+    })
+}
+
+fn require_block_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
+    require_expr(tokens, ExprLevel::General)
+}
+
+fn require_let_def_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
+    require_expr(tokens, ExprLevel::Control)
+}
+
+fn require_selector_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
+    require_expr(tokens, ExprLevel::Selector)
+}
+
+fn require_let_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
+    parse_guarded(outer, |tokens| {
+        require_token(tokens, TkLet)?;
+        let var_name = require_lower_ident(tokens)?;
+        require_token(tokens, TkDefEquals)?;
+        let def_expr = require_let_def_expr(tokens)?;
+        require_token(tokens, TkSemicolon)?;
+        let body_expr = require_block_expr(tokens)?;
+        Ok(Expr::let_expr(var_name, def_expr, body_expr))
+    })
+}
+
+fn require_do_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
+    parse_guarded(outer, |tokens| {
+        require_token(tokens, TkDo)?;
+        let body_expr = require_block_expr(tokens)?;
+        require_token(tokens, TkEnd)?;
+        Ok(Expr::do_expr(body_expr))
+    })
+}
+
+fn require_if_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
+    parse_guarded(outer, |tokens| {
+        let mut branches = Vec::with_capacity(1);
+        require_token(tokens, TkIf)?;
+        let if_branch = require_if_branch(tokens)?;
+        branches.push(if_branch);
+        while match_token(tokens, TkElseIf) {
+            let if_branch = require_if_branch(tokens)?;
+            branches.push(if_branch);
+        }
+        require_token(tokens, TkElse)?;
+        let else_expr = require_block_expr(tokens)?;
+        require_token(tokens, TkEnd)?;
+        branches.shrink_to_fit();
+        Ok(Expr::if_then_else(branches, else_expr))
+    })
+}
+
+fn require_if_branch<'a>(tokens: &mut TokenSeq<'a>) -> Result<syntax::IfBranch, Error<'a>> {
+    let cond_expr = require_selector_expr(tokens)?;
+    require_token(tokens, TkThen)?;
+    let consequent_expr = require_block_expr(tokens)?;
+    Ok(syntax::IfBranch {
+        cond_expr,
+        consequent_expr,
+    })
+}
+
+fn require_lambda_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
+    parse_guarded(outer, |tokens| {
+        require_token(tokens, TkLambda)?;
+        let mut param_names = Vec::with_capacity(1);
+        let var_name = require_lower_ident(tokens)?;
+        param_names.push(var_name);
+        while peek_token(tokens) != TkHeavyArrow {
+            let var_name = require_lower_ident(tokens)?;
+            param_names.push(var_name)
+        }
+        require_token(tokens, TkHeavyArrow)?;
+        let body_expr = require_block_expr(tokens)?;
+        require_token(tokens, TkEnd)?;
+        param_names.shrink_to_fit();
+        Ok(Expr::lambda(param_names, body_expr))
+    })
+}
+
+/* Parse function parameters and accumulate them into an apply sequence. This keeps the
+expression level unchanged but handles arguments non-recursively in the absence of parentheses
+because we do not allow arguments to arguments. */
+
+fn parse_apply<'a>(
+    tokens: &mut TokenSeq<'a>,
+    expr_level: ExprLevel,
+    func_expr: Expr,
+) -> Result<Expr, Error<'a>> {
+    let mut arg_exprs = Vec::with_capacity(0);
+    loop {
+        match peek_token(tokens) {
+            TkIf => return Err(Error::IfExpressionAsParameter(tokens)),
+            TkLambda => return Err(Error::LambdaExpressionAsParameter(tokens)),
+            TkDo => return Err(Error::DoExpressionAsParameter(tokens)),
+            TkLet => return Err(Error::LetStatementAsParameter(tokens)),
+            TkLeftParen => {
+                advance(tokens);
+                let arg_expr = require_expr(tokens, expr_level)?;
+                require_token(tokens, TkRightParen)?;
+                arg_exprs.push(Expr::parens(arg_expr));
+                continue;
+            }
+            TkLowerIdent => {
+                let var_name = require_lower_ident(tokens)?;
+                arg_exprs.push(Expr::var(var_name));
+                continue;
+            }
+            TkUpperIdent => {
+                let type_name = require_upper_ident(tokens)?;
+                arg_exprs.push(Expr::const_expr(type_name));
+                continue;
+            }
+            _ => break,
+        }
+    }
+    if arg_exprs.is_empty() {
+        Ok(func_expr)
+    } else {
+        arg_exprs.shrink_to_fit();
+        Ok(Expr::apply(func_expr, arg_exprs))
+    }
 }

@@ -2,3 +2,16 @@ type Int
 type String
 type List (a : *)
 type Result e (a : *)
+
+def cons : a -> List a -> List a
+
+def select =
+    lam cond true_branch false_branch =>
+        if cond then
+            true_branch
+        elsif other_cond then
+            missing_branch with_parameter and_other_parameter
+        else
+            false_branch
+        end
+    end

@@ -1,7 +1,5 @@
 use std::rc::Rc;
 
-// FIXME: Add phantoms to names!
-
 #[derive(Clone, Debug)]
 pub struct Name(Rc<str>);
 
@@ -10,6 +8,12 @@ impl Name {
         Self(text.into())
     }
 }
+
+/* Specific types of names. We might want to add phantoms to make these distinct. */
+
+type VarName = Name;
+type TypeVarName = Name;
+type TypeName = Name;
 
 /* Errors manipulating syntax elements. Generally sanity check errors. */
 
@@ -31,15 +35,26 @@ pub struct Doc {
 #[derive(Debug)]
 pub enum Statement {
     TypeDecl {
-        type_name: Name,
+        type_name: TypeName,
         opt_type_params: Option<Vec<TypeParam>>,
         opt_type_kind: Option<TypeKind>,
         opt_type_def: Option<TypeDef>,
     },
+    ValueDecl {
+        value_name: VarName,
+        value_decl_case: ValueDeclCase,
+    },
+}
+
+#[derive(Debug)]
+pub enum ValueDeclCase {
+    TypeAndDef { type_expr: TypeExpr, def_expr: Expr },
+    TypeOnly { type_expr: TypeExpr },
+    DefOnly { def_expr: Expr },
 }
 
 pub struct TypeParam {
-    pub param_name: Name,
+    pub param_name: TypeVarName,
     pub opt_param_kind: Option<TypeKind>,
 }
 
@@ -84,17 +99,45 @@ impl TypeKind {
 pub enum TypeDef {}
 
 impl Statement {
-    pub fn make_opaque_type_decl(
-        type_name: Name,
+    pub fn opaque_type_decl(
+        type_name: TypeName,
         opt_type_params: Option<Vec<TypeParam>>,
         opt_type_kind: Option<TypeKind>,
-    ) -> Result<Self, Error> {
-        Ok(Self::TypeDecl {
+    ) -> Self {
+        Self::TypeDecl {
             type_name,
             opt_type_params,
             opt_type_kind,
             opt_type_def: None,
-        })
+        }
+    }
+
+    pub fn value_with_type_and_def(
+        value_name: VarName,
+        type_expr: TypeExpr,
+        def_expr: Expr,
+    ) -> Self {
+        Self::ValueDecl {
+            value_name,
+            value_decl_case: ValueDeclCase::TypeAndDef {
+                type_expr,
+                def_expr,
+            },
+        }
+    }
+
+    pub fn value_with_type_only(value_name: VarName, type_expr: TypeExpr) -> Self {
+        Self::ValueDecl {
+            value_name,
+            value_decl_case: ValueDeclCase::TypeOnly { type_expr },
+        }
+    }
+
+    pub fn value_with_def_only(value_name: VarName, def_expr: Expr) -> Self {
+        Self::ValueDecl {
+            value_name,
+            value_decl_case: ValueDeclCase::DefOnly { def_expr },
+        }
     }
 }
 
@@ -131,6 +174,7 @@ impl std::fmt::Debug for TypeKind {
     }
 }
 
+#[derive(Debug)]
 pub enum TypeExpr {
     Parens(Box<TypeExpr>),
     Unit,
@@ -142,21 +186,25 @@ pub enum TypeExpr {
     Alt(Box<TypeExprAlt>),
 }
 
+#[derive(Debug)]
 pub struct TypeExprFunc {
     pub param_type_expr: TypeExpr,
     pub result_type_expr: TypeExpr,
 }
 
+#[derive(Debug)]
 pub struct TypeExprApply {
     pub constructor_type_expr: TypeExpr,
     pub arg_type_expr: TypeExpr,
 }
 
+#[derive(Debug)]
 pub struct TypeExprPair {
     first_type_expr: TypeExpr,
     second_type_expr: TypeExpr,
 }
 
+#[derive(Debug)]
 pub struct TypeExprAlt {
     left_type_expr: TypeExpr,
     right_type_expr: TypeExpr,
@@ -174,11 +222,11 @@ impl TypeExpr {
         }))
     }
 
-    pub fn named(type_name: Name) -> TypeExpr {
+    pub fn named(type_name: TypeName) -> TypeExpr {
         TypeExpr::TypeName(type_name)
     }
 
-    pub fn var(type_var_name: Name) -> TypeExpr {
+    pub fn var(type_var_name: TypeVarName) -> TypeExpr {
         TypeExpr::TypeVar(type_var_name)
     }
 
@@ -198,5 +246,109 @@ impl TypeExpr {
 
     pub fn unit() -> TypeExpr {
         TypeExpr::Unit
+    }
+}
+
+/* A friendly version of the lambda calculus */
+
+#[derive(Debug)]
+pub enum Expr {
+    Var(VarName),
+    Const(TypeName),
+    Apply(Box<ApplyExpr>),
+    Let(Box<LetExpr>),
+    Lambda(Box<LambdaExpr>),
+    IfThenElse(Box<IfThenElseExpr>),
+    Parens(Box<Expr>),
+    Do(Box<Expr>),
+}
+
+#[derive(Debug)]
+pub struct ApplyExpr {
+    pub func_expr: Expr,
+    pub arg_exprs: Vec<Expr>,
+}
+
+#[derive(Debug)]
+pub struct LetExpr {
+    pub var_name: VarName,
+    pub def_expr: Expr,
+    pub body_expr: Expr,
+}
+
+#[derive(Debug)]
+pub struct LambdaExpr {
+    pub param_names: Vec<VarName>,
+    pub body_expr: Expr,
+}
+
+#[derive(Debug)]
+pub struct IfThenElseExpr {
+    pub branches: Vec<IfBranch>,
+    pub else_expr: Expr,
+}
+
+#[derive(Debug)]
+pub struct IfBranch {
+    pub cond_expr: Expr,
+    pub consequent_expr: Expr,
+}
+
+impl Expr {
+    pub fn parens(sub_expr: Expr) -> Self {
+        Self::Parens(sub_expr.into())
+    }
+
+    pub fn let_expr(var_name: VarName, def_expr: Expr, body_expr: Expr) -> Self {
+        Self::Let(
+            LetExpr {
+                var_name,
+                def_expr,
+                body_expr,
+            }
+            .into(),
+        )
+    }
+
+    pub fn lambda(param_names: Vec<VarName>, body_expr: Expr) -> Self {
+        Self::Lambda(
+            LambdaExpr {
+                param_names,
+                body_expr,
+            }
+            .into(),
+        )
+    }
+
+    pub fn var(var_name: VarName) -> Self {
+        Self::Var(var_name)
+    }
+
+    pub fn const_expr(type_name: TypeName) -> Self {
+        Self::Const(type_name)
+    }
+
+    pub fn apply(func_expr: Expr, arg_exprs: Vec<Expr>) -> Self {
+        Self::Apply(
+            ApplyExpr {
+                func_expr,
+                arg_exprs,
+            }
+            .into(),
+        )
+    }
+
+    pub fn if_then_else(branches: Vec<IfBranch>, else_expr: Expr) -> Self {
+        Self::IfThenElse(
+            IfThenElseExpr {
+                branches,
+                else_expr,
+            }
+            .into(),
+        )
+    }
+
+    pub fn do_expr(body_expr: Expr) -> Self {
+        Self::Do(body_expr.into())
     }
 }

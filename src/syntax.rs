@@ -1,19 +1,4 @@
-use std::rc::Rc;
-
-#[derive(Clone, Debug)]
-pub struct Name(Rc<str>);
-
-impl Name {
-    pub fn new(text: &str) -> Self {
-        Self(text.into())
-    }
-}
-
-/* Specific types of names. We might want to add phantoms to make these distinct. */
-
-type VarName = Name;
-type TypeVarName = Name;
-type TypeName = Name;
+use crate::names::*;
 
 /* Errors manipulating syntax elements. Generally sanity check errors. */
 

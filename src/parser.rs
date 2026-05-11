@@ -1,7 +1,8 @@
+use crate::names::*;
 use crate::syntax;
 use crate::tokenizer;
 use Token::*;
-use syntax::{Doc, Expr, Name, Statement, TypeExpr, TypeKind, TypeParam};
+use syntax::{Doc, Expr, Statement, TypeExpr, TypeKind, TypeParam};
 use tokenizer::{Token, TokenData};
 
 pub type TokenSeq<'a> = &'a [TokenData<'a>];

@@ -1,0 +1,151 @@
+/* Convert external syntax to internal forms. */
+
+use crate::lambda;
+use crate::names::*;
+use crate::syntax;
+
+enum Error {
+    NotYetImplemented,
+}
+
+struct Context {
+    variables: Vec<VarEntry>,
+}
+
+struct VarEntry {
+    var_name: VarName,
+    block_recursion: bool,
+}
+
+impl Context {
+    fn new() -> Self {
+        Self {
+            variables: Vec::new(),
+        }
+    }
+
+    fn import_expr(&mut self, expr: &syntax::Expr) -> Result<lambda::Expr, Error> {
+        use syntax::Expr;
+        match expr {
+            Expr::Parens(sub_expr) => self.import_expr(sub_expr),
+            Expr::Var(var_name) => self.import_var(var_name),
+            Expr::Const(type_name) => self.import_const(type_name),
+            Expr::Apply(apply_expr) => {
+                self.import_apply(&apply_expr.func_expr, &apply_expr.arg_exprs)
+            }
+            Expr::Let(let_expr) => {
+                self.import_let(&let_expr.var_name, &let_expr.def_expr, &let_expr.body_expr)
+            }
+            Expr::Lambda(lambda_expr) => {
+                self.import_lambda(&lambda_expr.param_names, &lambda_expr.body_expr)
+            }
+            Expr::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
+            Expr::Do(sub_expr) => self.import_expr(sub_expr),
+        }
+    }
+
+    fn import_var(&mut self, var_name: &VarName) -> Result<lambda::Expr, Error> {
+        Err(Error::NotYetImplemented)
+    }
+
+    fn import_const(&mut self, type_name: &TypeName) -> Result<lambda::Expr, Error> {
+        Err(Error::NotYetImplemented)
+    }
+
+    fn import_apply(
+        &mut self,
+        func_expr: &syntax::Expr,
+        arg_exprs: &[syntax::Expr],
+    ) -> Result<lambda::Expr, Error> {
+        let mut final_expr = self.import_expr(func_expr)?;
+        for arg_expr in arg_exprs.iter() {
+            let imported_arg_expr = self.import_expr(arg_expr)?;
+            final_expr = lambda::Expr::apply(final_expr, imported_arg_expr);
+        }
+        Ok(final_expr)
+    }
+
+    fn import_let(
+        &mut self,
+        var_name: &VarName,
+        def_expr: &syntax::Expr,
+        body_expr: &syntax::Expr,
+    ) -> Result<lambda::Expr, Error> {
+        let block_recursion = !allow_recursion(def_expr);
+        let def_expr = self.with_var(var_name, block_recursion, |ctx| ctx.import_expr(def_expr))?;
+        let body_expr = self.with_var(var_name, false, |ctx| ctx.import_expr(body_expr))?;
+        Ok(lambda::Expr::let_expr(
+            var_name.clone(),
+            def_expr,
+            body_expr,
+        ))
+    }
+
+    fn import_lambda(
+        &mut self,
+        param_names: &[VarName],
+        body_expr: &syntax::Expr,
+    ) -> Result<lambda::Expr, Error> {
+        if param_names.is_empty() {
+            self.import_expr(body_expr)
+        } else {
+            let var_name = &param_names[0];
+            let inner_expr = self.with_var(var_name, false, |ctx| ctx.import_lambda(&param_names[1..],body_expr))?;
+            Ok(lambda::Expr::lambda(var_name.clone(),inner_expr))
+        }
+    }
+
+    fn import_if(
+        &mut self,
+        branches: &[syntax::IfBranch],
+        else_expr: &syntax::Expr,
+    ) -> Result<lambda::Expr, Error> {
+        let mut final_expr = self.import_expr(else_expr)?;
+        for branch in branches.iter().rev() {
+            let cond_expr = self.import_expr(&branch.cond_expr)?;
+            let consequent_expr = self.import_expr(&branch.consequent_expr)?;
+            final_expr = lambda::Expr::if_then_else(cond_expr, consequent_expr, final_expr)
+        }
+        Ok(final_expr)
+    }
+
+    fn with_var<X, F>(
+        &mut self,
+        var_name: &VarName,
+        block_recursion: bool,
+        inner: F,
+    ) -> Result<X, Error>
+    where
+        F: Fn(&mut Self) -> Result<X, Error>,
+    {
+        let old_height = self.variables.len();
+        self.variables.push(VarEntry {
+            var_name: var_name.clone(),
+            block_recursion,
+        });
+        let rx = inner(self);
+        self.variables.truncate(old_height);
+        rx
+    }
+}
+
+pub fn import_expr(expr: &syntax::Expr) -> Result<lambda::Expr, Error> {
+    Context::new().import_expr(expr)
+}
+
+/* Should we allow recursion for expressions defined using the indicated
+syntax? (Generally, we only allow recursion if the definition is a lambda.) */
+
+fn allow_recursion(expr: &syntax::Expr) -> bool {
+    use syntax::Expr;
+    match expr {
+        Expr::Parens(sub_expr) => allow_recursion(sub_expr),
+        Expr::Lambda(_) => true,
+        Expr::Var(_) => false,
+        Expr::Const(_) => false,
+        Expr::Apply(_) => false,
+        Expr::IfThenElse(_) => false,
+        Expr::Let(_) => false,
+        Expr::Do(_) => false,
+    }
+}

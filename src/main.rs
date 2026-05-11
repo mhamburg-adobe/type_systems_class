@@ -1,3 +1,6 @@
+mod import;
+mod lambda;
+mod names;
 mod parser;
 mod syntax;
 mod tokenizer;

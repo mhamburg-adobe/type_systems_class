@@ -1,5 +1,7 @@
 use std::rc::Rc;
 
+// FIXME: Add phantoms to names!
+
 #[derive(Clone, Debug)]
 pub struct Name(Rc<str>);
 
@@ -126,5 +128,75 @@ impl std::fmt::Display for TypeKind {
 impl std::fmt::Debug for TypeKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         std::fmt::Display::fmt(self, f)
+    }
+}
+
+pub enum TypeExpr {
+    Parens(Box<TypeExpr>),
+    Unit,
+    TypeName(Name),
+    TypeVar(Name),
+    Func(Box<TypeExprFunc>),
+    Apply(Box<TypeExprApply>),
+    Pair(Box<TypeExprPair>),
+    Alt(Box<TypeExprAlt>),
+}
+
+pub struct TypeExprFunc {
+    pub param_type_expr: TypeExpr,
+    pub result_type_expr: TypeExpr,
+}
+
+pub struct TypeExprApply {
+    pub constructor_type_expr: TypeExpr,
+    pub arg_type_expr: TypeExpr,
+}
+
+pub struct TypeExprPair {
+    first_type_expr: TypeExpr,
+    second_type_expr: TypeExpr,
+}
+
+pub struct TypeExprAlt {
+    left_type_expr: TypeExpr,
+    right_type_expr: TypeExpr,
+}
+
+impl TypeExpr {
+    pub fn parens(sub_type_expr: TypeExpr) -> TypeExpr {
+        TypeExpr::Parens(Box::new(sub_type_expr))
+    }
+
+    pub fn func(param_type_expr: TypeExpr, result_type_expr: TypeExpr) -> TypeExpr {
+        TypeExpr::Func(Box::new(TypeExprFunc {
+            param_type_expr,
+            result_type_expr,
+        }))
+    }
+
+    pub fn named(type_name: Name) -> TypeExpr {
+        TypeExpr::TypeName(type_name)
+    }
+
+    pub fn var(type_var_name: Name) -> TypeExpr {
+        TypeExpr::TypeVar(type_var_name)
+    }
+
+    pub fn apply(constructor_type_expr: TypeExpr, arg_type_expr: TypeExpr) -> TypeExpr {
+        TypeExpr::Apply(Box::new(TypeExprApply {
+            constructor_type_expr,
+            arg_type_expr,
+        }))
+    }
+
+    pub fn pair(first_type_expr: TypeExpr, second_type_expr: TypeExpr) -> TypeExpr {
+        TypeExpr::Pair(Box::new(TypeExprPair {
+            first_type_expr,
+            second_type_expr,
+        }))
+    }
+
+    pub fn unit() -> TypeExpr {
+        TypeExpr::Unit
     }
 }

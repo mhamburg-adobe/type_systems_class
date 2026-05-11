@@ -9,11 +9,12 @@ pub enum Token {
     TkEOF,
     TkLeftParen,
     TkRightParen,
+    TkColon,
+    TkComma,
     TkLowerIdent,
     TkUpperIdent,
     TkType,
     TkAsterisk,
-    TkColon,
     TkLightArrow,
 }
 
@@ -50,6 +51,7 @@ static PATTERNS: &[(Token, &str)] = &[
     (TkLeftParen, "("),
     (TkRightParen, ")"),
     (TkColon, ":"),
+    (TkComma, ","),
     (TkAsterisk, "*"),
     (TkLightArrow, "->"),
 ];

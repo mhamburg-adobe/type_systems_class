@@ -1,7 +1,7 @@
 use crate::syntax;
 use crate::tokenizer;
 use Token::*;
-use syntax::{Doc, Name, Statement, TypeKind, TypeParam};
+use syntax::{Doc, Name, Statement, TypeExpr, TypeKind, TypeParam};
 use tokenizer::{Token, TokenData};
 
 pub type TokenSeq<'a> = &'a [TokenData<'a>];
@@ -9,6 +9,7 @@ pub type TokenSeq<'a> = &'a [TokenData<'a>];
 #[derive(Debug)]
 pub enum Error<'a> {
     Syntax(syntax::Error),
+    NotYetImplemented,
     UnexpectedEndOfFile,
     UnexpectedToken(TokenSeq<'a>),
     UnexpectedTokenWanted(Token, TokenSeq<'a>),
@@ -19,6 +20,8 @@ pub enum Error<'a> {
     UnexpectedTokenWantedLowercaseIdentifier(TokenSeq<'a>),
     UnexpectedEndOfFileParsingTypeKind,
     UnexpectedTokenParsingTypeKind(TokenSeq<'a>),
+    TypeArgumentsDisallowed(TokenSeq<'a>),
+    ExpectedSimpleTypeExpr(TokenSeq<'a>),
 }
 
 fn advance<B>(seq: &mut &[B]) {
@@ -263,4 +266,104 @@ fn match_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypeParam>, 
 
         _ => Ok(None),
     }
+}
+
+// The top level of type expression matching is based on recognizing function application.
+
+fn require_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Error<'a>> {
+    parse_guarded(outer_tokens, |tokens| {
+        let leading_type_expr = require_simple_type_expr(tokens, true)?;
+        /*  Recursive because the function arrow is right associative. */
+        if match_token(tokens, TkLightArrow) {
+            let result_type_expr = require_type_expr(tokens)?;
+            let func_type_expr = TypeExpr::func(leading_type_expr, result_type_expr);
+            Ok(func_type_expr)
+        } else {
+            Ok(leading_type_expr)
+        }
+    })
+}
+
+fn require_simple_type_expr<'a>(
+    outer_tokens: &mut TokenSeq<'a>,
+    allow_arguments: bool,
+) -> Result<TypeExpr, Error<'a>> {
+    parse_guarded(outer_tokens, |tokens| match peek_token(tokens) {
+        TkLeftParen => require_parenthesized_type_expr(tokens),
+        TkUpperIdent => {
+            let type_name = require_upper_ident(tokens)?;
+            let named_type_expr = TypeExpr::named(type_name);
+            apply_type_arguments(tokens, named_type_expr, allow_arguments)
+        }
+        TkLowerIdent => {
+            let type_var_name = require_lower_ident(tokens)?;
+            let type_var_expr = TypeExpr::var(type_var_name);
+            apply_type_arguments(tokens, type_var_expr, allow_arguments)
+        }
+        _ => Err(Error::ExpectedSimpleTypeExpr(tokens)),
+    })
+}
+
+fn peek_simple_type_expr(tokens: TokenSeq<'_>) -> bool {
+    matches!(
+        peek_token(tokens),
+        TkLeftParen | TkUpperIdent | TkLowerIdent
+    )
+}
+
+fn match_simple_type_expr<'a>(
+    tokens: &mut TokenSeq<'a>,
+    allow_arguments: bool,
+) -> Result<Option<TypeExpr>, Error<'a>> {
+    if peek_simple_type_expr(tokens) {
+        require_simple_type_expr(tokens, allow_arguments).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/* Apply type arguments if any and allowed to a head type constructor. */
+
+fn apply_type_arguments<'a>(
+    tokens: &mut TokenSeq<'a>,
+    head_type_expr: TypeExpr,
+    allow_arguments: bool,
+) -> Result<TypeExpr, Error<'a>> {
+    if allow_arguments {
+        let mut result_type_expr = head_type_expr;
+        // Left-associative so we can just use a loop.
+        while let Some(arg_type_expr) = match_simple_type_expr(tokens, false)? {
+            result_type_expr = TypeExpr::apply(result_type_expr, arg_type_expr)
+        }
+        Ok(result_type_expr)
+    } else if peek_simple_type_expr(tokens) {
+        Err(Error::TypeArgumentsDisallowed(tokens))
+    } else {
+        Ok(head_type_expr)
+    }
+}
+
+/* Unit, Parens, or Pair */
+fn require_parenthesized_type_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<TypeExpr, Error<'a>> {
+    parse_guarded(outer, |tokens| {
+        require_token(tokens, TkLeftParen)?;
+
+        if match_token(tokens, TkRightParen) {
+            return Ok(TypeExpr::unit());
+        }
+
+        let first_type_expr = require_type_expr(tokens)?;
+
+        if match_token(tokens, TkRightParen) {
+            return Ok(TypeExpr::parens(first_type_expr));
+        }
+
+        require_token(tokens, TkComma)?;
+
+        let second_type_expr = require_type_expr(tokens)?;
+
+        require_token(tokens, TkRightParen)?;
+
+        Ok(TypeExpr::pair(first_type_expr, second_type_expr))
+    })
 }

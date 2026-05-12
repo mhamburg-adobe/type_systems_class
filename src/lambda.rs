@@ -67,6 +67,16 @@ impl Expr {
     }
 
     pub fn lambda(var_name: VarName, body_expr: Expr) -> Self {
-        Self::Lambda(LambdaExpr{var_name, body_expr}.into())
+        Self::Lambda(
+            LambdaExpr {
+                var_name,
+                body_expr,
+            }
+            .into(),
+        )
+    }
+
+    pub fn const_expr(type_name: TypeName) -> Self {
+        Self::Const(type_name)
     }
 }

@@ -4,8 +4,9 @@ use crate::lambda;
 use crate::names::*;
 use crate::syntax;
 
-enum Error {
-    NotYetImplemented,
+pub enum Error {
+    RecursiveVariableUsage(VarName),
+    UndefinedVariable(VarName),
 }
 
 struct Context {
@@ -45,11 +46,25 @@ impl Context {
     }
 
     fn import_var(&mut self, var_name: &VarName) -> Result<lambda::Expr, Error> {
-        Err(Error::NotYetImplemented)
+        // When we import a variable we check that is defined and allows recursion.
+        match self
+            .variables
+            .iter()
+            .find(|&entry| entry.var_name == *var_name)
+        {
+            Some(entry) => {
+                if entry.block_recursion {
+                    Err(Error::RecursiveVariableUsage(var_name.clone()))
+                } else {
+                    Ok(lambda::Expr::Var(var_name.clone()))
+                }
+            }
+            None => Err(Error::UndefinedVariable(var_name.clone())),
+        }
     }
 
     fn import_const(&mut self, type_name: &TypeName) -> Result<lambda::Expr, Error> {
-        Err(Error::NotYetImplemented)
+        Ok(lambda::Expr::const_expr(type_name.clone()))
     }
 
     fn import_apply(
@@ -90,8 +105,10 @@ impl Context {
             self.import_expr(body_expr)
         } else {
             let var_name = &param_names[0];
-            let inner_expr = self.with_var(var_name, false, |ctx| ctx.import_lambda(&param_names[1..],body_expr))?;
-            Ok(lambda::Expr::lambda(var_name.clone(),inner_expr))
+            let inner_expr = self.with_var(var_name, false, |ctx| {
+                ctx.import_lambda(&param_names[1..], body_expr)
+            })?;
+            Ok(lambda::Expr::lambda(var_name.clone(), inner_expr))
         }
     }
 
@@ -118,6 +135,8 @@ impl Context {
     where
         F: Fn(&mut Self) -> Result<X, Error>,
     {
+        // FIXME: If we wanted to do checking for shadowing, this is where it
+        // should go.
         let old_height = self.variables.len();
         self.variables.push(VarEntry {
             var_name: var_name.clone(),

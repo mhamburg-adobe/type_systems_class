@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Name(pub Rc<str>);
 
 impl Name {

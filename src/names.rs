@@ -1,3 +1,5 @@
+/* Names are basically just immutable strings. A real compiler might decide it was worth interning them. */
+
 use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq)]

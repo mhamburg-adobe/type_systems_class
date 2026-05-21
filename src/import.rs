@@ -4,6 +4,17 @@ use crate::lambda;
 use crate::names::*;
 use crate::syntax;
 
+/* The primary function provided by this module converts "external" syntax
+expressions to internal curried Lambda calculus form. */
+
+pub fn import_expr(expr: &syntax::Expr) -> Result<lambda::Expr, Error> {
+    Context::new().import_expr(expr)
+}
+
+/* Conversion checks that variables are defined at their point of use and that
+such usage does not represent an illegal recursion.  */
+
+#[derive(Debug)]
 pub enum Error {
     RecursiveVariableUsage(VarName),
     UndefinedVariable(VarName),
@@ -24,6 +35,9 @@ impl Context {
             variables: Vec::new(),
         }
     }
+
+    /* The core recursive loop for converting external expression syntax to curried
+    Lambda calculus form.  */
 
     fn import_expr(&mut self, expr: &syntax::Expr) -> Result<lambda::Expr, Error> {
         use syntax::Expr;
@@ -146,10 +160,6 @@ impl Context {
         self.variables.truncate(old_height);
         rx
     }
-}
-
-pub fn import_expr(expr: &syntax::Expr) -> Result<lambda::Expr, Error> {
-    Context::new().import_expr(expr)
 }
 
 /* Should we allow recursion for expressions defined using the indicated

@@ -5,14 +5,14 @@ mod parser;
 mod syntax;
 mod tokenizer;
 
-use std::collections::HashMap;
 use names::VarName;
+use std::collections::HashMap;
 
 /* We maintain the definition environment as a dictionary that we can
 grow as we process value definitions.   */
 
 struct Env {
-    globals: HashMap<names::VarName, ()>
+    globals: HashMap<names::VarName, ()>,
 }
 
 impl import::EnvLookup for Env {
@@ -31,14 +31,17 @@ impl Env {
         use std::collections::hash_map::Entry;
         match self.globals.entry(value_name.clone()) {
             Entry::Occupied(_) => Err(Error::AttemptToRedefine(value_name.clone())),
-            Entry::Vacant(entry) => { entry.insert(()); Ok(()) }
+            Entry::Vacant(entry) => {
+                entry.insert(());
+                Ok(())
+            }
         }
     }
 }
 
 #[derive(Debug)]
 enum Error {
-    AttemptToRedefine(VarName)
+    AttemptToRedefine(VarName),
 }
 
 const TEST_TEXT: &str = include_str!("test_text.txt");
@@ -64,19 +67,17 @@ fn main() {
                 Statement::ValueDecl {
                     value_name,
                     value_decl_case: ValueDeclCase::DefOnly { def_expr },
-                } => {
-                    match import::import_expr(&env, def_expr) {
-                        Ok(imported_expr) => {
-                            match env.define_global_value(value_name) {
-                                Ok(()) => println!("{:#?} = {:#?}", value_name, imported_expr),
-                                Err(error) => println!("{:#?} failed registration: {:#?}", value_name, error )
-                            }
-                        }
+                } => match import::import_expr(&env, def_expr) {
+                    Ok(imported_expr) => match env.define_global_value(value_name) {
+                        Ok(()) => println!("{:#?} = {:#?}", value_name, imported_expr),
                         Err(error) => {
-                            println!("{:#?} failed: {:#?}", value_name, error);
+                            println!("{:#?} failed registration: {:#?}", value_name, error)
                         }
+                    },
+                    Err(error) => {
+                        println!("{:#?} failed: {:#?}", value_name, error);
                     }
-                }
+                },
                 Statement::ValueDecl {
                     value_name,
                     value_decl_case: ValueDeclCase::TypeAndDef { .. },

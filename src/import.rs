@@ -7,7 +7,7 @@ use crate::syntax;
 /* The primary function provided by this module converts "external" syntax
 expressions to internal curried Lambda calculus form. */
 
-pub fn import_expr< E: EnvLookup >(env: &E, expr: &syntax::Expr) -> Result<lambda::Expr, Error> {
+pub fn import_expr<E: EnvLookup>(env: &E, expr: &syntax::Expr) -> Result<lambda::Expr, Error> {
     Context::new(env).import_expr(expr)
 }
 
@@ -27,7 +27,7 @@ pub trait EnvLookup {
     fn lookup_global_value(&self, value_name: &VarName) -> Option<()>;
 }
 
-struct Context< 'e, E: EnvLookup > {
+struct Context<'e, E: EnvLookup> {
     env: &'e E,
     locals: Vec<VarEntry>,
 }
@@ -82,12 +82,10 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                     Ok(lambda::Expr::Var(var_name.clone()))
                 }
             }
-            None =>
-                match self.env.lookup_global_value(var_name) {
-                    Some(()) => Ok(lambda::Expr::Global(var_name.clone())),
-                    None => Err(Error::UndefinedVariable(var_name.clone())),
-                }
-                
+            None => match self.env.lookup_global_value(var_name) {
+                Some(()) => Ok(lambda::Expr::Global(var_name.clone())),
+                None => Err(Error::UndefinedVariable(var_name.clone())),
+            },
         }
     }
 

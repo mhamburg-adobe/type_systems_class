@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Name(pub Rc<str>);
 
 impl Name {

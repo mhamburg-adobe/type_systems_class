@@ -2,6 +2,7 @@
 
 use crate::names::*;
 
+#[derive(Debug)]
 pub enum Expr {
     Var(VarName),
     Const(TypeName),
@@ -11,22 +12,26 @@ pub enum Expr {
     IfThenElse(Box<IfThenElseExpr>),
 }
 
+#[derive(Debug)]
 pub struct ApplyExpr {
     pub func_expr: Expr,
     pub arg_expr: Expr,
 }
 
+#[derive(Debug)]
 pub struct LambdaExpr {
     pub var_name: VarName,
     pub body_expr: Expr,
 }
 
+#[derive(Debug)]
 pub struct LetExpr {
     pub var_name: VarName,
     pub def_expr: Expr,
     pub body_expr: Expr,
 }
 
+#[derive(Debug)]
 pub struct IfThenElseExpr {
     pub cond_expr: Expr,
     pub consequent_expr: Expr,

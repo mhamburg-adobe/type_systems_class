@@ -6,6 +6,7 @@ use crate::names::*;
 pub enum Expr {
     Var(VarName),
     Const(TypeName),
+    Global(VarName),
     Apply(Box<ApplyExpr>),
     Lambda(Box<LambdaExpr>),
     Let(Box<LetExpr>),

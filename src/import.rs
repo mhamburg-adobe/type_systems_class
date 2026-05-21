@@ -7,8 +7,8 @@ use crate::syntax;
 /* The primary function provided by this module converts "external" syntax
 expressions to internal curried Lambda calculus form. */
 
-pub fn import_expr(expr: &syntax::Expr) -> Result<lambda::Expr, Error> {
-    Context::new().import_expr(expr)
+pub fn import_expr< E: EnvLookup >(env: &E, expr: &syntax::Expr) -> Result<lambda::Expr, Error> {
+    Context::new(env).import_expr(expr)
 }
 
 /* Conversion checks that variables are defined at their point of use and that
@@ -20,8 +20,16 @@ pub enum Error {
     UndefinedVariable(VarName),
 }
 
-struct Context {
-    variables: Vec<VarEntry>,
+/* We need to look up values in the global environment containing previously defined
+value names etc. */
+
+pub trait EnvLookup {
+    fn lookup_global_value(&self, value_name: &VarName) -> Option<()>;
+}
+
+struct Context< 'e, E: EnvLookup > {
+    env: &'e E,
+    locals: Vec<VarEntry>,
 }
 
 struct VarEntry {
@@ -29,10 +37,11 @@ struct VarEntry {
     block_recursion: bool,
 }
 
-impl Context {
-    fn new() -> Self {
+impl<'e, E: EnvLookup> Context<'e, E> {
+    fn new(env: &'e E) -> Self {
         Self {
-            variables: Vec::new(),
+            env,
+            locals: Vec::new(),
         }
     }
 
@@ -62,7 +71,7 @@ impl Context {
     fn import_var(&mut self, var_name: &VarName) -> Result<lambda::Expr, Error> {
         // When we import a variable we check that is defined and allows recursion.
         match self
-            .variables
+            .locals
             .iter()
             .find(|&entry| entry.var_name == *var_name)
         {
@@ -73,7 +82,12 @@ impl Context {
                     Ok(lambda::Expr::Var(var_name.clone()))
                 }
             }
-            None => Err(Error::UndefinedVariable(var_name.clone())),
+            None =>
+                match self.env.lookup_global_value(var_name) {
+                    Some(()) => Ok(lambda::Expr::Global(var_name.clone())),
+                    None => Err(Error::UndefinedVariable(var_name.clone())),
+                }
+                
         }
     }
 
@@ -151,13 +165,13 @@ impl Context {
     {
         // FIXME: If we wanted to do checking for shadowing, this is where it
         // should go.
-        let old_height = self.variables.len();
-        self.variables.push(VarEntry {
+        let old_height = self.locals.len();
+        self.locals.push(VarEntry {
             var_name: var_name.clone(),
             block_recursion,
         });
         let rx = inner(self);
-        self.variables.truncate(old_height);
+        self.locals.truncate(old_height);
         rx
     }
 }

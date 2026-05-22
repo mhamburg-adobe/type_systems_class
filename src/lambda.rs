@@ -1,4 +1,4 @@
-/* Lambda calculus (curried) expressions */
+/* Lambda calculus (curried) expressions. This also covers internalized type expressions. */
 
 use crate::names::*;
 

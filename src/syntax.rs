@@ -168,7 +168,6 @@ pub enum TypeExpr {
     Func(Box<TypeExprFunc>),
     Apply(Box<TypeExprApply>),
     Pair(Box<TypeExprPair>),
-    Alt(Box<TypeExprAlt>),
 }
 
 #[derive(Debug)]
@@ -187,12 +186,6 @@ pub struct TypeExprApply {
 pub struct TypeExprPair {
     first_type_expr: TypeExpr,
     second_type_expr: TypeExpr,
-}
-
-#[derive(Debug)]
-pub struct TypeExprAlt {
-    left_type_expr: TypeExpr,
-    right_type_expr: TypeExpr,
 }
 
 impl TypeExpr {

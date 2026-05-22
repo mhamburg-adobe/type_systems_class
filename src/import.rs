@@ -65,6 +65,8 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             }
             Expr::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
             Expr::Do(sub_expr) => self.import_expr(sub_expr),
+            Expr::Unit => Ok(lambda::Expr::Unit),
+            Expr::Tuple(elements) => self.import_tuple(&elements),
         }
     }
 
@@ -120,6 +122,14 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             def_expr,
             body_expr,
         ))
+    }
+
+    fn import_tuple(&mut self, elements: &[syntax::Expr]) -> Result<lambda::Expr, Error> {
+        let imported_elements = elements
+            .iter()
+            .map(|e| self.import_expr(e))
+            .collect::<Result<Vec<lambda::Expr>, Error>>()?;
+        Ok(lambda::Expr::tuple(imported_elements))
     }
 
     fn import_lambda(
@@ -183,46 +193,45 @@ fn allow_recursion(expr: &syntax::Expr) -> bool {
         Expr::Parens(sub_expr) => allow_recursion(sub_expr),
         Expr::Lambda(_) => true,
         Expr::Var(_) => false,
-        Expr::Const(_) => false,
+        Expr::Const(_) => true,
         Expr::Apply(_) => false,
         Expr::IfThenElse(_) => false,
         Expr::Let(_) => false,
         Expr::Do(_) => false,
+        Expr::Tuple(_) => false,
+        Expr::Unit => false,
     }
 }
 
 impl<'e, E: EnvLookup> Context<'e, E> {
-    fn import_type_expr(&self, type_expr: syntax::TypeExpr) -> Result<lambda::TypeExpr, Error> {
+    fn import_type_expr(&self, type_expr: &syntax::TypeExpr) -> Result<lambda::TypeExpr, Error> {
         use syntax::TypeExpr;
-        match (type_expr) {
+        match type_expr {
             TypeExpr::Unit => Ok(lambda::TypeExpr::unit()),
-            TypeExpr::Parens(sub_type_expr) => self.import_type_expr(*sub_type_expr),
-            TypeExpr::Named(type_name) => Ok(lambda::TypeExpr::Named(type_name)),
-            TypeExpr::Var(type_var_name) => Ok(lambda::TypeExpr::Var(type_var_name)),
+            TypeExpr::Parens(sub_type_expr) => self.import_type_expr(sub_type_expr),
+            TypeExpr::Named(type_name) => Ok(lambda::TypeExpr::Named(type_name.clone())),
+            TypeExpr::Var(type_var_name) => Ok(lambda::TypeExpr::Var(type_var_name.clone())),
             TypeExpr::Func(type_expr_func) => {
                 let imported_param_type_expr =
-                    self.import_type_expr(type_expr_func.param_type_expr)?;
+                    self.import_type_expr(&type_expr_func.param_type_expr)?;
                 let imported_result_type_expr =
-                    self.import_type_expr(type_expr_func.result_type_expr)?;
+                    self.import_type_expr(&type_expr_func.result_type_expr)?;
                 Ok(lambda::TypeExpr::func(
                     imported_param_type_expr,
                     imported_result_type_expr,
                 ))
             }
-            TypeExpr::Pair(type_expr_pair) => {
-                let imported_first_type_expr =
-                    self.import_type_expr(type_expr_pair.first_type_expr)?;
-                let imported_second_type_expr =
-                    self.import_type_expr(type_expr_pair.second_type_expr)?;
-                Ok(lambda::TypeExpr::pair(
-                    imported_first_type_expr,
-                    imported_second_type_expr,
-                ))
+            TypeExpr::Tuple(element_type_exprs) => {
+                let imported_type_exprs = element_type_exprs
+                    .iter()
+                    .map(|te| self.import_type_expr(te))
+                    .collect::<Result<Vec<lambda::TypeExpr>, Error>>()?;
+                Ok(lambda::TypeExpr::tuple(imported_type_exprs))
             }
             TypeExpr::Apply(type_expr_apply) => {
                 let mut result_type_expr =
-                    self.import_type_expr(type_expr_apply.constructor_type_expr)?;
-                for arg_type_expr in type_expr_apply.arg_type_exprs {
+                    self.import_type_expr(&type_expr_apply.constructor_type_expr)?;
+                for arg_type_expr in &type_expr_apply.arg_type_exprs {
                     let imported_arg_type_expr = self.import_type_expr(arg_type_expr)?;
                     result_type_expr =
                         lambda::TypeExpr::apply(result_type_expr, imported_arg_type_expr);

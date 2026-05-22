@@ -167,7 +167,7 @@ pub enum TypeExpr {
     Var(TypeVarName),
     Func(Box<TypeExprFunc>),
     Apply(Box<TypeExprApply>),
-    Pair(Box<TypeExprPair>),
+    Tuple(Box<[TypeExpr]>),
 }
 
 #[derive(Debug)]
@@ -180,12 +180,6 @@ pub struct TypeExprFunc {
 pub struct TypeExprApply {
     pub constructor_type_expr: TypeExpr,
     pub arg_type_exprs: Vec<TypeExpr>,
-}
-
-#[derive(Debug)]
-pub struct TypeExprPair {
-    pub first_type_expr: TypeExpr,
-    pub second_type_expr: TypeExpr,
 }
 
 impl TypeExpr {
@@ -215,11 +209,8 @@ impl TypeExpr {
         }))
     }
 
-    pub fn pair(first_type_expr: TypeExpr, second_type_expr: TypeExpr) -> TypeExpr {
-        TypeExpr::Pair(Box::new(TypeExprPair {
-            first_type_expr,
-            second_type_expr,
-        }))
+    pub fn tuple(elements: Vec<TypeExpr>) -> TypeExpr {
+        TypeExpr::Tuple(Box::from(elements))
     }
 
     pub fn unit() -> TypeExpr {
@@ -238,6 +229,8 @@ pub enum Expr {
     Lambda(Box<LambdaExpr>),
     IfThenElse(Box<IfThenElseExpr>),
     Parens(Box<Expr>),
+    Unit,
+    Tuple(Box<[Expr]>),
     Do(Box<Expr>),
 }
 
@@ -275,6 +268,10 @@ pub struct IfBranch {
 impl Expr {
     pub fn parens(sub_expr: Expr) -> Self {
         Self::Parens(sub_expr.into())
+    }
+
+    pub fn tuple(elements: Vec<Expr>) -> Self {
+        Self::Tuple(Box::from(elements))
     }
 
     pub fn let_expr(var_name: VarName, def_expr: Expr, body_expr: Expr) -> Self {

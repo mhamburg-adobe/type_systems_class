@@ -26,6 +26,7 @@ pub enum Error<'a> {
     TypeArgumentsDisallowed(TokenSeq<'a>),
     ExpectedSimpleTypeExpr(TokenSeq<'a>),
     LetStatementInDefinition(TokenSeq<'a>),
+    LetStatementInComputation(TokenSeq<'a>),
     LetStatementInSelector(TokenSeq<'a>),
     LambdaExpressionInSelector(TokenSeq<'a>),
     IfExpressionInSelector(TokenSeq<'a>),
@@ -414,13 +415,18 @@ fn require_parenthesized_type_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<TypeE
             return Ok(TypeExpr::parens(first_type_expr));
         }
 
-        require_token(tokens, TkComma)?;
+        let mut element_type_exprs = Vec::with_capacity(2);
 
-        let second_type_expr = require_type_expr(tokens)?;
+        element_type_exprs.push(first_type_expr);
+
+        while match_token(tokens, TkComma) {
+            let next_type_expr = require_type_expr(tokens)?;
+            element_type_exprs.push(next_type_expr)
+        }
 
         require_token(tokens, TkRightParen)?;
 
-        Ok(TypeExpr::pair(first_type_expr, second_type_expr))
+        Ok(TypeExpr::tuple(element_type_exprs))
     })
 }
 
@@ -428,9 +434,20 @@ fn require_parenthesized_type_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<TypeE
 
 #[derive(Copy, Clone)]
 enum ExprLevel {
-    General,
-    Control,
-    Selector,
+    Block,       // Allows let expressions
+    Definition,  // Inside definition: No nested let expressions
+    Computation, // Inside computation: No nested let expressions
+    Selector,    // No let expressions, no control expressions
+}
+
+impl ExprLevel {
+    /* Demote out of block status */
+    fn non_block(&self) -> Self {
+        match self {
+            ExprLevel::Block => ExprLevel::Computation,
+            _ => *self,
+        }
+    }
 }
 
 /* Parse a general expression. The level controls the overall restrictions on which
@@ -440,33 +457,34 @@ the restrictions are considerably tighter. */
 fn require_expr<'a>(outer: &mut TokenSeq<'a>, expr_level: ExprLevel) -> Result<Expr, Error<'a>> {
     parse_guarded(outer, |tokens| match peek_token(tokens) {
         TkIf => match expr_level {
-            ExprLevel::General | ExprLevel::Control => require_if_expr(tokens),
+            ExprLevel::Block | ExprLevel::Definition | ExprLevel::Computation => {
+                require_if_expr(tokens)
+            }
             ExprLevel::Selector => Err(Error::IfExpressionInSelector(tokens)),
         },
         TkLambda => match expr_level {
-            ExprLevel::General | ExprLevel::Control => require_lambda_expr(tokens),
+            ExprLevel::Block | ExprLevel::Definition | ExprLevel::Computation => {
+                require_lambda_expr(tokens)
+            }
             ExprLevel::Selector => Err(Error::LambdaExpressionInSelector(tokens)),
         },
         TkDo => match expr_level {
-            ExprLevel::General | ExprLevel::Control => require_do_expr(tokens),
+            ExprLevel::Block | ExprLevel::Definition | ExprLevel::Computation => {
+                require_do_expr(tokens)
+            }
             ExprLevel::Selector => Err(Error::IfExpressionInSelector(tokens)),
         },
         TkLet => match expr_level {
-            ExprLevel::General => require_let_expr(tokens),
-            ExprLevel::Control => Err(Error::LetStatementInDefinition(tokens)),
+            ExprLevel::Block => require_let_expr(tokens),
+            ExprLevel::Definition => Err(Error::LetStatementInDefinition(tokens)),
+            ExprLevel::Computation => Err(Error::LetStatementInComputation(tokens)),
             ExprLevel::Selector => Err(Error::LetStatementInSelector(tokens)),
         },
-        TkLeftParen => {
-            advance(tokens);
-            let sub_expr = require_expr(tokens, expr_level)?;
-            require_token(tokens, TkRightParen)?;
-            let parens_expr = Expr::parens(sub_expr);
-            parse_apply(tokens, expr_level, parens_expr)
-        }
+        TkLeftParen => require_parenthesized_expr(tokens, expr_level.non_block()),
         TkLowerIdent => {
             let var_name = require_lower_ident(tokens)?;
             let var_expr = Expr::var(var_name);
-            parse_apply(tokens, expr_level, var_expr)
+            parse_apply(tokens, expr_level.non_block(), var_expr)
         }
         TkUpperIdent => {
             let type_name = require_upper_ident(tokens)?;
@@ -477,12 +495,38 @@ fn require_expr<'a>(outer: &mut TokenSeq<'a>, expr_level: ExprLevel) -> Result<E
     })
 }
 
+fn require_parenthesized_expr<'a>(
+    tokens: &mut TokenSeq<'a>,
+    expr_level: ExprLevel,
+) -> Result<Expr, Error<'a>> {
+    require_token(tokens, TkLeftParen)?;
+
+    if match_token(tokens, TkRightParen) {
+        return Ok(Expr::Unit);
+    }
+
+    let first_expr = require_expr(tokens, expr_level)?;
+
+    if match_token(tokens, TkRightParen) {
+        return Ok(Expr::parens(first_expr));
+    }
+
+    let mut element_exprs = Vec::with_capacity(2);
+
+    while match_token(tokens, TkComma) {
+        let next_expr = require_expr(tokens, expr_level)?;
+        element_exprs.push(next_expr)
+    }
+
+    Ok(Expr::tuple(element_exprs))
+}
+
 fn require_block_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
-    require_expr(tokens, ExprLevel::General)
+    require_expr(tokens, ExprLevel::Block)
 }
 
 fn require_let_def_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
-    require_expr(tokens, ExprLevel::Control)
+    require_expr(tokens, ExprLevel::Definition)
 }
 
 fn require_selector_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
@@ -573,10 +617,8 @@ fn parse_apply<'a>(
             TkDo => return Err(Error::DoExpressionAsParameter(tokens)),
             TkLet => return Err(Error::LetStatementAsParameter(tokens)),
             TkLeftParen => {
-                advance(tokens);
-                let arg_expr = require_expr(tokens, expr_level)?;
-                require_token(tokens, TkRightParen)?;
-                arg_exprs.push(Expr::parens(arg_expr));
+                let arg_expr = require_parenthesized_expr(tokens, expr_level)?;
+                arg_exprs.push(arg_expr);
                 continue;
             }
             TkLowerIdent => {

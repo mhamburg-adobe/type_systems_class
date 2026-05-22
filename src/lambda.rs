@@ -11,6 +11,8 @@ pub enum Expr {
     Lambda(Box<LambdaExpr>),
     Let(Box<LetExpr>),
     IfThenElse(Box<IfThenElseExpr>),
+    Unit,
+    Tuple(Box<[Expr]>),
 }
 
 #[derive(Debug)]
@@ -82,6 +84,10 @@ impl Expr {
         )
     }
 
+    pub fn tuple(elements: Vec<Self>) -> Self {
+        Self::Tuple(Box::from(elements))
+    }
+
     pub fn const_expr(type_name: TypeName) -> Self {
         Self::Const(type_name)
     }
@@ -94,7 +100,7 @@ pub enum TypeExpr {
     Var(TypeVarName),
     Func(Box<TypeExprFunc>),
     Apply(Box<TypeExprApply>),
-    Pair(Box<TypeExprPair>),
+    Tuple(Box<[TypeExpr]>),
 }
 
 #[derive(Debug)]
@@ -107,12 +113,6 @@ struct TypeExprFunc {
 struct TypeExprApply {
     constructor_type_expr: TypeExpr,
     arg_type_expr: TypeExpr,
-}
-
-#[derive(Debug)]
-struct TypeExprPair {
-    first_type_expr: TypeExpr,
-    second_type_expr: TypeExpr,
 }
 
 impl TypeExpr {
@@ -148,13 +148,7 @@ impl TypeExpr {
         )
     }
 
-    pub fn pair(first_type_expr: Self, second_type_expr: Self) -> Self {
-        Self::Pair(
-            TypeExprPair {
-                first_type_expr,
-                second_type_expr,
-            }
-            .into(),
-        )
+    pub fn tuple(element_type_exprs: Vec<TypeExpr>) -> Self {
+        Self::Tuple(Box::from(element_type_exprs))
     }
 }

@@ -486,7 +486,8 @@ fn require_expr<'a>(outer: &mut TokenSeq<'a>, expr_level: ExprLevel) -> Result<E
             let var_expr = Expr::var(var_name);
             parse_apply(tokens, expr_level.non_block(), var_expr)
         }
-        TkUpperIdent => {
+        TkConstant => {
+            advance(tokens);
             let type_name = require_upper_ident(tokens)?;
             Ok(Expr::const_expr(type_name))
         }

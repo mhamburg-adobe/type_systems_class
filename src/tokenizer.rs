@@ -16,6 +16,7 @@ pub enum Token {
     TkHeavyArrow,
     TkSemicolon,
     TkDefEquals,
+    TkConstant,
     TkLowerIdent,
     TkUpperIdent,
     TkType,
@@ -69,6 +70,7 @@ static PATTERNS: &[(Token, &str)] = &[
     (TkHeavyArrow, "=>"),
     (TkSemicolon, ";"),
     (TkDefEquals, "="),
+    (TkConstant, "#" )
 ];
 
 static KEYWORDS: &[(Token, &str)] = &[

@@ -25,6 +25,17 @@ def select_redundant =
         end
     end
 
+def select_constant =
+    lam cond true_branch false_branch =>
+        if cond then
+            true_branch
+        elsif #Int then
+            true_branch
+        else
+            false_branch
+        end
+    end
+
 def select_broken =
     lam cond true_branch false_branch =>
         if cond then

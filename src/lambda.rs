@@ -86,3 +86,75 @@ impl Expr {
         Self::Const(type_name)
     }
 }
+
+#[derive(Debug)]
+pub enum TypeExpr {
+    Unit,
+    Named(TypeName),
+    Var(TypeVarName),
+    Func(Box<TypeExprFunc>),
+    Apply(Box<TypeExprApply>),
+    Pair(Box<TypeExprPair>),
+}
+
+#[derive(Debug)]
+struct TypeExprFunc {
+    param_type_expr: TypeExpr,
+    result_type_expr: TypeExpr,
+}
+
+#[derive(Debug)]
+struct TypeExprApply {
+    constructor_type_expr: TypeExpr,
+    arg_type_expr: TypeExpr,
+}
+
+#[derive(Debug)]
+struct TypeExprPair {
+    first_type_expr: TypeExpr,
+    second_type_expr: TypeExpr,
+}
+
+impl TypeExpr {
+    pub fn unit() -> Self {
+        Self::Unit
+    }
+
+    pub fn named(type_name: TypeName) -> Self {
+        Self::Named(type_name)
+    }
+
+    pub fn var(type_var_name: TypeVarName) -> Self {
+        Self::Var(type_var_name)
+    }
+
+    pub fn func(param_type_expr: Self, result_type_expr: Self) -> Self {
+        Self::Func(
+            TypeExprFunc {
+                param_type_expr,
+                result_type_expr,
+            }
+            .into(),
+        )
+    }
+
+    pub fn apply(constructor_type_expr: Self, arg_type_expr: Self) -> Self {
+        Self::Apply(
+            TypeExprApply {
+                constructor_type_expr,
+                arg_type_expr,
+            }
+            .into(),
+        )
+    }
+
+    pub fn pair(first_type_expr: Self, second_type_expr: Self) -> Self {
+        Self::Pair(
+            TypeExprPair {
+                first_type_expr,
+                second_type_expr,
+            }
+            .into(),
+        )
+    }
+}

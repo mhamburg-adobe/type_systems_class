@@ -163,8 +163,8 @@ impl std::fmt::Debug for TypeKind {
 pub enum TypeExpr {
     Parens(Box<TypeExpr>),
     Unit,
-    TypeName(Name),
-    TypeVar(Name),
+    Named(TypeName),
+    Var(TypeVarName),
     Func(Box<TypeExprFunc>),
     Apply(Box<TypeExprApply>),
     Pair(Box<TypeExprPair>),
@@ -184,8 +184,8 @@ pub struct TypeExprApply {
 
 #[derive(Debug)]
 pub struct TypeExprPair {
-    first_type_expr: TypeExpr,
-    second_type_expr: TypeExpr,
+    pub first_type_expr: TypeExpr,
+    pub second_type_expr: TypeExpr,
 }
 
 impl TypeExpr {
@@ -201,11 +201,11 @@ impl TypeExpr {
     }
 
     pub fn named(type_name: TypeName) -> TypeExpr {
-        TypeExpr::TypeName(type_name)
+        TypeExpr::Named(type_name)
     }
 
     pub fn var(type_var_name: TypeVarName) -> TypeExpr {
-        TypeExpr::TypeVar(type_var_name)
+        TypeExpr::Var(type_var_name)
     }
 
     pub fn apply(constructor_type_expr: TypeExpr, arg_type_exprs: Vec<TypeExpr>) -> TypeExpr {

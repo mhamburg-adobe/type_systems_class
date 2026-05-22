@@ -179,7 +179,7 @@ pub struct TypeExprFunc {
 #[derive(Debug)]
 pub struct TypeExprApply {
     pub constructor_type_expr: TypeExpr,
-    pub arg_type_expr: TypeExpr,
+    pub arg_type_exprs: Vec<TypeExpr>,
 }
 
 #[derive(Debug)]
@@ -208,10 +208,10 @@ impl TypeExpr {
         TypeExpr::TypeVar(type_var_name)
     }
 
-    pub fn apply(constructor_type_expr: TypeExpr, arg_type_expr: TypeExpr) -> TypeExpr {
+    pub fn apply(constructor_type_expr: TypeExpr, arg_type_exprs: Vec<TypeExpr>) -> TypeExpr {
         TypeExpr::Apply(Box::new(TypeExprApply {
             constructor_type_expr,
-            arg_type_expr,
+            arg_type_exprs,
         }))
     }
 

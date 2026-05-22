@@ -381,12 +381,17 @@ fn apply_type_arguments<'a>(
     allow_arguments: bool,
 ) -> Result<TypeExpr, Error<'a>> {
     if allow_arguments {
-        let mut result_type_expr = head_type_expr;
-        // Left-associative so we can just use a loop.
+        let mut arg_type_exprs = Vec::new();
+        // Accumulate the arguments if any
         while let Some(arg_type_expr) = match_simple_type_expr(tokens, false)? {
-            result_type_expr = TypeExpr::apply(result_type_expr, arg_type_expr)
+            arg_type_exprs.push(arg_type_expr)
         }
-        Ok(result_type_expr)
+        if arg_type_exprs.is_empty() {
+            Ok(head_type_expr)
+        } else {
+            arg_type_exprs.shrink_to_fit();
+            Ok(TypeExpr::apply(head_type_expr, arg_type_exprs))
+        }
     } else if peek_simple_type_expr(tokens) {
         Err(Error::TypeArgumentsDisallowed(tokens))
     } else {

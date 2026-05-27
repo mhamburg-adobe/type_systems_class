@@ -7,12 +7,21 @@ pub enum Error {
     NotYetImplemented,
 }
 
+/* We use a parenthesized syntax for a number of types in which we describe
+unit, a single element wrapped in parentheses, or a tuple. */
+
+pub trait Parenthesized: Sized + Clone {
+    fn unit() -> Self;
+    fn parens(sub: Self) -> Self;
+    fn tuple(elements: &[Self]) -> Self;
+}
+
 /* At the outer level we are going to parse into a document. It will consist of a sequence
 of statements. */
 
 #[derive(Debug)]
 pub struct Doc {
-    pub statements: Vec<Statement>,
+    pub statements: Box<[Statement]>,
 }
 
 /* Statements are either type declarations or value declarations. */
@@ -21,7 +30,7 @@ pub struct Doc {
 pub enum Statement {
     TypeDecl {
         type_name: TypeName,
-        opt_type_params: Option<Vec<TypeParam>>,
+        opt_type_params: Option<Box<[TypeParam]>>,
         opt_type_kind: Option<TypeKind>,
         opt_type_def: Option<TypeDef>,
     },
@@ -86,7 +95,7 @@ pub enum TypeDef {}
 impl Statement {
     pub fn opaque_type_decl(
         type_name: TypeName,
-        opt_type_params: Option<Vec<TypeParam>>,
+        opt_type_params: Option<Box<[TypeParam]>>,
         opt_type_kind: Option<TypeKind>,
     ) -> Self {
         Self::TypeDecl {
@@ -159,34 +168,44 @@ impl std::fmt::Debug for TypeKind {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum TypeExpr {
-    Parens(Box<TypeExpr>),
     Unit,
+    Parens(Box<TypeExpr>),
+    Tuple(Box<[TypeExpr]>),
     Named(TypeName),
     Var(TypeVarName),
     Func(Box<TypeExprFunc>),
     Apply(Box<TypeExprApply>),
-    Tuple(Box<[TypeExpr]>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TypeExprFunc {
     pub param_type_expr: TypeExpr,
     pub result_type_expr: TypeExpr,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TypeExprApply {
     pub constructor_type_expr: TypeExpr,
-    pub arg_type_exprs: Vec<TypeExpr>,
+    pub arg_type_exprs: Box<[TypeExpr]>,
 }
 
-impl TypeExpr {
-    pub fn parens(sub_type_expr: TypeExpr) -> TypeExpr {
+impl Parenthesized for TypeExpr {
+    fn unit() -> TypeExpr {
+        TypeExpr::Unit
+    }
+
+    fn parens(sub_type_expr: TypeExpr) -> TypeExpr {
         TypeExpr::Parens(Box::new(sub_type_expr))
     }
 
+    fn tuple(elements: &[TypeExpr]) -> TypeExpr {
+        TypeExpr::Tuple(elements.into())
+    }
+}
+
+impl TypeExpr {
     pub fn func(param_type_expr: TypeExpr, result_type_expr: TypeExpr) -> TypeExpr {
         TypeExpr::Func(Box::new(TypeExprFunc {
             param_type_expr,
@@ -202,82 +221,80 @@ impl TypeExpr {
         TypeExpr::Var(type_var_name)
     }
 
-    pub fn apply(constructor_type_expr: TypeExpr, arg_type_exprs: Vec<TypeExpr>) -> TypeExpr {
+    pub fn apply(constructor_type_expr: TypeExpr, arg_type_exprs: &[TypeExpr]) -> TypeExpr {
         TypeExpr::Apply(Box::new(TypeExprApply {
             constructor_type_expr,
-            arg_type_exprs,
+            arg_type_exprs: arg_type_exprs.into(),
         }))
-    }
-
-    pub fn tuple(elements: Vec<TypeExpr>) -> TypeExpr {
-        TypeExpr::Tuple(Box::from(elements))
-    }
-
-    pub fn unit() -> TypeExpr {
-        TypeExpr::Unit
     }
 }
 
 /* A friendly version of the lambda calculus */
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Expr {
     Var(VarName),
     Const(TypeName),
     Apply(Box<ApplyExpr>),
+    Unit,
+    Parens(Box<Expr>),
+    Tuple(Box<[Expr]>),
     Let(Box<LetExpr>),
     Lambda(Box<LambdaExpr>),
     IfThenElse(Box<IfThenElseExpr>),
-    Parens(Box<Expr>),
-    Unit,
-    Tuple(Box<[Expr]>),
     Do(Box<Expr>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ApplyExpr {
     pub func_expr: Expr,
-    pub arg_exprs: Vec<Expr>,
+    pub arg_exprs: Box<[Expr]>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LetExpr {
-    pub var_name: VarName,
+    pub pattern: Pattern,
     pub def_expr: Expr,
     pub body_expr: Expr,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LambdaExpr {
-    pub param_names: Vec<VarName>,
+    pub param_names: Box<[VarName]>,
     pub body_expr: Expr,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct IfThenElseExpr {
-    pub branches: Vec<IfBranch>,
+    pub branches: Box<[IfBranch]>,
     pub else_expr: Expr,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct IfBranch {
     pub cond_expr: Expr,
     pub consequent_expr: Expr,
 }
 
-impl Expr {
-    pub fn parens(sub_expr: Expr) -> Self {
+impl Parenthesized for Expr {
+    fn unit() -> Self {
+        Self::Unit
+    }
+
+    fn parens(sub_expr: Expr) -> Self {
         Self::Parens(sub_expr.into())
     }
 
-    pub fn tuple(elements: Vec<Expr>) -> Self {
-        Self::Tuple(Box::from(elements))
+    fn tuple(elements: &[Expr]) -> Self {
+        Self::Tuple(elements.into())
     }
+}
 
-    pub fn let_expr(var_name: VarName, def_expr: Expr, body_expr: Expr) -> Self {
+impl Expr {
+    pub fn let_expr(pattern: Pattern, def_expr: Expr, body_expr: Expr) -> Self {
         Self::Let(
             LetExpr {
-                var_name,
+                pattern,
                 def_expr,
                 body_expr,
             }
@@ -285,10 +302,10 @@ impl Expr {
         )
     }
 
-    pub fn lambda(param_names: Vec<VarName>, body_expr: Expr) -> Self {
+    pub fn lambda(param_names: &[VarName], body_expr: Expr) -> Self {
         Self::Lambda(
             LambdaExpr {
-                param_names,
+                param_names: param_names.into(),
                 body_expr,
             }
             .into(),
@@ -303,20 +320,20 @@ impl Expr {
         Self::Const(type_name)
     }
 
-    pub fn apply(func_expr: Expr, arg_exprs: Vec<Expr>) -> Self {
+    pub fn apply(func_expr: Expr, arg_exprs: &[Expr]) -> Self {
         Self::Apply(
             ApplyExpr {
                 func_expr,
-                arg_exprs,
+                arg_exprs: arg_exprs.into(),
             }
             .into(),
         )
     }
 
-    pub fn if_then_else(branches: Vec<IfBranch>, else_expr: Expr) -> Self {
+    pub fn if_then_else(branches: &[IfBranch], else_expr: Expr) -> Self {
         Self::IfThenElse(
             IfThenElseExpr {
-                branches,
+                branches: branches.into(),
                 else_expr,
             }
             .into(),
@@ -325,5 +342,38 @@ impl Expr {
 
     pub fn do_expr(body_expr: Expr) -> Self {
         Self::Do(body_expr.into())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Pattern {
+    Blank(Name),
+    Var(VarName),
+    Unit,
+    Parens(Box<Pattern>),
+    Tuple(Box<[Pattern]>),
+}
+
+impl Parenthesized for Pattern {
+    fn unit() -> Self {
+        Self::Unit
+    }
+
+    fn parens(sub_pat: Pattern) -> Self {
+        Self::Parens(sub_pat.into())
+    }
+
+    fn tuple(elements: &[Pattern]) -> Self {
+        Self::Tuple(elements.into())
+    }
+}
+
+impl Pattern {
+    pub fn blank(name: Name) -> Self {
+        Self::Blank(name)
+    }
+
+    pub fn var(var_name: VarName) -> Self {
+        Self::Var(var_name)
     }
 }

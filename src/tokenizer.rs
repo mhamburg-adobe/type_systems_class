@@ -1,7 +1,17 @@
-#[derive(Debug)]
 pub enum Error {
     UnexpectedCharacter(String),
-    ScanningIdent(String),
+    InternalScanningIdent(String),
+}
+
+// FIXME-MUST-IMPLEMENT: Better error formatting...
+
+impl std::fmt::Debug for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+            Error::UnexpectedCharacter(s) => write!(f, "Unexpectected character: {}", s),
+            Error::InternalScanningIdent(s) => write!(f, "Internal error scanning ident: {}", s),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -19,6 +29,7 @@ pub enum Token {
     TkConstant,
     TkLowerIdent,
     TkUpperIdent,
+    TkUnderscoreIdent,
     TkType,
     TkDef,
     TkEnd,
@@ -45,9 +56,15 @@ impl<'a> TokenData<'a> {
     }
 }
 
+impl<'a> std::fmt::Display for TokenData<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        write!(f, "{:#?}({:#?})", self.token, self.text)
+    }
+}
+
 impl<'a> std::fmt::Debug for TokenData<'a> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
-        write!(f, "( {:#?}, {:#?} )", self.token, self.text)
+        std::fmt::Display::fmt(self, f)
     }
 }
 
@@ -70,7 +87,7 @@ static PATTERNS: &[(Token, &str)] = &[
     (TkHeavyArrow, "=>"),
     (TkSemicolon, ";"),
     (TkDefEquals, "="),
-    (TkConstant, "#" )
+    (TkConstant, "#"),
 ];
 
 static KEYWORDS: &[(Token, &str)] = &[
@@ -106,7 +123,7 @@ fn scan_token<'a>(text: &mut &'a str) -> Result<TokenData<'a>, Error> {
     match remaining.chars().next() {
         Some(c) => {
             // Identifiers
-            if c.is_ascii_alphabetic() {
+            if is_leading_ident_char(c) {
                 let ident = scan_ident(&mut remaining)?;
                 *text = remaining;
                 return Ok(ident);
@@ -152,8 +169,9 @@ fn scan_ident<'a>(text: &mut &'a str) -> Result<TokenData<'a>, Error> {
     /* Extract the ident. */
     let ident = &text[0..length];
 
+    /* Determine the type based on the first character. */
     match ident.chars().next() {
-        None => Err(Error::ScanningIdent(String::from(*text))),
+        None => Err(Error::InternalScanningIdent(String::from(*text))),
         Some(c) => {
             if c.is_ascii_lowercase() {
                 *text = remaining;
@@ -166,18 +184,30 @@ fn scan_ident<'a>(text: &mut &'a str) -> Result<TokenData<'a>, Error> {
             } else if c.is_ascii_uppercase() {
                 *text = remaining;
                 Ok(TokenData::new(TkUpperIdent, ident))
+            } else if c == '_' {
+                *text = remaining;
+                Ok(TokenData::new(TkUnderscoreIdent, ident))
             } else {
-                Err(Error::ScanningIdent(String::from(*text)))
+                Err(Error::InternalScanningIdent(String::from(*text)))
             }
         }
     }
 }
 
+/* Character in any position in an identifier. */
 fn is_ident_char(c: char) -> bool {
     if c.is_ascii_alphanumeric() {
         return true;
     }
     matches!(c, '_' | '\'')
+}
+
+/* First character in an identifier */
+fn is_leading_ident_char(c: char) -> bool {
+    if c.is_ascii_alphanumeric() {
+        return true;
+    }
+    matches!(c, '_')
 }
 
 pub fn scan_tokens<'a>(text: &'a str, tokens: &mut Vec<TokenData<'a>>) -> Result<(), Error> {

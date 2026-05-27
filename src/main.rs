@@ -39,9 +39,22 @@ impl Env {
     }
 }
 
-#[derive(Debug)]
 enum Error {
     AttemptToRedefine(VarName),
+    TypeInferenceIsNotYetImplemented(VarName),
+    Import(import::Error),
+}
+
+impl std::fmt::Debug for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+            Error::AttemptToRedefine(var_name) => write!(f, "Attempt to redefine: {:?}", var_name),
+            Error::TypeInferenceIsNotYetImplemented(var_name) => {
+                write!(f, "Type inference is not yet implemented: {:?}", var_name)
+            }
+            Error::Import(import_error) => write!(f, "Import Error: {:#?}", import_error),
+        }
+    }
 }
 
 const TEST_TEXT: &str = include_str!("test_text.txt");
@@ -56,7 +69,6 @@ fn main() {
         let mut env = Env::new();
         for statement in doc.statements.iter() {
             use syntax::Statement;
-            use syntax::ValueDeclCase;
             match statement {
                 Statement::TypeDecl {
                     type_name,
@@ -66,27 +78,35 @@ fn main() {
                 } => (),
                 Statement::ValueDecl {
                     value_name,
-                    value_decl_case: ValueDeclCase::DefOnly { def_expr },
-                } => match import::import_expr(&env, def_expr) {
-                    Ok(imported_expr) => match env.define_global_value(value_name) {
-                        Ok(()) => println!("{:#?} = {:#?}", value_name, imported_expr),
-                        Err(error) => {
-                            println!("{:#?} failed registration: {:#?}", value_name, error)
-                        }
-                    },
-                    Err(error) => {
-                        println!("{:#?} failed: {:#?}", value_name, error);
-                    }
+                    value_decl_case,
+                } => match process_value_decl(&mut env, value_name, value_decl_case) {
+                    Ok(()) => println!("Defined: {:#?}", value_name),
+                    Err(err) => println!("Failed: {:#?} -- {:#?}", value_name, err),
                 },
-                Statement::ValueDecl {
-                    value_name,
-                    value_decl_case: ValueDeclCase::TypeAndDef { .. },
-                } => (),
-                Statement::ValueDecl {
-                    value_name,
-                    value_decl_case: ValueDeclCase::TypeOnly { .. },
-                } => (),
             }
+        }
+    }
+}
+
+fn process_value_decl(
+    env: &mut Env,
+    value_name: &VarName,
+    value_decl_case: &syntax::ValueDeclCase,
+) -> Result<(), Error> {
+    use syntax::ValueDeclCase as VDC;
+    match value_decl_case {
+        VDC::DefOnly { .. } => Err(Error::TypeInferenceIsNotYetImplemented(value_name.clone())),
+        VDC::TypeOnly { type_expr } => {
+            let _type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
+            env.define_global_value(value_name)
+        }
+        VDC::TypeAndDef {
+            type_expr,
+            def_expr,
+        } => {
+            let _type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
+            let _def_expr = import::import_expr(env, def_expr).map_err(Error::Import)?;
+            env.define_global_value(value_name)
         }
     }
 }

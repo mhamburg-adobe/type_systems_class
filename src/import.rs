@@ -1,23 +1,50 @@
 /* Convert external syntax to internal forms. */
 
-use crate::lambda;
+use crate::lambda as L;
 use crate::names::*;
-use crate::syntax;
+use crate::syntax as S;
 
 /* The primary function provided by this module converts "external" syntax
 expressions to internal curried Lambda calculus form. */
 
-pub fn import_expr<E: EnvLookup>(env: &E, expr: &syntax::Expr) -> Result<lambda::Expr, Error> {
+pub fn import_expr<E: EnvLookup>(env: &E, expr: &S::Expr) -> Result<L::Expr, Error> {
     Context::new(env).import_expr(expr)
+}
+
+/* We can also import a type declaration expression. */
+
+pub fn import_type_decl<E: EnvLookup>(
+    env: &E,
+    type_expr: &S::TypeExpr,
+) -> Result<L::TypeDecl, Error> {
+    Context::new(env).import_type_decl(type_expr)
 }
 
 /* Conversion checks that variables are defined at their point of use and that
 such usage does not represent an illegal recursion.  */
 
-#[derive(Debug)]
 pub enum Error {
     RecursiveVariableUsage(VarName),
     UndefinedVariable(VarName),
+    RepeatedVariableInPattern(VarName),
+    LambdasMustHaveParameters,
+}
+
+impl std::fmt::Debug for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+            Error::RecursiveVariableUsage(var_name) => {
+                write!(f, "Illegal recursive variable usage: {:#?}", var_name)
+            }
+            Error::UndefinedVariable(var_name) => {
+                write!(f, "Illegal undefined variable: {:#?}", var_name)
+            }
+            Error::RepeatedVariableInPattern(var_name) => {
+                write!(f, "Illegal repeated variable in pattern: {:#?}", var_name)
+            }
+            Error::LambdasMustHaveParameters => write!(f, "Lambda must have parameters"),
+        }
+    }
 }
 
 /* We need to look up values in the global environment containing previously defined
@@ -30,6 +57,7 @@ pub trait EnvLookup {
 struct Context<'e, E: EnvLookup> {
     env: &'e E,
     locals: Vec<VarEntry>,
+    type_vars: Vec<TypeVarName>,
 }
 
 struct VarEntry {
@@ -42,35 +70,34 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         Self {
             env,
             locals: Vec::new(),
+            type_vars: Vec::new(),
         }
     }
 
     /* The core recursive loop for converting external expression syntax to curried
     Lambda calculus form.  */
 
-    fn import_expr(&mut self, expr: &syntax::Expr) -> Result<lambda::Expr, Error> {
-        use syntax::Expr;
+    fn import_expr(&mut self, expr: &S::Expr) -> Result<L::Expr, Error> {
+        use S::Expr as E;
         match expr {
-            Expr::Parens(sub_expr) => self.import_expr(sub_expr),
-            Expr::Var(var_name) => self.import_var(var_name),
-            Expr::Const(type_name) => self.import_const(type_name),
-            Expr::Apply(apply_expr) => {
-                self.import_apply(&apply_expr.func_expr, &apply_expr.arg_exprs)
+            E::Parens(sub_expr) => self.import_expr(sub_expr),
+            E::Var(var_name) => self.import_var(var_name),
+            E::Const(type_name) => self.import_const(type_name),
+            E::Apply(apply_expr) => self.import_apply(&apply_expr.func_expr, &apply_expr.arg_exprs),
+            E::Let(let_expr) => {
+                self.import_let(&let_expr.pattern, &let_expr.def_expr, &let_expr.body_expr)
             }
-            Expr::Let(let_expr) => {
-                self.import_let(&let_expr.var_name, &let_expr.def_expr, &let_expr.body_expr)
-            }
-            Expr::Lambda(lambda_expr) => {
+            E::Lambda(lambda_expr) => {
                 self.import_lambda(&lambda_expr.param_names, &lambda_expr.body_expr)
             }
-            Expr::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
-            Expr::Do(sub_expr) => self.import_expr(sub_expr),
-            Expr::Unit => Ok(lambda::Expr::Unit),
-            Expr::Tuple(elements) => self.import_tuple(&elements),
+            E::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
+            E::Do(sub_expr) => self.import_expr(sub_expr),
+            E::Unit => Ok(L::Expr::Unit),
+            E::Tuple(elements) => self.import_tuple(elements),
         }
     }
 
-    fn import_var(&mut self, var_name: &VarName) -> Result<lambda::Expr, Error> {
+    fn import_var(&mut self, var_name: &VarName) -> Result<L::Expr, Error> {
         // When we import a variable we check that is defined and allows recursion.
         match self
             .locals
@@ -81,83 +108,94 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                 if entry.block_recursion {
                     Err(Error::RecursiveVariableUsage(var_name.clone()))
                 } else {
-                    Ok(lambda::Expr::Var(var_name.clone()))
+                    Ok(L::Expr::Var(var_name.clone()))
                 }
             }
             None => match self.env.lookup_global_value(var_name) {
-                Some(()) => Ok(lambda::Expr::Global(var_name.clone())),
+                Some(()) => Ok(L::Expr::Global(var_name.clone())),
                 None => Err(Error::UndefinedVariable(var_name.clone())),
             },
         }
     }
 
-    fn import_const(&mut self, type_name: &TypeName) -> Result<lambda::Expr, Error> {
-        Ok(lambda::Expr::const_expr(type_name.clone()))
+    fn import_const(&mut self, type_name: &TypeName) -> Result<L::Expr, Error> {
+        Ok(L::Expr::const_expr(type_name.clone()))
     }
 
     fn import_apply(
         &mut self,
-        func_expr: &syntax::Expr,
-        arg_exprs: &[syntax::Expr],
-    ) -> Result<lambda::Expr, Error> {
+        func_expr: &S::Expr,
+        arg_exprs: &[S::Expr],
+    ) -> Result<L::Expr, Error> {
         let mut final_expr = self.import_expr(func_expr)?;
         for arg_expr in arg_exprs.iter() {
             let imported_arg_expr = self.import_expr(arg_expr)?;
-            final_expr = lambda::Expr::apply(final_expr, imported_arg_expr);
+            final_expr = L::Expr::apply(final_expr, imported_arg_expr);
         }
         Ok(final_expr)
     }
 
     fn import_let(
         &mut self,
-        var_name: &VarName,
-        def_expr: &syntax::Expr,
-        body_expr: &syntax::Expr,
-    ) -> Result<lambda::Expr, Error> {
-        let block_recursion = !allow_recursion(def_expr);
-        let def_expr = self.with_var(var_name, block_recursion, |ctx| ctx.import_expr(def_expr))?;
-        let body_expr = self.with_var(var_name, false, |ctx| ctx.import_expr(body_expr))?;
-        Ok(lambda::Expr::let_expr(
-            var_name.clone(),
-            def_expr,
-            body_expr,
-        ))
+        pattern: &S::Pattern,
+        def_expr: &S::Expr,
+        body_expr: &S::Expr,
+    ) -> Result<L::Expr, Error> {
+        let def_pattern = self.import_pattern(pattern)?;
+        if let Some(var_name) = def_pattern.to_simple_var() {
+            let block_recursion = !allow_recursion(def_expr);
+            let def_expr =
+                self.with_var(&var_name, block_recursion, |ctx| ctx.import_expr(def_expr))?;
+            let body_expr = self.with_var(&var_name, false, |ctx| ctx.import_expr(body_expr))?;
+            Ok(L::Expr::let_expr(def_pattern, def_expr, body_expr))
+        } else {
+            let def_expr =
+                self.with_pattern_vars(&def_pattern, true, |ctx| ctx.import_expr(def_expr))?;
+            let body_expr =
+                self.with_pattern_vars(&def_pattern, false, |ctx| ctx.import_expr(body_expr))?;
+            Ok(L::Expr::let_expr(def_pattern, def_expr, body_expr))
+        }
     }
 
-    fn import_tuple(&mut self, elements: &[syntax::Expr]) -> Result<lambda::Expr, Error> {
+    fn import_tuple(&mut self, elements: &[S::Expr]) -> Result<L::Expr, Error> {
         let imported_elements = elements
             .iter()
             .map(|e| self.import_expr(e))
-            .collect::<Result<Vec<lambda::Expr>, Error>>()?;
-        Ok(lambda::Expr::tuple(imported_elements))
+            .collect::<Result<Vec<L::Expr>, Error>>()?;
+        Ok(L::Expr::tuple(&imported_elements))
     }
 
     fn import_lambda(
         &mut self,
         param_names: &[VarName],
-        body_expr: &syntax::Expr,
-    ) -> Result<lambda::Expr, Error> {
+        body_expr: &S::Expr,
+    ) -> Result<L::Expr, Error> {
         if param_names.is_empty() {
-            self.import_expr(body_expr)
+            Err(Error::LambdasMustHaveParameters)
         } else {
             let var_name = &param_names[0];
             let inner_expr = self.with_var(var_name, false, |ctx| {
-                ctx.import_lambda(&param_names[1..], body_expr)
+                let remaining_params = &param_names[1..];
+                if remaining_params.is_empty() {
+                    ctx.import_expr(body_expr)
+                } else {
+                    ctx.import_lambda(remaining_params, body_expr)
+                }
             })?;
-            Ok(lambda::Expr::lambda(var_name.clone(), inner_expr))
+            Ok(L::Expr::lambda(var_name.clone(), inner_expr))
         }
     }
 
     fn import_if(
         &mut self,
-        branches: &[syntax::IfBranch],
-        else_expr: &syntax::Expr,
-    ) -> Result<lambda::Expr, Error> {
+        branches: &[S::IfBranch],
+        else_expr: &S::Expr,
+    ) -> Result<L::Expr, Error> {
         let mut final_expr = self.import_expr(else_expr)?;
         for branch in branches.iter().rev() {
             let cond_expr = self.import_expr(&branch.cond_expr)?;
             let consequent_expr = self.import_expr(&branch.consequent_expr)?;
-            final_expr = lambda::Expr::if_then_else(cond_expr, consequent_expr, final_expr)
+            final_expr = L::Expr::if_then_else(cond_expr, consequent_expr, final_expr)
         }
         Ok(final_expr)
     }
@@ -171,72 +209,165 @@ impl<'e, E: EnvLookup> Context<'e, E> {
     where
         F: Fn(&mut Self) -> Result<X, Error>,
     {
+        self.with_vars(std::slice::from_ref(var_name), block_recursion, inner)
+    }
+
+    fn with_pattern_vars<X, F>(
+        &mut self,
+        pattern: &L::Pattern,
+        block_recursion: bool,
+        inner: F,
+    ) -> Result<X, Error>
+    where
+        F: Fn(&mut Self) -> Result<X, Error>,
+    {
+        self.with_vars(&pattern.vars, block_recursion, inner)
+    }
+
+    fn with_vars<X, F>(
+        &mut self,
+        var_names: &[VarName],
+        block_recursion: bool,
+        inner: F,
+    ) -> Result<X, Error>
+    where
+        F: Fn(&mut Self) -> Result<X, Error>,
+    {
         // FIXME: If we wanted to do checking for shadowing, this is where it
-        // should go.
+        // should go. We might also want to distinguish between shadowing within
+        // the slice and shadowing existing variables.
         let old_height = self.locals.len();
-        self.locals.push(VarEntry {
-            var_name: var_name.clone(),
-            block_recursion,
-        });
+        for var_name in var_names.iter() {
+            self.locals.push(VarEntry {
+                var_name: var_name.clone(),
+                block_recursion,
+            });
+        }
         let rx = inner(self);
         self.locals.truncate(old_height);
         rx
+    }
+
+    fn import_pattern(&mut self, pattern: &S::Pattern) -> Result<L::Pattern, Error> {
+        let mut pat_vars = Vec::new();
+        let root_element = self.import_pattern_element(&mut pat_vars, pattern)?;
+        Ok(L::Pattern {
+            vars: Box::from(pat_vars),
+            root_element,
+        })
+    }
+
+    fn import_pattern_element(
+        &mut self,
+        pat_vars: &mut Vec<VarName>,
+        pattern: &S::Pattern,
+    ) -> Result<L::PatternElement, Error> {
+        match pattern {
+            S::Pattern::Blank(_) => Ok(L::PatternElement::blank()),
+            S::Pattern::Unit => Ok(L::PatternElement::unit()),
+            S::Pattern::Parens(sub_pat) => self.import_pattern_element(pat_vars, sub_pat),
+            S::Pattern::Tuple(elements) => {
+                let imported_elements = elements
+                    .iter()
+                    .map(|element| self.import_pattern_element(pat_vars, element))
+                    .collect::<Result<Vec<L::PatternElement>, Error>>()?;
+                Ok(L::PatternElement::tuple(&imported_elements))
+            }
+            S::Pattern::Var(var_name) => {
+                if pat_vars.contains(var_name) {
+                    Err(Error::RepeatedVariableInPattern(var_name.clone()))
+                } else {
+                    pat_vars.push(var_name.clone());
+                    Ok(L::PatternElement::var(var_name.clone()))
+                }
+            }
+        }
+    }
+
+    fn defines_type_var(&self, type_var_name: &TypeVarName) -> bool {
+        self.type_vars.contains(type_var_name)
     }
 }
 
 /* Should we allow recursion for expressions defined using the indicated
 syntax? (Generally, we only allow recursion if the definition is a lambda.) */
 
-fn allow_recursion(expr: &syntax::Expr) -> bool {
-    use syntax::Expr;
+fn allow_recursion(expr: &S::Expr) -> bool {
+    use S::Expr as E;
     match expr {
-        Expr::Parens(sub_expr) => allow_recursion(sub_expr),
-        Expr::Lambda(_) => true,
-        Expr::Var(_) => false,
-        Expr::Const(_) => true,
-        Expr::Apply(_) => false,
-        Expr::IfThenElse(_) => false,
-        Expr::Let(_) => false,
-        Expr::Do(_) => false,
-        Expr::Tuple(_) => false,
-        Expr::Unit => false,
+        E::Parens(sub_expr) => allow_recursion(sub_expr),
+        E::Lambda(_) => true,
+        E::Var(_) => false,
+        E::Const(_) => true,
+        E::Apply(_) => false,
+        E::IfThenElse(_) => false,
+        E::Let(_) => false,
+        E::Do(_) => false,
+        E::Tuple(_) => false,
+        E::Unit => false,
     }
 }
 
 impl<'e, E: EnvLookup> Context<'e, E> {
-    fn import_type_expr(&self, type_expr: &syntax::TypeExpr) -> Result<lambda::TypeExpr, Error> {
-        use syntax::TypeExpr;
+    fn import_type_decl(&self, type_expr: &S::TypeExpr) -> Result<L::TypeDecl, Error> {
+        let mut free_type_vars = Vec::new();
+        let type_decl_expr = self.import_type_decl_expr(&mut free_type_vars, type_expr)?;
+        Ok(L::TypeDecl {
+            type_vars: free_type_vars.into(),
+            type_decl_expr,
+        })
+    }
+
+    fn import_type_decl_expr(
+        &self,
+        free_type_vars: &mut Vec<TypeVarName>,
+        type_expr: &S::TypeExpr,
+    ) -> Result<L::TypeDeclExpr, Error> {
+        use S::TypeExpr as TE;
         match type_expr {
-            TypeExpr::Unit => Ok(lambda::TypeExpr::unit()),
-            TypeExpr::Parens(sub_type_expr) => self.import_type_expr(sub_type_expr),
-            TypeExpr::Named(type_name) => Ok(lambda::TypeExpr::Named(type_name.clone())),
-            TypeExpr::Var(type_var_name) => Ok(lambda::TypeExpr::Var(type_var_name.clone())),
-            TypeExpr::Func(type_expr_func) => {
-                let imported_param_type_expr =
-                    self.import_type_expr(&type_expr_func.param_type_expr)?;
-                let imported_result_type_expr =
-                    self.import_type_expr(&type_expr_func.result_type_expr)?;
-                Ok(lambda::TypeExpr::func(
-                    imported_param_type_expr,
-                    imported_result_type_expr,
+            TE::Unit => Ok(L::TypeDeclExpr::unit()),
+            TE::Parens(sub_type_expr) => self.import_type_decl_expr(free_type_vars, sub_type_expr),
+            TE::Named(type_name) => Ok(L::TypeDeclExpr::Named(type_name.clone())),
+            TE::Var(type_var_name) => {
+                // Check for existing type variable in context
+                if free_type_vars.contains(type_var_name) {
+                    /* Already defined */
+                } else if self.defines_type_var(type_var_name) {
+                    /* Already defined */
+                } else {
+                    free_type_vars.push(type_var_name.clone());
+                }
+                Ok(L::TypeDeclExpr::Var(type_var_name.clone()))
+            }
+            TE::Func(type_expr_func) => {
+                let param_type_decl_expr =
+                    self.import_type_decl_expr(free_type_vars, &type_expr_func.param_type_expr)?;
+                let result_type_decl_expr =
+                    self.import_type_decl_expr(free_type_vars, &type_expr_func.result_type_expr)?;
+                Ok(L::TypeDeclExpr::func(
+                    param_type_decl_expr,
+                    result_type_decl_expr,
                 ))
             }
-            TypeExpr::Tuple(element_type_exprs) => {
-                let imported_type_exprs = element_type_exprs
+            TE::Tuple(element_type_exprs) => {
+                let imported_type_decl_exprs = element_type_exprs
                     .iter()
-                    .map(|te| self.import_type_expr(te))
-                    .collect::<Result<Vec<lambda::TypeExpr>, Error>>()?;
-                Ok(lambda::TypeExpr::tuple(imported_type_exprs))
+                    .map(|te| self.import_type_decl_expr(free_type_vars, te))
+                    .collect::<Result<Vec<L::TypeDeclExpr>, Error>>()?;
+                Ok(L::TypeDeclExpr::tuple(&imported_type_decl_exprs))
             }
-            TypeExpr::Apply(type_expr_apply) => {
-                let mut result_type_expr =
-                    self.import_type_expr(&type_expr_apply.constructor_type_expr)?;
+            TE::Apply(type_expr_apply) => {
+                let mut result_type_decl_expr = self.import_type_decl_expr(
+                    free_type_vars,
+                    &type_expr_apply.constructor_type_expr,
+                )?;
                 for arg_type_expr in &type_expr_apply.arg_type_exprs {
-                    let imported_arg_type_expr = self.import_type_expr(arg_type_expr)?;
-                    result_type_expr =
-                        lambda::TypeExpr::apply(result_type_expr, imported_arg_type_expr);
+                    let arg_type_decl_expr =
+                        self.import_type_decl_expr(free_type_vars, arg_type_expr)?;
+                    result_type_decl_expr =
+                        L::TypeDeclExpr::apply(result_type_decl_expr, arg_type_decl_expr);
                 }
-                Ok(result_type_expr)
+                Ok(result_type_decl_expr)
             }
         }
     }

@@ -84,9 +84,12 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             E::Var(var_name) => self.import_var(var_name),
             E::Const(type_name) => self.import_const(type_name),
             E::Apply(apply_expr) => self.import_apply(&apply_expr.func_expr, &apply_expr.arg_exprs),
-            E::Let(let_expr) => {
-                self.import_let(&let_expr.pattern, &let_expr.def_expr, &let_expr.body_expr)
-            }
+            E::Let(let_expr) => self.import_let(
+                &let_expr.pattern,
+                &let_expr.opt_type_expr,
+                &let_expr.def_expr,
+                &let_expr.body_expr,
+            ),
             E::Lambda(lambda_expr) => {
                 self.import_lambda(&lambda_expr.param_names, &lambda_expr.body_expr)
             }
@@ -138,22 +141,37 @@ impl<'e, E: EnvLookup> Context<'e, E> {
     fn import_let(
         &mut self,
         pattern: &S::Pattern,
+        opt_type_expr: &Option<S::TypeExpr>,
         def_expr: &S::Expr,
         body_expr: &S::Expr,
     ) -> Result<L::Expr, Error> {
         let def_pattern = self.import_pattern(pattern)?;
+        let opt_type_decl = opt_type_expr
+            .as_ref()
+            .map(|td| self.import_type_decl(td))
+            .transpose()?;
         if let Some(var_name) = def_pattern.to_simple_var() {
             let block_recursion = !allow_recursion(def_expr);
             let def_expr =
                 self.with_var(&var_name, block_recursion, |ctx| ctx.import_expr(def_expr))?;
             let body_expr = self.with_var(&var_name, false, |ctx| ctx.import_expr(body_expr))?;
-            Ok(L::Expr::let_expr(def_pattern, def_expr, body_expr))
+            Ok(L::Expr::let_expr(
+                def_pattern,
+                opt_type_decl,
+                def_expr,
+                body_expr,
+            ))
         } else {
             let def_expr =
                 self.with_pattern_vars(&def_pattern, true, |ctx| ctx.import_expr(def_expr))?;
             let body_expr =
                 self.with_pattern_vars(&def_pattern, false, |ctx| ctx.import_expr(body_expr))?;
-            Ok(L::Expr::let_expr(def_pattern, def_expr, body_expr))
+            Ok(L::Expr::let_expr(
+                def_pattern,
+                opt_type_decl,
+                def_expr,
+                body_expr,
+            ))
         }
     }
 

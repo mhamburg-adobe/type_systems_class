@@ -430,7 +430,7 @@ fn require_expr<'a>(outer: &mut TokenSeq<'a>, expr_level: ExprLevel) -> Result<E
             ExprLevel::Selector => Err(Error::IfExpressionInSelector(tokens)),
         },
         TkLet => match expr_level {
-            ExprLevel::Block => require_let_expr(tokens),
+            ExprLevel::Block => expect_let_expr(tokens),
             ExprLevel::Definition => Err(Error::LetStatementInDefinition(tokens)),
             ExprLevel::Computation => Err(Error::LetStatementInComputation(tokens)),
             ExprLevel::Selector => Err(Error::LetStatementInSelector(tokens)),
@@ -557,15 +557,21 @@ fn require_selector_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a
     require_expr(tokens, ExprLevel::Selector)
 }
 
-fn require_let_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
+fn expect_let_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
     parse_guarded(outer, |tokens| {
-        require_token(tokens, TkLet)?;
+        expect_token(tokens, TkLet)?;
         let pattern = require_pattern(tokens)?;
+        let opt_type_expr = if match_token(tokens, TkColon) {
+            let type_expr = require_type_expr(tokens)?;
+            Some(type_expr)
+        } else {
+            None
+        };
         require_token(tokens, TkDefEquals)?;
         let def_expr = require_let_def_expr(tokens)?;
         require_token(tokens, TkSemicolon)?;
         let body_expr = require_block_expr(tokens)?;
-        Ok(Expr::let_expr(pattern, def_expr, body_expr))
+        Ok(Expr::let_expr(pattern, opt_type_expr, def_expr, body_expr))
     })
 }
 

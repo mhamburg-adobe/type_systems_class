@@ -30,6 +30,7 @@ pub struct LambdaExpr {
 #[derive(Debug, Clone)]
 pub struct LetExpr {
     pub pattern: Pattern,
+    pub opt_type_decl: Option<TypeDecl>,
     pub def_expr: Expr,
     pub body_expr: Expr,
 }
@@ -63,10 +64,16 @@ impl Expr {
         )
     }
 
-    pub fn let_expr(pattern: Pattern, def_expr: Expr, body_expr: Expr) -> Self {
+    pub fn let_expr(
+        pattern: Pattern,
+        opt_type_decl: Option<TypeDecl>,
+        def_expr: Expr,
+        body_expr: Expr,
+    ) -> Self {
         Self::Let(
             LetExpr {
                 pattern,
+                opt_type_decl,
                 def_expr,
                 body_expr,
             }

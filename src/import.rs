@@ -150,29 +150,24 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             .as_ref()
             .map(|td| self.import_type_decl(td))
             .transpose()?;
-        if let Some(var_name) = def_pattern.to_simple_var() {
-            let block_recursion = !allow_recursion(def_expr);
-            let def_expr =
-                self.with_var(&var_name, block_recursion, |ctx| ctx.import_expr(def_expr))?;
-            let body_expr = self.with_var(&var_name, false, |ctx| ctx.import_expr(body_expr))?;
-            Ok(L::Expr::let_expr(
-                def_pattern,
-                opt_type_decl,
-                def_expr,
-                body_expr,
-            ))
-        } else {
-            let def_expr =
-                self.with_pattern_vars(&def_pattern, true, |ctx| ctx.import_expr(def_expr))?;
-            let body_expr =
-                self.with_pattern_vars(&def_pattern, false, |ctx| ctx.import_expr(body_expr))?;
-            Ok(L::Expr::let_expr(
-                def_pattern,
-                opt_type_decl,
-                def_expr,
-                body_expr,
-            ))
-        }
+        let block_recursion = def_pattern.to_simple_var().is_none() || !allow_recursion(def_expr);
+        let type_decl_type_vars = opt_type_decl
+            .as_ref()
+            .map(|type_decl| unwrap_opt_boxed_slice(&type_decl.opt_type_vars))
+            .unwrap_or_default();
+        let def_expr = self.with_type_vars(type_decl_type_vars, |inner_ctx| {
+            inner_ctx.with_pattern_vars(&def_pattern, block_recursion, |inner_ctx2| {
+                inner_ctx2.import_expr(def_expr)
+            })
+        })?;
+        let body_expr =
+            self.with_pattern_vars(&def_pattern, false, |ctx| ctx.import_expr(body_expr))?;
+        Ok(L::Expr::let_expr(
+            def_pattern,
+            opt_type_decl,
+            def_expr,
+            body_expr,
+        ))
     }
 
     fn import_tuple(&mut self, elements: &[S::Expr]) -> Result<L::Expr, Error> {
@@ -266,6 +261,19 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         rx
     }
 
+    fn with_type_vars<X, F>(&mut self, type_vars: &[TypeVarName], inner: F) -> Result<X, Error>
+    where
+        F: Fn(&mut Self) -> Result<X, Error>,
+    {
+        let old_height = self.type_vars.len();
+        for type_var_name in type_vars.iter() {
+            self.type_vars.push(type_var_name.clone());
+        }
+        let rx = inner(self);
+        self.type_vars.truncate(old_height);
+        rx
+    }
+
     fn import_pattern(&mut self, pattern: &S::Pattern) -> Result<L::Pattern, Error> {
         let mut pat_vars = Vec::new();
         let root_element = self.import_pattern_element(&mut pat_vars, pattern)?;
@@ -331,7 +339,11 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         let mut free_type_vars = Vec::new();
         let type_decl_expr = self.import_type_decl_expr(&mut free_type_vars, type_expr)?;
         Ok(L::TypeDecl {
-            type_vars: free_type_vars.into(),
+            opt_type_vars: if free_type_vars.is_empty() {
+                None
+            } else {
+                Some(free_type_vars.into_boxed_slice())
+            },
             type_decl_expr,
         })
     }
@@ -389,4 +401,8 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             }
         }
     }
+}
+
+fn unwrap_opt_boxed_slice<T>(opt_boxed: &Option<Box<[T]>>) -> &[T] {
+    opt_boxed.as_ref().map(|boxed| &**boxed).unwrap_or_default()
 }

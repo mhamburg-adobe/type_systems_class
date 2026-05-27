@@ -82,7 +82,7 @@ fn parse_seq_to_opt_slice<Src, X, E>(
     if vector.is_empty() {
         Ok(None)
     } else {
-        Ok(Some(Box::from(vector)))
+        Ok(Some(vector.into_boxed_slice()))
     }
 }
 

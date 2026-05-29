@@ -17,7 +17,7 @@ pub enum Expr {
 
 #[derive(Debug, Clone)]
 pub struct ApplyExpr {
-    pub func_expr: Expr,
+    pub fn_expr: Expr,
     pub arg_expr: Expr,
 }
 
@@ -54,14 +54,8 @@ impl Expr {
         )
     }
 
-    pub fn apply(func_expr: Expr, arg_expr: Expr) -> Self {
-        Self::Apply(
-            ApplyExpr {
-                func_expr,
-                arg_expr,
-            }
-            .into(),
-        )
+    pub fn apply(fn_expr: Expr, arg_expr: Expr) -> Self {
+        Self::Apply(ApplyExpr { fn_expr, arg_expr }.into())
     }
 
     pub fn let_expr(

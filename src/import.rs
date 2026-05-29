@@ -56,13 +56,8 @@ pub trait EnvLookup {
 
 struct Context<'e, E: EnvLookup> {
     env: &'e E,
-    locals: Vec<VarEntry>,
+    locals: Vec<VarName>,
     type_vars: Vec<TypeVarName>,
-}
-
-struct VarEntry {
-    var_name: VarName,
-    block_recursion: bool,
 }
 
 impl<'e, E: EnvLookup> Context<'e, E> {
@@ -102,22 +97,13 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 
     fn import_var(&mut self, var_name: &VarName) -> Result<L::Expr, Error> {
         // When we import a variable we check that is defined and allows recursion.
-        match self
-            .locals
-            .iter()
-            .find(|&entry| entry.var_name == *var_name)
-        {
-            Some(entry) => {
-                if entry.block_recursion {
-                    Err(Error::RecursiveVariableUsage(var_name.clone()))
-                } else {
-                    Ok(L::Expr::Var(var_name.clone()))
-                }
-            }
-            None => match self.env.lookup_global_value(var_name) {
+        if self.locals.contains(var_name) {
+            Ok(L::Expr::Var(var_name.clone()))
+        } else {
+            match self.env.lookup_global_value(var_name) {
                 Some(()) => Ok(L::Expr::Global(var_name.clone())),
                 None => Err(Error::UndefinedVariable(var_name.clone())),
-            },
+            }
         }
     }
 
@@ -150,18 +136,17 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             .as_ref()
             .map(|td| self.import_type_decl(td))
             .transpose()?;
-        let block_recursion = def_pattern.to_simple_var().is_none() || !allow_recursion(def_expr);
         let type_decl_type_vars = opt_type_decl
             .as_ref()
             .map(|type_decl| unwrap_opt_boxed_slice(&type_decl.opt_type_vars))
             .unwrap_or_default();
         let def_expr = self.with_type_vars(type_decl_type_vars, |inner_ctx| {
-            inner_ctx.with_pattern_vars(&def_pattern, block_recursion, |inner_ctx2| {
+            inner_ctx.with_pattern_vars(&def_pattern, |inner_ctx2| {
                 inner_ctx2.import_expr(def_expr)
             })
         })?;
         let body_expr =
-            self.with_pattern_vars(&def_pattern, false, |ctx| ctx.import_expr(body_expr))?;
+            self.with_pattern_vars(&def_pattern, |ctx| ctx.import_expr(body_expr))?;
         Ok(L::Expr::let_expr(
             def_pattern,
             opt_type_decl,
@@ -187,7 +172,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             Err(Error::LambdasMustHaveParameters)
         } else {
             let var_name = &param_names[0];
-            let inner_expr = self.with_var(var_name, false, |ctx| {
+            let inner_expr = self.with_var(var_name, |ctx| {
                 let remaining_params = &param_names[1..];
                 if remaining_params.is_empty() {
                     ctx.import_expr(body_expr)
@@ -216,31 +201,28 @@ impl<'e, E: EnvLookup> Context<'e, E> {
     fn with_var<X, F>(
         &mut self,
         var_name: &VarName,
-        block_recursion: bool,
         inner: F,
     ) -> Result<X, Error>
     where
         F: Fn(&mut Self) -> Result<X, Error>,
     {
-        self.with_vars(std::slice::from_ref(var_name), block_recursion, inner)
+        self.with_vars(std::slice::from_ref(var_name), inner)
     }
 
     fn with_pattern_vars<X, F>(
         &mut self,
         pattern: &L::Pattern,
-        block_recursion: bool,
         inner: F,
     ) -> Result<X, Error>
     where
         F: Fn(&mut Self) -> Result<X, Error>,
     {
-        self.with_vars(&pattern.vars, block_recursion, inner)
+        self.with_vars(&pattern.vars, inner)
     }
 
     fn with_vars<X, F>(
         &mut self,
         var_names: &[VarName],
-        block_recursion: bool,
         inner: F,
     ) -> Result<X, Error>
     where
@@ -251,11 +233,8 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         // the slice and shadowing existing variables.
         let old_height = self.locals.len();
         for var_name in var_names.iter() {
-            self.locals.push(VarEntry {
-                var_name: var_name.clone(),
-                block_recursion,
-            });
-        }
+            self.locals.push(var_name.clone())
+            };
         let rx = inner(self);
         self.locals.truncate(old_height);
         rx
@@ -312,25 +291,6 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 
     fn defines_type_var(&self, type_var_name: &TypeVarName) -> bool {
         self.type_vars.contains(type_var_name)
-    }
-}
-
-/* Should we allow recursion for expressions defined using the indicated
-syntax? (Generally, we only allow recursion if the definition is a lambda.) */
-
-fn allow_recursion(expr: &S::Expr) -> bool {
-    use S::Expr as E;
-    match expr {
-        E::Parens(sub_expr) => allow_recursion(sub_expr),
-        E::Lambda(_) => true,
-        E::Var(_) => false,
-        E::Const(_) => true,
-        E::Apply(_) => false,
-        E::IfThenElse(_) => false,
-        E::Let(_) => false,
-        E::Do(_) => false,
-        E::Tuple(_) => false,
-        E::Unit => false,
     }
 }
 

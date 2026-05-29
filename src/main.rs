@@ -6,19 +6,21 @@ mod parser;
 mod syntax;
 mod tokenizer;
 
+use crate::lambda::TypeDecl;
 use names::VarName;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /* We maintain the definition environment as a dictionary that we can
 grow as we process value definitions.   */
 
 struct Env {
-    globals: HashMap<names::VarName, ()>,
+    globals: HashMap<names::VarName, Rc<TypeDecl>>,
 }
 
 impl import::EnvLookup for Env {
-    fn lookup_global_value(&self, value_name: &VarName) -> Option<()> {
-        self.globals.get(value_name).copied()
+    fn lookup_global_value(&self, value_name: &VarName) -> Option<Rc<TypeDecl>> {
+        self.globals.get(value_name).cloned()
     }
 }
 
@@ -28,12 +30,16 @@ impl Env {
         Self { globals }
     }
 
-    fn define_global_value(&mut self, value_name: &VarName) -> Result<(), Error> {
+    fn define_global_value(
+        &mut self,
+        value_name: &VarName,
+        type_decl: TypeDecl,
+    ) -> Result<(), Error> {
         use std::collections::hash_map::Entry;
         match self.globals.entry(value_name.clone()) {
             Entry::Occupied(_) => Err(Error::AttemptToRedefine(value_name.clone())),
             Entry::Vacant(entry) => {
-                entry.insert(());
+                entry.insert(Rc::from(type_decl));
                 Ok(())
             }
         }
@@ -98,16 +104,16 @@ fn process_value_decl(
     match value_decl_case {
         VDC::DefOnly { .. } => Err(Error::TypeInferenceIsNotYetImplemented(value_name.clone())),
         VDC::TypeOnly { type_expr } => {
-            let _type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
-            env.define_global_value(value_name)
+            let type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
+            env.define_global_value(value_name, type_decl)
         }
         VDC::TypeAndDef {
             type_expr,
             def_expr,
         } => {
-            let _type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
+            let type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
             let _def_expr = import::import_expr(env, def_expr).map_err(Error::Import)?;
-            env.define_global_value(value_name)
+            env.define_global_value(value_name, type_decl)
         }
     }
 }

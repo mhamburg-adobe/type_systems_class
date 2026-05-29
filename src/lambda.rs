@@ -1,12 +1,13 @@
 /* Lambda calculus (curried) expressions. This also covers internalized type expressions. */
 
 use crate::names::*;
+use std::rc::Rc;
 
 #[derive(Debug, Clone)]
 pub enum Expr {
     Var(VarName),
     Const(TypeName),
-    Global(VarName),
+    Global(VarName, Rc<TypeDecl>),
     Apply(Box<ApplyExpr>),
     Lambda(Box<LambdaExpr>),
     Let(Box<LetExpr>),

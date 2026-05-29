@@ -163,7 +163,7 @@ impl<E> Context<E> {
     variable stack since it is primarily intended for use with references to values from beyond
     the expression being analyzed. */
 
-    fn instantatiate_type_decl(&self, type_decl: &TypeDecl) -> Result<TypeInstanceExpr, Error> {
+    fn instantiate_type_decl(&self, type_decl: &TypeDecl) -> Result<TypeInstanceExpr, Error> {
         Err(Error::Internal(InternalError::NotYetImplemented))
     }
 
@@ -244,7 +244,7 @@ impl<E> Context<E> {
         match expr {
             E::Var(var_name) => self.instantiate_var(var_name),
             E::Const(type_name) => Ok(self.instantiate_const(type_name)),
-            E::Global(_) => Err(Error::Internal(InternalError::NotYetImplemented)),
+            E::Global(_, type_decl) => self.instantiate_type_decl(type_decl),
             E::Unit => Ok(TypeInstanceExpr::Unit),
             E::Tuple(element_exprs) => {
                 let inferred_element_type_exprs = element_exprs
@@ -293,7 +293,7 @@ impl<E> Context<E> {
         match expr {
             // The first batch of types is all based on instantiation. So, we use infer
             // to instantiate and then we check.
-            E::Var(_) | E::Global(_) | E::Const(_) | E::Unit => {
+            E::Var(..) | E::Global(..) | E::Const(..) | E::Unit => {
                 let inferred_type = self.infer_expr(expr)?;
                 self.check_type(want_type_expr, &inferred_type)
             }
@@ -476,14 +476,14 @@ definition expressions. */
 fn allow_recursion(expr: &Expr) -> bool {
     use Expr as E;
     match expr {
-        E::Lambda(_) => true,
-        E::Apply(_) => false,
-        E::IfThenElse(_) => false,
-        E::Let(_) => false,
-        E::Const(_) => false,
-        E::Tuple(_) => false,
-        E::Var(_) => false,
-        E::Global(_) => false,
-        E::Unit => false
+        E::Lambda(..) => true,
+        E::Apply(..) => false,
+        E::IfThenElse(..) => false,
+        E::Let(..) => false,
+        E::Const(..) => false,
+        E::Tuple(..) => false,
+        E::Var(..) => false,
+        E::Global(..) => false,
+        E::Unit => false,
     }
 }

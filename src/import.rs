@@ -3,6 +3,7 @@
 use crate::lambda as L;
 use crate::names::*;
 use crate::syntax as S;
+use std::rc::Rc;
 
 /* The primary function provided by this module converts "external" syntax
 expressions to internal curried Lambda calculus form. */
@@ -51,7 +52,7 @@ impl std::fmt::Debug for Error {
 value names etc. */
 
 pub trait EnvLookup {
-    fn lookup_global_value(&self, value_name: &VarName) -> Option<()>;
+    fn lookup_global_value(&self, value_name: &VarName) -> Option<Rc<L::TypeDecl>>;
 }
 
 struct Context<'e, E: EnvLookup> {
@@ -101,7 +102,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             Ok(L::Expr::Var(var_name.clone()))
         } else {
             match self.env.lookup_global_value(var_name) {
-                Some(()) => Ok(L::Expr::Global(var_name.clone())),
+                Some(type_decl) => Ok(L::Expr::Global(var_name.clone(), type_decl)),
                 None => Err(Error::UndefinedVariable(var_name.clone())),
             }
         }
@@ -141,12 +142,9 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             .map(|type_decl| unwrap_opt_boxed_slice(&type_decl.opt_type_vars))
             .unwrap_or_default();
         let def_expr = self.with_type_vars(type_decl_type_vars, |inner_ctx| {
-            inner_ctx.with_pattern_vars(&def_pattern, |inner_ctx2| {
-                inner_ctx2.import_expr(def_expr)
-            })
+            inner_ctx.with_pattern_vars(&def_pattern, |inner_ctx2| inner_ctx2.import_expr(def_expr))
         })?;
-        let body_expr =
-            self.with_pattern_vars(&def_pattern, |ctx| ctx.import_expr(body_expr))?;
+        let body_expr = self.with_pattern_vars(&def_pattern, |ctx| ctx.import_expr(body_expr))?;
         Ok(L::Expr::let_expr(
             def_pattern,
             opt_type_decl,
@@ -198,33 +196,21 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         Ok(final_expr)
     }
 
-    fn with_var<X, F>(
-        &mut self,
-        var_name: &VarName,
-        inner: F,
-    ) -> Result<X, Error>
+    fn with_var<X, F>(&mut self, var_name: &VarName, inner: F) -> Result<X, Error>
     where
         F: Fn(&mut Self) -> Result<X, Error>,
     {
         self.with_vars(std::slice::from_ref(var_name), inner)
     }
 
-    fn with_pattern_vars<X, F>(
-        &mut self,
-        pattern: &L::Pattern,
-        inner: F,
-    ) -> Result<X, Error>
+    fn with_pattern_vars<X, F>(&mut self, pattern: &L::Pattern, inner: F) -> Result<X, Error>
     where
         F: Fn(&mut Self) -> Result<X, Error>,
     {
         self.with_vars(&pattern.vars, inner)
     }
 
-    fn with_vars<X, F>(
-        &mut self,
-        var_names: &[VarName],
-        inner: F,
-    ) -> Result<X, Error>
+    fn with_vars<X, F>(&mut self, var_names: &[VarName], inner: F) -> Result<X, Error>
     where
         F: Fn(&mut Self) -> Result<X, Error>,
     {
@@ -234,7 +220,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         let old_height = self.locals.len();
         for var_name in var_names.iter() {
             self.locals.push(var_name.clone())
-            };
+        }
         let rx = inner(self);
         self.locals.truncate(old_height);
         rx

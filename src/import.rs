@@ -29,6 +29,7 @@ pub enum Error {
     UndefinedVariable(VarName),
     RepeatedVariableInPattern(VarName),
     LambdasMustHaveParameters,
+    PatternsAreNotSupportedInLet(S::Pattern),
 }
 
 impl std::fmt::Debug for Error {
@@ -44,6 +45,9 @@ impl std::fmt::Debug for Error {
                 write!(f, "Illegal repeated variable in pattern: {:#?}", var_name)
             }
             Error::LambdasMustHaveParameters => write!(f, "Lambda must have parameters"),
+            Error::PatternsAreNotSupportedInLet(pattern) => {
+                write!(f, "Patterns are not yet supported in let: {:#?}", pattern)
+            }
         }
     }
 }
@@ -145,12 +149,16 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             inner_ctx.with_pattern_vars(&def_pattern, |inner_ctx2| inner_ctx2.import_expr(def_expr))
         })?;
         let body_expr = self.with_pattern_vars(&def_pattern, |ctx| ctx.import_expr(body_expr))?;
-        Ok(L::Expr::let_expr(
-            def_pattern,
-            opt_type_decl,
-            def_expr,
-            body_expr,
-        ))
+        if let Some(var_name) = def_pattern.to_simple_var() {
+            Ok(L::Expr::let_var(
+                var_name,
+                opt_type_decl,
+                def_expr,
+                body_expr,
+            ))
+        } else {
+            Err(Error::PatternsAreNotSupportedInLet(pattern.clone()))
+        }
     }
 
     fn import_tuple(&mut self, elements: &[S::Expr]) -> Result<L::Expr, Error> {

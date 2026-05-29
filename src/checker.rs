@@ -1,6 +1,6 @@
 /* Type Checker */
 
-use crate::lambda::{Expr, Pattern, TypeDecl};
+use crate::lambda::{Expr, TypeDecl};
 use crate::names::{TypeName, TypeVarName, VarName};
 use std::rc::Rc;
 
@@ -38,6 +38,7 @@ pub fn check_value_definition<E>(
     opt_type_decl: Option<&TypeDecl>,
     def_expr: &Expr,
 ) -> Result<TypeDecl, Error> {
+    // FIXME: This needs to handle recursive access to the name.
     let mut ctx = Context::new(env);
     match opt_type_decl {
         Some(type_decl) => {
@@ -344,60 +345,66 @@ impl<E> Context<E> {
                     },
                 )
             }
-            E::Let(let_expr) => match (&let_expr.opt_type_decl, let_expr.pattern.to_simple_var()) {
-                (Some(type_decl), Some(var_name)) => {
-                    let local_type_decl = self.import_type_decl(type_decl)?;
-                    // Ugh: We clone to get the borrow checker to release self.
-                    let body_var_type = VariableType::LocalDecl(local_type_decl.clone().into());
-                    let def_var_type = if allow_recursion(&let_expr.def_expr) {
-                        body_var_type.clone()
-                    } else {
-                        VariableType::IllegalRecursion
-                    };
-                    self.with_var(&var_name, def_var_type, |ctx| {
-                        ctx.with_skolemized_local_type_decl(
-                            &local_type_decl,
-                            |ctx2, skolemized_type_expr| {
-                                ctx2.check_expr(&skolemized_type_expr, &let_expr.def_expr)
-                            },
-                        )
-                    })?;
-                    self.with_var(&var_name, body_var_type, |ctx| {
-                        ctx.check_expr(want_type_expr, &let_expr.body_expr)
-                    })
-                }
-                (Some(type_decl), None) => Err(Error::Internal(InternalError::NotYetImplemented)),
-                (None, Some(var_name)) => {
-                    // Ugh. We clone to keep the borrow checker from assuming self is
-                    // still in use.
-                    let inferred_var_type = self.create_inference_variable().clone();
-                    let body_var_type = VariableType::Instance(inferred_var_type.clone());
-                    let def_var_type = if allow_recursion(&let_expr.def_expr) {
-                        body_var_type.clone()
-                    } else {
-                        VariableType::IllegalRecursion
-                    };
-                    self.with_var(&var_name, def_var_type, |ctx| {
-                        ctx.check_expr(&inferred_var_type, &let_expr.def_expr)
-                    })?;
-                    self.with_var(&var_name, body_var_type, |ctx| {
-                        ctx.check_expr(want_type_expr, &let_expr.body_expr)
-                    })
-                }
-                (None, None) => Err(Error::Internal(InternalError::NotYetImplemented)),
-            },
+            E::LetVar(let_var_expr) => self.check_let_var(
+                want_type_expr,
+                &let_var_expr.var_name,
+                &let_var_expr.opt_type_decl,
+                &let_var_expr.def_expr,
+                &let_var_expr.body_expr,
+            ),
         }
     }
 
-    fn check_let(
+    fn check_let_var(
         &mut self,
         want_type_expr: &TypeInstanceExpr,
-        pattern: &Pattern,
+        var_name: &VarName,
         opt_type_decl: &Option<TypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
     ) -> Result<(), Error> {
-        Err(Error::Internal(InternalError::NotYetImplemented))
+        match &opt_type_decl {
+            Some(type_decl) => {
+                let local_type_decl = self.import_type_decl(type_decl)?;
+                // Ugh: We clone to get the borrow checker to release self.
+                let body_var_type = VariableType::LocalDecl(local_type_decl.clone().into());
+                let def_var_type = if allow_recursion(def_expr) {
+                    body_var_type.clone()
+                } else {
+                    VariableType::IllegalRecursion
+                };
+                // Process the definition.
+                self.with_var(&var_name, def_var_type, |ctx| {
+                    ctx.with_skolemized_local_type_decl(
+                        &local_type_decl,
+                        |ctx2, skolemized_type_expr| {
+                            ctx2.check_expr(&skolemized_type_expr, def_expr)
+                        },
+                    )
+                })?;
+                // Process the body
+                self.with_var(&var_name, body_var_type, |ctx| {
+                    ctx.check_expr(want_type_expr, body_expr)
+                })
+            }
+            None => {
+                // Ugh. We clone to keep the borrow checker from assuming self is
+                // still in use.
+                let inferred_var_type = self.create_inference_variable().clone();
+                let body_var_type = VariableType::Instance(inferred_var_type.clone());
+                let def_var_type = if allow_recursion(def_expr) {
+                    body_var_type.clone()
+                } else {
+                    VariableType::IllegalRecursion
+                };
+                self.with_var(&var_name, def_var_type, |ctx| {
+                    ctx.check_expr(&inferred_var_type, def_expr)
+                })?;
+                self.with_var(&var_name, body_var_type, |ctx| {
+                    ctx.check_expr(want_type_expr, body_expr)
+                })
+            }
+        }
     }
 
     fn check_bool(&mut self, expr: &Expr) -> Result<(), Error> {
@@ -479,7 +486,7 @@ fn allow_recursion(expr: &Expr) -> bool {
         E::Lambda(..) => true,
         E::Apply(..) => false,
         E::IfThenElse(..) => false,
-        E::Let(..) => false,
+        E::LetVar(..) => false,
         E::Const(..) => false,
         E::Tuple(..) => false,
         E::Var(..) => false,

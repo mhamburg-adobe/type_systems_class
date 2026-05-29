@@ -10,7 +10,7 @@ pub enum Expr {
     Global(VarName, Rc<TypeDecl>),
     Apply(Box<ApplyExpr>),
     Lambda(Box<LambdaExpr>),
-    Let(Box<LetExpr>),
+    LetVar(Box<LetVarExpr>),
     IfThenElse(Box<IfThenElseExpr>),
     Unit,
     Tuple(Box<[Expr]>),
@@ -29,8 +29,8 @@ pub struct LambdaExpr {
 }
 
 #[derive(Debug, Clone)]
-pub struct LetExpr {
-    pub pattern: Pattern,
+pub struct LetVarExpr {
+    pub var_name: VarName,
     pub opt_type_decl: Option<TypeDecl>,
     pub def_expr: Expr,
     pub body_expr: Expr,
@@ -59,15 +59,15 @@ impl Expr {
         Self::Apply(ApplyExpr { fn_expr, arg_expr }.into())
     }
 
-    pub fn let_expr(
-        pattern: Pattern,
+    pub fn let_var(
+        var_name: VarName,
         opt_type_decl: Option<TypeDecl>,
         def_expr: Expr,
         body_expr: Expr,
     ) -> Self {
-        Self::Let(
-            LetExpr {
-                pattern,
+        Self::LetVar(
+            LetVarExpr {
+                var_name,
                 opt_type_decl,
                 def_expr,
                 body_expr,

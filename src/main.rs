@@ -1,3 +1,4 @@
+mod checker;
 mod import;
 mod lambda;
 mod names;

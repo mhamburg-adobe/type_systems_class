@@ -247,45 +247,29 @@ impl<E> Context<E> {
             E::Const(type_name) => Ok(self.instantiate_const(type_name)),
             E::Global(_, type_decl) => self.instantiate_type_decl(type_decl),
             E::Unit => Ok(TypeInstanceExpr::Unit),
-            E::Tuple(element_exprs) => {
-                let inferred_element_type_exprs = element_exprs
-                    .iter()
-                    .map(|element_expr| self.infer_expr(element_expr))
-                    .collect::<Result<Vec<TypeInstanceExpr>, Error>>()?;
-                Ok(TypeInstanceExpr::tuple(inferred_element_type_exprs))
-            }
-            E::Apply(apply_expr) => {
-                // Infer the function type
-                let fn_type_expr = self.infer_expr(&apply_expr.fn_expr)?;
-                // It needs to split into the requisite parts to be a function
-                let (param_type_expr, result_type_expr) = self.split_function(fn_type_expr)?;
-                // Now, we can check the arg expression against the param type expr
-                self.check_expr(&param_type_expr, &apply_expr.arg_expr)?;
-                // The result is result_type_expr
-                Ok(result_type_expr)
-            }
+            E::Tuple(element_exprs) => self.infer_tuple(element_exprs),
+            E::Apply(apply_expr) => self.infer_apply(&apply_expr.fn_expr, &apply_expr.arg_expr),
             E::Lambda(lambda_expr) => {
-                let param_type_expr = self.create_inference_variable();
-                self.with_var(
-                    &lambda_expr.var_name,
-                    VariableType::Instance(param_type_expr.clone()),
-                    |ctx| {
-                        let result_type_expr = ctx.infer_expr(&lambda_expr.body_expr)?;
-                        Ok(TypeInstanceExpr::func(param_type_expr, result_type_expr))
-                    },
-                )
+                self.infer_lambda(&lambda_expr.var_name, &lambda_expr.body_expr)
             }
-            E::IfThenElse(if_expr) => {
-                self.check_bool(&if_expr.cond_expr)?;
-                let then_type_expr = self.infer_expr(&if_expr.consequent_expr)?;
-                self.check_expr(&then_type_expr, &if_expr.alternative_expr)?;
-                Ok(then_type_expr)
-            }
+            E::IfThenElse(if_expr) => self.infer_if_then_else(
+                &if_expr.cond_expr,
+                &if_expr.consequent_expr,
+                &if_expr.alternative_expr,
+            ),
+            E::LetVar(let_var_expr) => self.infer_let_var(
+                &let_var_expr.var_name,
+                &let_var_expr.opt_type_decl,
+                &let_var_expr.def_expr,
+                &let_var_expr.body_expr,
+            ),
+            /* Fallback: Unused
             _ => {
                 let inference_var = self.create_inference_variable();
                 self.check_expr(&inference_var, expr)?;
                 Ok(inference_var)
             }
+            */
         }
     }
 
@@ -298,53 +282,21 @@ impl<E> Context<E> {
                 let inferred_type = self.infer_expr(expr)?;
                 self.check_type(want_type_expr, &inferred_type)
             }
-            E::Tuple(element_exprs) => {
-                // Split the want type into element types and check them
-                let element_type_exprs =
-                    self.split_tuple(element_exprs.len(), want_type_expr.clone())?;
-                // Check each element
-                assert!(element_exprs.len() == element_type_exprs.len());
-                for (expr, type_expr) in element_exprs.iter().zip(element_type_exprs.iter()) {
-                    self.check_expr(type_expr, expr)?;
-                }
-                // If successful, report it
-                Ok(())
-            }
-            E::IfThenElse(if_expr) => {
-                self.check_bool(&if_expr.cond_expr)?;
-                self.check_expr(want_type_expr, &if_expr.consequent_expr)?;
-                self.check_expr(want_type_expr, &if_expr.alternative_expr)
-            }
+            E::Tuple(element_exprs) => self.check_tuple(want_type_expr, element_exprs),
+            E::IfThenElse(if_expr) => self.check_if_then_else(
+                want_type_expr,
+                &if_expr.cond_expr,
+                &if_expr.consequent_expr,
+                &if_expr.alternative_expr,
+            ),
             E::Apply(apply_expr) => {
-                // Infer the function type
-                let fn_type_expr = self.infer_expr(&apply_expr.fn_expr)?;
-                // It needs to split into the requisite parts to be a function
-                let (param_type_expr, result_type_expr) = self.split_function(fn_type_expr)?;
-                // arg expr needs to satisfy the param type. If arg_expr is a lambda, then we want
-                // to do as much reasoning first before processing the lambda.
-                match &apply_expr.arg_expr {
-                    Expr::Lambda(_) => {
-                        self.check_type(want_type_expr, &result_type_expr)?;
-                        self.check_expr(&param_type_expr, &apply_expr.arg_expr)
-                    }
-                    _ => {
-                        self.check_expr(&param_type_expr, &apply_expr.arg_expr)?;
-                        self.check_type(want_type_expr, &result_type_expr)
-                    }
-                }
+                self.check_apply(want_type_expr, &apply_expr.fn_expr, &apply_expr.arg_expr)
             }
-            E::Lambda(lambda_expr) => {
-                let (param_type_expr, result_type_expr) =
-                    self.split_function(want_type_expr.clone())?;
-                self.with_var(
-                    &lambda_expr.var_name,
-                    VariableType::Instance(param_type_expr),
-                    |ctx| {
-                        ctx.check_expr(&result_type_expr, &lambda_expr.body_expr)?;
-                        Ok(())
-                    },
-                )
-            }
+            E::Lambda(lambda_expr) => self.check_lambda(
+                want_type_expr,
+                &lambda_expr.var_name,
+                &lambda_expr.body_expr,
+            ),
             E::LetVar(let_var_expr) => self.check_let_var(
                 want_type_expr,
                 &let_var_expr.var_name,
@@ -355,6 +307,118 @@ impl<E> Context<E> {
         }
     }
 
+    fn check_tuple(
+        &mut self,
+        want_type_expr: &TypeInstanceExpr,
+        element_exprs: &[Expr],
+    ) -> Result<(), Error> {
+        // Split the want type into element types and check them
+        let element_type_exprs = self.split_tuple(element_exprs.len(), want_type_expr.clone())?;
+        // Check each element. split_tuple should have ensured that the counts match.
+        assert!(element_exprs.len() == element_type_exprs.len());
+        for (expr, type_expr) in element_exprs.iter().zip(element_type_exprs.iter()) {
+            self.check_expr(type_expr, expr)?;
+        }
+        // If successful, report it
+        Ok(())
+    }
+
+    fn infer_apply(&mut self, fn_expr: &Expr, arg_expr: &Expr) -> Result<TypeInstanceExpr, Error> {
+        // Infer the function type
+        let fn_type_expr = self.infer_expr(fn_expr)?;
+        // It needs to split into the requisite parts to be a function
+        let (param_type_expr, result_type_expr) = self.split_function(fn_type_expr)?;
+        // Now, we can check the arg expression against the param type expr
+        self.check_expr(&param_type_expr, arg_expr)?;
+        // The result is result_type_expr
+        Ok(result_type_expr)
+    }
+
+    fn check_apply(
+        &mut self,
+        want_type_expr: &TypeInstanceExpr,
+        fn_expr: &Expr,
+        arg_expr: &Expr,
+    ) -> Result<(), Error> {
+        // Infer the function type
+        let fn_type_expr = self.infer_expr(fn_expr)?;
+        // It needs to split into the requisite parts to be a function
+        let (param_type_expr, result_type_expr) = self.split_function(fn_type_expr)?;
+        // arg expr needs to satisfy the param type. If arg_expr is a lambda, then we want
+        // to do as much reasoning first before processing the lambda.
+        // FIXME: Note: That this will cause trouble if we need type information when
+        // evaluating the argument. We should probably always prefer to evaluate arguments
+        // with type declarations first.
+        match arg_expr {
+            Expr::Lambda(_) => {
+                self.check_type(want_type_expr, &result_type_expr)?;
+                self.check_expr(&param_type_expr, arg_expr)
+            }
+            _ => {
+                self.check_expr(&param_type_expr, arg_expr)?;
+                self.check_type(want_type_expr, &result_type_expr)
+            }
+        }
+    }
+
+    fn infer_tuple(&mut self, element_exprs: &[Expr]) -> Result<TypeInstanceExpr, Error> {
+        let inferred_element_type_exprs = element_exprs
+            .iter()
+            .map(|element_expr| self.infer_expr(element_expr))
+            .collect::<Result<Vec<TypeInstanceExpr>, Error>>()?;
+        Ok(TypeInstanceExpr::tuple(inferred_element_type_exprs))
+    }
+
+    fn check_if_then_else(
+        &mut self,
+        want_type_expr: &TypeInstanceExpr,
+        condition_expr: &Expr,
+        consequent_expr: &Expr,
+        alternative_expr: &Expr,
+    ) -> Result<(), Error> {
+        self.check_bool(condition_expr)?;
+        self.check_expr(want_type_expr, consequent_expr)?;
+        self.check_expr(want_type_expr, alternative_expr)
+    }
+
+    fn infer_if_then_else(
+        &mut self,
+        condition_expr: &Expr,
+        consequent_expr: &Expr,
+        alternative_expr: &Expr,
+    ) -> Result<TypeInstanceExpr, Error> {
+        self.check_bool(condition_expr)?;
+        let then_type_expr = self.infer_expr(consequent_expr)?;
+        self.check_expr(&then_type_expr, alternative_expr)?;
+        Ok(then_type_expr)
+    }
+
+    fn check_lambda(
+        &mut self,
+        want_type_expr: &TypeInstanceExpr,
+        var_name: &VarName,
+        body_expr: &Expr,
+    ) -> Result<(), Error> {
+        let (param_type_expr, result_type_expr) = self.split_function(want_type_expr.clone())?;
+        self.with_var(var_name, VariableType::Instance(param_type_expr), |ctx| {
+            ctx.check_expr(&result_type_expr, body_expr)
+        })
+    }
+
+    fn infer_lambda(
+        &mut self,
+        var_name: &VarName,
+        body_expr: &Expr,
+    ) -> Result<TypeInstanceExpr, Error> {
+        let param_type_expr = self.create_inference_variable();
+        let result_type_expr = self.with_var(
+            var_name,
+            VariableType::Instance(param_type_expr.clone()),
+            |ctx| ctx.infer_expr(body_expr),
+        )?;
+        Ok(TypeInstanceExpr::func(param_type_expr, result_type_expr))
+    }
+
     fn check_let_var(
         &mut self,
         want_type_expr: &TypeInstanceExpr,
@@ -363,6 +427,32 @@ impl<E> Context<E> {
         def_expr: &Expr,
         body_expr: &Expr,
     ) -> Result<(), Error> {
+        let body_var_type = self.check_let_var_def(var_name, opt_type_decl, def_expr)?;
+        self.with_var(&var_name, body_var_type, |ctx| {
+            ctx.check_expr(want_type_expr, body_expr)
+        })
+    }
+
+    fn infer_let_var(
+        &mut self,
+        var_name: &VarName,
+        opt_type_decl: &Option<TypeDecl>,
+        def_expr: &Expr,
+        body_expr: &Expr,
+    ) -> Result<TypeInstanceExpr, Error> {
+        let body_var_type = self.check_let_var_def(var_name, opt_type_decl, def_expr)?;
+        self.with_var(&var_name, body_var_type, |ctx| ctx.infer_expr(body_expr))
+    }
+
+    /* Check the type for a let var definition returning the variable type to use
+    in the body. */
+
+    fn check_let_var_def(
+        &mut self,
+        var_name: &VarName,
+        opt_type_decl: &Option<TypeDecl>,
+        def_expr: &Expr,
+    ) -> Result<VariableType, Error> {
         match &opt_type_decl {
             Some(type_decl) => {
                 let local_type_decl = self.import_type_decl(type_decl)?;
@@ -383,9 +473,7 @@ impl<E> Context<E> {
                     )
                 })?;
                 // Process the body
-                self.with_var(&var_name, body_var_type, |ctx| {
-                    ctx.check_expr(want_type_expr, body_expr)
-                })
+                Ok(body_var_type)
             }
             None => {
                 // Ugh. We clone to keep the borrow checker from assuming self is
@@ -400,9 +488,7 @@ impl<E> Context<E> {
                 self.with_var(&var_name, def_var_type, |ctx| {
                     ctx.check_expr(&inferred_var_type, def_expr)
                 })?;
-                self.with_var(&var_name, body_var_type, |ctx| {
-                    ctx.check_expr(want_type_expr, body_expr)
-                })
+                Ok(body_var_type)
             }
         }
     }

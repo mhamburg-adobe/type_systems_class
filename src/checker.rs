@@ -97,6 +97,10 @@ struct FuncTypeExpr<RootTypeExpr: Clone> {
 }
 
 impl TypeInstanceExpr {
+    fn import_named(type_name: &TypeName ) -> Self {
+        if type_name.is("Bool") { Self::Bool } else { Self::Named(type_name.clone())}
+    }
+    
     fn func(param_type_expr: Self, result_type_expr: Self) -> Self {
         Self::Func(
             FuncTypeExpr {
@@ -130,7 +134,6 @@ enum LocalTypeDeclExpr {
     Skolem,
     Named(TypeName),
     Unit,
-    Bool,
     Tuple(Rc<[LocalTypeDeclExpr]>),
     Apply(Rc<ApplyTypeExpr<LocalTypeDeclExpr>>),
     Func(Rc<FuncTypeExpr<LocalTypeDeclExpr>>),
@@ -282,7 +285,7 @@ impl<E> Context<E> {
     }
 
     fn instantiate_const(&mut self, type_name: &TypeName) -> TypeInstanceExpr {
-        TypeInstanceExpr::Named(type_name.clone())
+        TypeInstanceExpr::import_named(type_name)
     }
 
     fn infer_expr(&mut self, expr: &Expr) -> Result<TypeInstanceExpr, Error> {
@@ -615,8 +618,7 @@ fn do_instantiate_type_decl_expr(
     use TypeInstanceExpr as TIE;
     match expr {
         TDE::Unit => Ok(TIE::Unit),
-        TDE::Named(type_name) => if type_name.is("Bool") { Ok(TIE::Bool) } else {
-            Ok(TIE::Named(type_name.clone())) },
+        TDE::Named(type_name) => Ok(TIE::import_named(type_name)),
         TDE::Func(func_expr) => Ok(TIE::func(
             do_instantiate_type_decl_expr(&func_expr.param_type_decl_expr, type_var_replacements)?,
             do_instantiate_type_decl_expr(&func_expr.result_type_decl_expr, type_var_replacements)?,
@@ -662,10 +664,9 @@ fn do_instantiate_local_type_decl_expr(
     use TypeInstanceExpr as TIE;
     match expr {
         LTDE::Unit => Ok(TIE::Unit),
-        LTDE::Bool => Ok(TIE::Bool),
         LTDE::Inference => Ok(TIE::Inference),
         LTDE::Skolem => Ok(TIE::Skolem),
-        LTDE::Named(type_name) => Ok(TIE::Named(type_name.clone())),
+        LTDE::Named(type_name) => Ok(TIE::import_named(type_name)),
         LTDE::Func(func_expr) => Ok(TIE::func(
             do_instantiate_local_type_decl_expr(&func_expr.param_type_expr, type_var_replacements)?,
             do_instantiate_local_type_decl_expr(&func_expr.result_type_expr, type_var_replacements)?,

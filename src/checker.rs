@@ -615,7 +615,8 @@ fn do_instantiate_type_decl_expr(
     use TypeInstanceExpr as TIE;
     match expr {
         TDE::Unit => Ok(TIE::Unit),
-        TDE::Named(type_name) => Ok(TIE::Named(type_name.clone())),
+        TDE::Named(type_name) => if type_name.is("Bool") { Ok(TIE::Bool) } else {
+            Ok(TIE::Named(type_name.clone())) },
         TDE::Func(func_expr) => Ok(TIE::func(
             do_instantiate_type_decl_expr(&func_expr.param_type_decl_expr, type_var_replacements)?,
             do_instantiate_type_decl_expr(&func_expr.result_type_decl_expr, type_var_replacements)?,

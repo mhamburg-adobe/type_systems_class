@@ -49,7 +49,7 @@ pub fn check_value_definition<E>(
                 VariableType::IllegalRecursion
             };
             ctx.with_var(&name, variable_type, |inner_ctx| {
-                inner_ctx.with_skolemized_type_decl(
+                inner_ctx.with_skolemized_global_type_decl(
                     type_decl,
                     |innermost_ctx, skolemized_type_expr| {
                         innermost_ctx.check_expr(&skolemized_type_expr, def_expr)
@@ -122,7 +122,7 @@ impl<E> Context<E> {
     in the type decl and adds those skolems to the activation stack. Generally this is handled
     at the outermost level. Because it returns (), it does not allow leakage of the new skolems. */
 
-    fn with_skolemized_type_decl<F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error>
+    fn with_skolemized_global_type_decl<F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error>
     where
         F: FnOnce(&mut Self, TypeInstanceExpr) -> Result<(), Error>,
     {

@@ -123,7 +123,7 @@ struct LocalTypeDecl {
 enum VariableType {
     Instance(TypeInstanceExpr),
     // We make duplication cheap by using a reference counted pointer to the type decl
-    LocalDecl(LocalTypeDecl),
+    LocalDecl(Rc<LocalTypeDecl>),
     IllegalRecursion,
 }
 

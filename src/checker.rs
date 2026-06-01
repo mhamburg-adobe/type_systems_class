@@ -130,13 +130,6 @@ enum VariableType {
     IllegalRecursion,
 }
 
-enum CheckType {
-    // FIXME: We need to know what level we are using to create the inference variables
-    // in order to detect skolem leaks
-    Infer,
-    Check(TypeInstanceExpr),
-}
-
 struct Context<E> {
     env: E,
     vars: Vec<(VarName, VariableType)>,

@@ -124,6 +124,9 @@ enum VariableType {
     Instance(TypeInstanceExpr),
     // We make duplication cheap by using a reference counted pointer to the type decl
     LocalDecl(Rc<LocalTypeDecl>),
+    // We can also use a non-local TypeDecl for the root type (for the cases where we
+    // are evaluating a possibly recursive value).
+    RootDecl(Rc<TypeDecl>),
     IllegalRecursion,
 }
 
@@ -235,6 +238,7 @@ impl<E> Context<E> {
             Some(VariableType::LocalDecl(local_type_decl)) => self
                 .instantiate_local_type_decl(&local_type_decl)
                 .map_err(Error::Internal),
+            Some(VariableType::RootDecl(type_decl)) => self.instantiate_type_decl(&type_decl),
             Some(VariableType::IllegalRecursion) => Err(Error::IllegalRecursion(var_name.clone())),
         }
     }

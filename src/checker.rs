@@ -1,6 +1,6 @@
 /* Type Checker */
 
-use crate::lambda::{Expr, TypeDecl};
+use crate::lambda::{Expr, TypeDecl, TypeDeclExpr};
 use crate::names::{TypeName, TypeVarName, VarName};
 use std::rc::Rc;
 
@@ -29,7 +29,7 @@ testing experience, it may be worthwhile to convert these into panics. */
 pub enum InternalError {
     NotYetImplemented,
     VariableNotFound(VarName),
-    TypeVariableNotFound(TypeVarName),
+    NoReplacementForTypeVariable(TypeVarName),
 }
 
 pub fn check_value_definition<E>(
@@ -102,6 +102,16 @@ impl TypeInstanceExpr {
             FuncTypeExpr {
                 param_type_expr,
                 result_type_expr,
+            }
+            .into(),
+        )
+    }
+
+    fn apply(constructor_type_expr: Self, arg_type_expr: Self) -> Self {
+        Self::Apply(
+            ApplyTypeExpr {
+                constructor_type_expr,
+                arg_type_expr,
             }
             .into(),
         )
@@ -182,7 +192,14 @@ impl<E> Context<E> {
     the expression being analyzed. */
 
     fn instantiate_type_decl(&self, type_decl: &TypeDecl) -> Result<TypeInstanceExpr, Error> {
-        Err(Error::Internal(InternalError::NotYetImplemented))
+        let variable_replacements = type_decl
+            .opt_type_vars
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|var_name| (var_name.clone(), self.create_inference_variable()))
+            .collect::<Vec<(TypeVarName, TypeInstanceExpr)>>();
+        do_instantiate_type_decl_expr(&type_decl.type_decl_expr, &variable_replacements)
     }
 
     /* We can also go the other way. This should only be used at the top level of the logic
@@ -578,6 +595,52 @@ impl<E> Context<E> {
         tuple_expr: TypeInstanceExpr,
     ) -> Result<Rc<[TypeInstanceExpr]>, Error> {
         Err(Error::Internal(InternalError::NotYetImplemented))
+    }
+}
+
+/* Instantatiate a TypeDeclExpr given replacements for the type variables */
+
+fn do_instantiate_type_decl_expr(
+    expr: &TypeDeclExpr,
+    type_var_replacements: &[(VarName, TypeInstanceExpr)],
+) -> Result<TypeInstanceExpr, Error> {
+    use TypeDeclExpr as TDE;
+    use TypeInstanceExpr as TIE;
+    match expr {
+        TDE::Unit => Ok(TIE::Unit),
+        TDE::Named(type_name) => Ok(TIE::Named(type_name.clone())),
+        TDE::Func(func_expr) => Ok(TIE::func(
+            do_instantiate_type_decl_expr(&func_expr.param_type_decl_expr, type_var_replacements)?,
+            do_instantiate_type_decl_expr(&func_expr.result_type_decl_expr, type_var_replacements)?,
+        )),
+        TDE::Apply(apply_expr) => Ok(TIE::apply(
+            do_instantiate_type_decl_expr(
+                &apply_expr.constructor_type_decl_expr,
+                type_var_replacements,
+            )?,
+            do_instantiate_type_decl_expr(&apply_expr.arg_type_decl_expr, type_var_replacements)?,
+        )),
+        TDE::Tuple(elements) => {
+            let type_instance_elements = elements
+                .iter()
+                .map(|element_expr| {
+                    do_instantiate_type_decl_expr(element_expr, type_var_replacements)
+                })
+                .collect::<Result<Vec<TypeInstanceExpr>, Error>>()?;
+            Ok(TIE::tuple(type_instance_elements))
+        }
+        TDE::Var(type_var_name) => {
+            let opt_replacement_entry = type_var_replacements
+                .iter()
+                .rev()
+                .find(|(replacement_var_name, _)| replacement_var_name == type_var_name);
+            match opt_replacement_entry {
+                Some((_, replacement)) => Ok(replacement.clone()),
+                None => Err(Error::Internal(
+                    InternalError::NoReplacementForTypeVariable(type_var_name.clone()),
+                )),
+            }
+        }
     }
 }
 

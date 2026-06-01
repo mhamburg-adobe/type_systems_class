@@ -191,7 +191,7 @@ impl<E> Context<E> {
     variable stack since it is primarily intended for use with references to values from beyond
     the expression being analyzed. */
 
-    fn instantiate_type_decl(&self, type_decl: &TypeDecl) -> Result<TypeInstanceExpr, Error> {
+    fn instantiate_type_decl(&self, type_decl: &TypeDecl) -> Result<TypeInstanceExpr, InternalError> {
         let variable_replacements = type_decl
             .opt_type_vars
             .as_deref()
@@ -276,7 +276,7 @@ impl<E> Context<E> {
             Some(VariableType::LocalDecl(local_type_decl)) => self
                 .instantiate_local_type_decl(&local_type_decl)
                 .map_err(Error::Internal),
-            Some(VariableType::RootDecl(type_decl)) => self.instantiate_type_decl(&type_decl),
+            Some(VariableType::RootDecl(type_decl)) => self.instantiate_type_decl(&type_decl).map_err(Error::Internal),
             Some(VariableType::IllegalRecursion) => Err(Error::IllegalRecursion(var_name.clone())),
         }
     }
@@ -290,7 +290,7 @@ impl<E> Context<E> {
         match expr {
             E::Var(var_name) => self.instantiate_var(var_name),
             E::Const(type_name) => Ok(self.instantiate_const(type_name)),
-            E::Global(_, type_decl) => self.instantiate_type_decl(type_decl),
+            E::Global(_, type_decl) => self.instantiate_type_decl(type_decl).map_err(Error::Internal),
             E::Unit => Ok(TypeInstanceExpr::Unit),
             E::Tuple(element_exprs) => self.infer_tuple(element_exprs),
             E::Apply(apply_expr) => self.infer_apply(&apply_expr.fn_expr, &apply_expr.arg_expr),
@@ -610,7 +610,7 @@ impl<E> Context<E> {
 fn do_instantiate_type_decl_expr(
     expr: &TypeDeclExpr,
     type_var_replacements: &[(VarName, TypeInstanceExpr)],
-) -> Result<TypeInstanceExpr, Error> {
+) -> Result<TypeInstanceExpr, InternalError> {
     use TypeDeclExpr as TDE;
     use TypeInstanceExpr as TIE;
     match expr {
@@ -634,7 +634,7 @@ fn do_instantiate_type_decl_expr(
                 .map(|element_expr| {
                     do_instantiate_type_decl_expr(element_expr, type_var_replacements)
                 })
-                .collect::<Result<Vec<TypeInstanceExpr>, Error>>()?;
+                .collect::<Result<Vec<TypeInstanceExpr>, InternalError>>()?;
             Ok(TIE::tuple(type_instance_elements))
         }
         TDE::Var(type_var_name) => {
@@ -644,9 +644,9 @@ fn do_instantiate_type_decl_expr(
                 .find(|(replacement_var_name, _)| replacement_var_name == type_var_name);
             match opt_replacement_entry {
                 Some((_, replacement)) => Ok(replacement.clone()),
-                None => Err(Error::Internal(
+                None => Err(
                     InternalError::NoReplacementForTypeVariable(type_var_name.clone()),
-                )),
+                ),
             }
         }
     }

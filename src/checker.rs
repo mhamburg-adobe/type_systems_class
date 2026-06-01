@@ -216,7 +216,10 @@ impl<E> Context<E> {
 
     fn instantiate_var(&mut self, var_name: &VarName) -> Result<TypeInstanceExpr, Error> {
         // Ugh: We use cloned below to get the borrow checker to stop thinking
-        // that self is in use.
+        // that self is in use. If we just leave opt_var_type as a reference,
+        // then it could be a reference inside self which means that it is
+        // unsafe to then do a mutable borrow on self in the local declaration
+        // case.
         let opt_var_type = self
             .vars
             .iter()
@@ -456,7 +459,6 @@ impl<E> Context<E> {
         match &opt_type_decl {
             Some(type_decl) => {
                 let local_type_decl = self.import_type_decl(type_decl)?;
-                // Ugh: We clone to get the borrow checker to release self.
                 let body_var_type = VariableType::LocalDecl(local_type_decl.clone().into());
                 let def_var_type = if allow_recursion(def_expr) {
                     body_var_type.clone()
@@ -476,9 +478,7 @@ impl<E> Context<E> {
                 Ok(body_var_type)
             }
             None => {
-                // Ugh. We clone to keep the borrow checker from assuming self is
-                // still in use.
-                let inferred_var_type = self.create_inference_variable().clone();
+                let inferred_var_type = self.create_inference_variable();
                 let body_var_type = VariableType::Instance(inferred_var_type.clone());
                 let def_var_type = if allow_recursion(def_expr) {
                     body_var_type.clone()

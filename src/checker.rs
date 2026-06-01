@@ -132,7 +132,7 @@ of names should cover all of the free variables named in the TypeDeclExpr. */
 
 #[derive(Clone)]
 struct LocalTypeDecl {
-    type_vars: Box<[TypeVarName]>,
+    type_vars: Rc<[TypeVarName]>,
     type_decl_expr: LocalTypeDeclExpr,
 }
 
@@ -140,7 +140,7 @@ struct LocalTypeDecl {
 enum VariableType {
     Instance(TypeInstanceExpr),
     // We make duplication cheap by using a reference counted pointer to the type decl
-    LocalDecl(Rc<LocalTypeDecl>),
+    LocalDecl(LocalTypeDecl),
     // We can also use a non-local TypeDecl for the root type (for the cases where we
     // are evaluating a possibly recursive value).
     RootDecl(Rc<TypeDecl>),

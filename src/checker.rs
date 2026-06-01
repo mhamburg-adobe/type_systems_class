@@ -147,7 +147,7 @@ them cheap to copy. */
 
 #[derive(Clone)]
 struct LocalTypeDecl {
-    type_vars: Rc<[TypeVarName]>,
+    opt_type_vars: Option<Rc<[TypeVarName]>>,
     type_decl_expr: LocalTypeDeclExpr,
 }
 

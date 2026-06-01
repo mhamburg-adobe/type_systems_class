@@ -639,7 +639,7 @@ fn do_instantiate_type_decl_expr(
                 .collect::<Result<Vec<TypeInstanceExpr>, InternalError>>()?;
             Ok(TIE::tuple(type_instance_elements))
         }
-        TDE::Var(type_var_name) => {
+        TDE::TypeVar(type_var_name) => {
             let opt_replacement_entry = type_var_replacements
                 .iter()
                 .rev()

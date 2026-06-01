@@ -321,7 +321,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                 } else {
                     free_type_vars.push(type_var_name.clone());
                 }
-                Ok(L::TypeDeclExpr::Var(type_var_name.clone()))
+                Ok(L::TypeDeclExpr::type_var(type_var_name.clone()))
             }
             TE::Func(type_expr_func) => {
                 let param_type_decl_expr =

@@ -105,7 +105,7 @@ pub struct TypeDecl {
 pub enum TypeDeclExpr {
     Unit,
     Named(TypeName),
-    Var(TypeVarName),
+    TypeVar(TypeVarName),
     Func(Box<TypeDeclExprFunc>),
     Apply(Box<TypeDeclExprApply>),
     Tuple(Box<[TypeDeclExpr]>),
@@ -132,8 +132,8 @@ impl TypeDeclExpr {
         Self::Named(type_name)
     }
 
-    pub fn var(type_var_name: TypeVarName) -> Self {
-        Self::Var(type_var_name)
+    pub fn type_var(type_var_name: TypeVarName) -> Self {
+        Self::TypeVar(type_var_name)
     }
 
     pub fn func(param_type_decl_expr: Self, result_type_decl_expr: Self) -> Self {

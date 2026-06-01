@@ -9,6 +9,12 @@ impl Name {
     pub fn new(text: &str) -> Self {
         Self(text.into())
     }
+
+    pub fn is(&self, rhs: &str) -> bool {
+        let Name(rep) = self;
+        let s = rep.as_ref();
+        s == rhs
+    }
 }
 
 impl std::fmt::Debug for Name {

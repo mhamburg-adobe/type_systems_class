@@ -2,9 +2,11 @@ mod checker;
 mod import;
 mod lambda;
 mod names;
+mod never;
 mod parser;
 mod syntax;
 mod tokenizer;
+mod type_expr;
 
 use crate::lambda::TypeDecl;
 use names::VarName;

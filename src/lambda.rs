@@ -1,6 +1,8 @@
 /* Lambda calculus (curried) expressions. This also covers internalized type expressions. */
 
 use crate::names::*;
+use crate::never::Never;
+use crate::type_expr::TypeExpr;
 use std::rc::Rc;
 
 #[derive(Debug, Clone)]
@@ -101,65 +103,7 @@ pub struct TypeDecl {
     pub type_decl_expr: TypeDeclExpr,
 }
 
-#[derive(Debug, Clone)]
-pub enum TypeDeclExpr {
-    Unit,
-    Named(TypeName),
-    TypeVar(TypeVarName),
-    Func(Box<TypeDeclExprFunc>),
-    Apply(Box<TypeDeclExprApply>),
-    Tuple(Box<[TypeDeclExpr]>),
-}
-
-#[derive(Debug, Clone)]
-pub struct TypeDeclExprFunc {
-    pub param_type_decl_expr: TypeDeclExpr,
-    pub result_type_decl_expr: TypeDeclExpr,
-}
-
-#[derive(Debug, Clone)]
-pub struct TypeDeclExprApply {
-    pub constructor_type_decl_expr: TypeDeclExpr,
-    pub arg_type_decl_expr: TypeDeclExpr,
-}
-
-impl TypeDeclExpr {
-    pub fn unit() -> Self {
-        Self::Unit
-    }
-
-    pub fn named(type_name: TypeName) -> Self {
-        Self::Named(type_name)
-    }
-
-    pub fn type_var(type_var_name: TypeVarName) -> Self {
-        Self::TypeVar(type_var_name)
-    }
-
-    pub fn func(param_type_decl_expr: Self, result_type_decl_expr: Self) -> Self {
-        Self::Func(
-            TypeDeclExprFunc {
-                param_type_decl_expr,
-                result_type_decl_expr,
-            }
-            .into(),
-        )
-    }
-
-    pub fn apply(constructor_type_decl_expr: Self, arg_type_decl_expr: Self) -> Self {
-        Self::Apply(
-            TypeDeclExprApply {
-                constructor_type_decl_expr,
-                arg_type_decl_expr,
-            }
-            .into(),
-        )
-    }
-
-    pub fn tuple(element_type_exprs: &[Self]) -> Self {
-        Self::Tuple(element_type_exprs.into())
-    }
-}
+pub type TypeDeclExpr = TypeExpr<TypeVarName, Never>;
 
 /* Patterns call out their variables so that we can check them once for duplicates and
 use them without other concerns. */

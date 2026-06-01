@@ -1,7 +1,9 @@
 /* Type Checker */
 
-use crate::lambda::{Expr, TypeDecl, TypeDeclExpr};
+use crate::lambda::{Expr, TypeDecl};
 use crate::names::{TypeName, TypeVarName, VarName};
+use crate::never::Never;
+use crate::type_expr::TypeExpr;
 use std::rc::Rc;
 
 // FIXME: This may have issues with skolem escape. That said, there are two
@@ -42,7 +44,7 @@ pub fn check_value_definition<E>(
     match opt_type_decl {
         Some(type_decl) => {
             let variable_type = if allow_recursion(def_expr) {
-                VariableType::RootDecl(type_decl.clone().into())
+                VariableType::GlobalDecl(type_decl.clone().into())
             } else {
                 VariableType::IllegalRecursion
             };
@@ -73,84 +75,21 @@ pub fn check_value_definition<E>(
 }
 
 #[derive(Clone)]
-enum TypeInstanceExpr {
+enum InstanceExtension {
     Inference,
     Skolem,
-    Named(TypeName),
-    Unit,
-    Bool,
-    Tuple(Rc<[TypeInstanceExpr]>),
-    Apply(Rc<ApplyTypeExpr<TypeInstanceExpr>>),
-    Func(Rc<FuncTypeExpr<TypeInstanceExpr>>),
 }
 
-#[derive(Clone)]
-struct ApplyTypeExpr<RootTypeExpr: Clone> {
-    constructor_type_expr: RootTypeExpr,
-    arg_type_expr: RootTypeExpr,
+type TypeInstanceExpr = TypeExpr<Never, InstanceExtension>;
+
+fn bool_type_instance() -> TypeInstanceExpr {
+    TypeExpr::named(&TypeName::new("Bool"))
 }
 
-#[derive(Clone)]
-struct FuncTypeExpr<RootTypeExpr: Clone> {
-    param_type_expr: RootTypeExpr,
-    result_type_expr: RootTypeExpr,
-}
-
-impl TypeInstanceExpr {
-    fn import_named(type_name: &TypeName ) -> Self {
-        if type_name.is("Bool") { Self::Bool } else { Self::Named(type_name.clone())}
-    }
-    
-    fn func(param_type_expr: Self, result_type_expr: Self) -> Self {
-        Self::Func(
-            FuncTypeExpr {
-                param_type_expr,
-                result_type_expr,
-            }
-            .into(),
-        )
-    }
-
-    fn apply(constructor_type_expr: Self, arg_type_expr: Self) -> Self {
-        Self::Apply(
-            ApplyTypeExpr {
-                constructor_type_expr,
-                arg_type_expr,
-            }
-            .into(),
-        )
-    }
-
-    fn tuple(element_type_exprs: Vec<Self>) -> Self {
-        Self::Tuple(element_type_exprs.into())
-    }
-}
-
-/* LocalTypeDeclExpr is the same as TypeInstanceExpr but adds support for type variables.
-We use this to define types for local variables. */
-#[derive(Clone)]
-enum LocalTypeDeclExpr {
-    Inference,
-    Skolem,
-    Named(TypeName),
-    Unit,
-    Tuple(Rc<[LocalTypeDeclExpr]>),
-    Apply(Rc<ApplyTypeExpr<LocalTypeDeclExpr>>),
-    Func(Rc<FuncTypeExpr<LocalTypeDeclExpr>>),
-    TypeVar(TypeVarName),
-}
-
-/* We store a TypeDecl as a list of type variable names and  a TypeDeclExpr. The list
-of names should cover all of the free variables named in the TypeDeclExpr. We use
-an Rc rather than a Box around the type variable name list to make these cheap to
-copy. The logic at the lambda structure level is that these types are generally
-not copied and hence we use boxes. Here we know we will likely copy the values
-and reuse them in various ways as we reference variables repeatedly, so we make
-them cheap to copy. */
+type LocalTypeDeclExpr = TypeExpr<TypeVarName, InstanceExtension>;
 
 #[derive(Clone)]
 struct LocalTypeDecl {
-    opt_type_vars: Option<Rc<[TypeVarName]>>,
     type_decl_expr: LocalTypeDeclExpr,
 }
 
@@ -160,7 +99,7 @@ enum VariableType {
     LocalDecl(LocalTypeDecl),
     // We can also use a non-local TypeDecl for the root type (for the cases where we
     // are evaluating a possibly recursive value).
-    RootDecl(Rc<TypeDecl>),
+    GlobalDecl(Rc<TypeDecl>),
     IllegalRecursion,
 }
 
@@ -194,15 +133,17 @@ impl<E> Context<E> {
     variable stack since it is primarily intended for use with references to values from beyond
     the expression being analyzed. */
 
-    fn instantiate_type_decl(&self, type_decl: &TypeDecl) -> Result<TypeInstanceExpr, InternalError> {
-        let variable_replacements = type_decl
-            .opt_type_vars
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(|var_name| (var_name.clone(), self.create_inference_variable()))
-            .collect::<Vec<(TypeVarName, TypeInstanceExpr)>>();
-        do_instantiate_type_decl_expr(&type_decl.type_decl_expr, &variable_replacements)
+    fn instantiate_global_type_decl(
+        &mut self,
+        type_decl: &TypeDecl,
+    ) -> Result<TypeInstanceExpr, InternalError> {
+        /* Convert to a local type decl without reference to any other type variables that
+        are in scope. */
+        let local_type_decl_expr = type_decl.type_decl_expr.extend::<InstanceExtension>();
+        let local_type_decl = LocalTypeDecl {
+            type_decl_expr: local_type_decl_expr,
+        };
+        self.instantiate_local_type_decl(&local_type_decl)
     }
 
     /* We can also go the other way. This should only be used at the top level of the logic
@@ -220,7 +161,7 @@ impl<E> Context<E> {
     /* We can also convert a lambda::TypeDecl into a LocalTypeDecl replacing any type
     variables already in scope with their current binding. */
 
-    fn import_type_decl(&self, type_decl: &TypeDecl) -> Result<LocalTypeDecl, Error> {
+    fn import_lexical_type_decl(&self, type_decl: &TypeDecl) -> Result<LocalTypeDecl, Error> {
         Err(Error::Internal(InternalError::NotYetImplemented))
     }
 
@@ -240,20 +181,35 @@ impl<E> Context<E> {
         Err(Error::Internal(InternalError::NotYetImplemented))
     }
 
-    /* When we reference a variable defined by a local type declaration, we can instantiate it. */
+    /* When we reference a variable referenced in a local type declaration, we instantiate it
+    as a fresh inference variable. Since these variables are not in scope — the inference variables
+    bubble up — they do not extend the set of type variable mappings in scope. Since we
+    reference the in scope variables as part of converting lexical type decls into local type
+    decls, we do not need to check those either at this point. */
 
     fn instantiate_local_type_decl(
         &mut self,
         local_type_decl: &LocalTypeDecl,
     ) -> Result<TypeInstanceExpr, InternalError> {
-        let variable_replacements = local_type_decl
-            .opt_type_vars
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(|var_name| (var_name.clone(), self.create_inference_variable()))
-            .collect::<Vec<(TypeVarName, TypeInstanceExpr)>>();
-        do_instantiate_local_type_decl_expr(&local_type_decl.type_decl_expr, &variable_replacements)
+        let mut variable_replacements: Vec<(TypeVarName, TypeInstanceExpr)> = Vec::new();
+        let mapped = local_type_decl
+            .type_decl_expr
+            .bind_type_vars(&mut |type_var_name| {
+                let opt_replacement = variable_replacements
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| name == type_var_name)
+                    .map(|(_, replacement)| replacement);
+                match opt_replacement {
+                    Some(rep) => rep.clone(),
+                    None => {
+                        let rep = self.create_inference_variable();
+                        variable_replacements.push((type_var_name.clone(), rep.clone()));
+                        rep
+                    }
+                }
+            });
+        Ok(mapped)
     }
 
     /* We now have the pieces we need in order to handle variable instantiation. */
@@ -279,13 +235,15 @@ impl<E> Context<E> {
             Some(VariableType::LocalDecl(local_type_decl)) => self
                 .instantiate_local_type_decl(&local_type_decl)
                 .map_err(Error::Internal),
-            Some(VariableType::RootDecl(type_decl)) => self.instantiate_type_decl(&type_decl).map_err(Error::Internal),
+            Some(VariableType::GlobalDecl(type_decl)) => self
+                .instantiate_global_type_decl(&type_decl)
+                .map_err(Error::Internal),
             Some(VariableType::IllegalRecursion) => Err(Error::IllegalRecursion(var_name.clone())),
         }
     }
 
     fn instantiate_const(&mut self, type_name: &TypeName) -> TypeInstanceExpr {
-        TypeInstanceExpr::import_named(type_name)
+        TypeInstanceExpr::named(type_name)
     }
 
     fn infer_expr(&mut self, expr: &Expr) -> Result<TypeInstanceExpr, Error> {
@@ -293,7 +251,9 @@ impl<E> Context<E> {
         match expr {
             E::Var(var_name) => self.instantiate_var(var_name),
             E::Const(type_name) => Ok(self.instantiate_const(type_name)),
-            E::Global(_, type_decl) => self.instantiate_type_decl(type_decl).map_err(Error::Internal),
+            E::Global(_, type_decl) => self
+                .instantiate_global_type_decl(type_decl)
+                .map_err(Error::Internal),
             E::Unit => Ok(TypeInstanceExpr::Unit),
             E::Tuple(element_exprs) => self.infer_tuple(element_exprs),
             E::Apply(apply_expr) => self.infer_apply(&apply_expr.fn_expr, &apply_expr.arg_expr),
@@ -503,7 +463,7 @@ impl<E> Context<E> {
     ) -> Result<VariableType, Error> {
         match &opt_type_decl {
             Some(type_decl) => {
-                let local_type_decl = self.import_type_decl(type_decl)?;
+                let local_type_decl = self.import_lexical_type_decl(type_decl)?;
                 let body_var_type = VariableType::LocalDecl(local_type_decl.clone().into());
                 let def_var_type = if allow_recursion(def_expr) {
                     body_var_type.clone()
@@ -539,7 +499,7 @@ impl<E> Context<E> {
     }
 
     fn check_bool(&mut self, expr: &Expr) -> Result<(), Error> {
-        self.check_expr(&TypeInstanceExpr::Bool, expr)
+        self.check_expr(&bool_type_instance(), expr)
     }
 
     fn check_type(
@@ -567,7 +527,7 @@ impl<E> Context<E> {
     }
 
     fn create_inference_variable(&self) -> TypeInstanceExpr {
-        TypeInstanceExpr::Inference
+        TypeInstanceExpr::ext(InstanceExtension::Inference)
     }
 
     fn resolve_inference_variable(&self, resolution: TypeInstanceExpr) -> Result<(), Error> {
@@ -585,17 +545,19 @@ impl<E> Context<E> {
         let pruned = self.prune(fn_type_expr);
         use TypeInstanceExpr as TIE;
         match pruned {
-            TIE::Func(ft) => Ok((ft.param_type_expr.clone(), ft.result_type_expr.clone())),
-            TIE::Inference => {
+            TIE::Func(ft) => Ok((ft.param.clone(), ft.result.clone())),
+            TIE::Ext(InstanceExtension::Inference) => {
                 let param_type_expr = self.create_inference_variable();
                 let result_type_expr = self.create_inference_variable();
                 let func_type_expr = TIE::func(param_type_expr.clone(), result_type_expr.clone());
                 self.resolve_inference_variable(func_type_expr)?;
                 Ok((param_type_expr, result_type_expr))
             }
-            TIE::Named(_) | TIE::Apply(_) | TIE::Unit | TIE::Tuple(_) | TIE::Bool | TIE::Skolem => {
-                Err(Error::NotAFunction(pruned))
-            }
+            TIE::Named(_)
+            | TIE::Apply(_)
+            | TIE::Unit
+            | TIE::Tuple(_)
+            | TIE::Ext(InstanceExtension::Skolem) => Err(Error::NotAFunction(pruned)),
         }
     }
 
@@ -605,99 +567,6 @@ impl<E> Context<E> {
         tuple_expr: TypeInstanceExpr,
     ) -> Result<Rc<[TypeInstanceExpr]>, Error> {
         Err(Error::Internal(InternalError::NotYetImplemented))
-    }
-}
-
-/* Instantatiate a TypeDeclExpr given replacements for the type variables */
-
-fn do_instantiate_type_decl_expr(
-    expr: &TypeDeclExpr,
-    type_var_replacements: &[(VarName, TypeInstanceExpr)],
-) -> Result<TypeInstanceExpr, InternalError> {
-    use TypeDeclExpr as TDE;
-    use TypeInstanceExpr as TIE;
-    match expr {
-        TDE::Unit => Ok(TIE::Unit),
-        TDE::Named(type_name) => Ok(TIE::import_named(type_name)),
-        TDE::Func(func_expr) => Ok(TIE::func(
-            do_instantiate_type_decl_expr(&func_expr.param_type_decl_expr, type_var_replacements)?,
-            do_instantiate_type_decl_expr(&func_expr.result_type_decl_expr, type_var_replacements)?,
-        )),
-        TDE::Apply(apply_expr) => Ok(TIE::apply(
-            do_instantiate_type_decl_expr(
-                &apply_expr.constructor_type_decl_expr,
-                type_var_replacements,
-            )?,
-            do_instantiate_type_decl_expr(&apply_expr.arg_type_decl_expr, type_var_replacements)?,
-        )),
-        TDE::Tuple(elements) => {
-            let type_instance_elements = elements
-                .iter()
-                .map(|element_expr| {
-                    do_instantiate_type_decl_expr(element_expr, type_var_replacements)
-                })
-                .collect::<Result<Vec<TypeInstanceExpr>, InternalError>>()?;
-            Ok(TIE::tuple(type_instance_elements))
-        }
-        TDE::TypeVar(type_var_name) => {
-            let opt_replacement_entry = type_var_replacements
-                .iter()
-                .rev()
-                .find(|(replacement_var_name, _)| replacement_var_name == type_var_name);
-            match opt_replacement_entry {
-                Some((_, replacement)) => Ok(replacement.clone()),
-                None => Err(
-                    InternalError::NoReplacementForTypeVariable(type_var_name.clone()),
-                ),
-            }
-        }
-    }
-}
-
-/* Similar instantiation for LocalTypeDecl. */
-
-fn do_instantiate_local_type_decl_expr(
-    expr: &LocalTypeDeclExpr,
-    type_var_replacements: &[(VarName, TypeInstanceExpr)],
-) -> Result<TypeInstanceExpr, InternalError> {
-    use LocalTypeDeclExpr as LTDE;
-    use TypeInstanceExpr as TIE;
-    match expr {
-        LTDE::Unit => Ok(TIE::Unit),
-        LTDE::Inference => Ok(TIE::Inference),
-        LTDE::Skolem => Ok(TIE::Skolem),
-        LTDE::Named(type_name) => Ok(TIE::import_named(type_name)),
-        LTDE::Func(func_expr) => Ok(TIE::func(
-            do_instantiate_local_type_decl_expr(&func_expr.param_type_expr, type_var_replacements)?,
-            do_instantiate_local_type_decl_expr(&func_expr.result_type_expr, type_var_replacements)?,
-        )),
-        LTDE::Apply(apply_expr) => Ok(TIE::apply(
-            do_instantiate_local_type_decl_expr(
-                &apply_expr.constructor_type_expr,
-                type_var_replacements,
-            )?,
-            do_instantiate_local_type_decl_expr(&apply_expr.arg_type_expr, type_var_replacements)?,
-        )),
-        LTDE::Tuple(elements) => {
-            let type_instance_elements = elements
-                .iter()
-                .map(|element_expr| {
-                    do_instantiate_local_type_decl_expr(element_expr, type_var_replacements)
-                })
-                .collect::<Result<Vec<TypeInstanceExpr>, InternalError>>()?;
-            Ok(TIE::tuple(type_instance_elements))
-        }
-        LTDE::TypeVar(type_var_name) => {
-            let opt_replacement_entry = type_var_replacements
-                .iter()
-                .rev()
-                .find(|(replacement_var_name, _)| replacement_var_name == type_var_name);
-            match opt_replacement_entry {
-                Some((_, replacement)) => Ok(replacement.clone()),
-                None => Err(
-                    InternalError::NoReplacementForTypeVariable(type_var_name.clone())),
-            }
-        }
     }
 }
 

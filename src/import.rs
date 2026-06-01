@@ -307,12 +307,12 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         free_type_vars: &mut Vec<TypeVarName>,
         type_expr: &S::TypeExpr,
     ) -> Result<L::TypeDeclExpr, Error> {
-        use S::TypeExpr as TE;
+        use S::TypeExpr as STE;
         match type_expr {
-            TE::Unit => Ok(L::TypeDeclExpr::unit()),
-            TE::Parens(sub_type_expr) => self.import_type_decl_expr(free_type_vars, sub_type_expr),
-            TE::Named(type_name) => Ok(L::TypeDeclExpr::Named(type_name.clone())),
-            TE::Var(type_var_name) => {
+            STE::Unit => Ok(L::TypeDeclExpr::unit()),
+            STE::Parens(sub_type_expr) => self.import_type_decl_expr(free_type_vars, sub_type_expr),
+            STE::Named(type_name) => Ok(L::TypeDeclExpr::named(type_name)),
+            STE::Var(type_var_name) => {
                 // Check for existing type variable in context
                 if free_type_vars.contains(type_var_name) {
                     /* Already defined */
@@ -323,7 +323,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                 }
                 Ok(L::TypeDeclExpr::type_var(type_var_name.clone()))
             }
-            TE::Func(type_expr_func) => {
+            STE::Func(type_expr_func) => {
                 let param_type_decl_expr =
                     self.import_type_decl_expr(free_type_vars, &type_expr_func.param_type_expr)?;
                 let result_type_decl_expr =
@@ -333,14 +333,14 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                     result_type_decl_expr,
                 ))
             }
-            TE::Tuple(element_type_exprs) => {
+            STE::Tuple(element_type_exprs) => {
                 let imported_type_decl_exprs = element_type_exprs
                     .iter()
                     .map(|te| self.import_type_decl_expr(free_type_vars, te))
                     .collect::<Result<Vec<L::TypeDeclExpr>, Error>>()?;
-                Ok(L::TypeDeclExpr::tuple(&imported_type_decl_exprs))
+                Ok(L::TypeDeclExpr::tuple(imported_type_decl_exprs))
             }
-            TE::Apply(type_expr_apply) => {
+            STE::Apply(type_expr_apply) => {
                 let mut result_type_decl_expr = self.import_type_decl_expr(
                     free_type_vars,
                     &type_expr_apply.constructor_type_expr,

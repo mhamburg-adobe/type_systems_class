@@ -1,0 +1,161 @@
+/* We represent the common parts of type expressions using a functor. The syntactic form is kept
+separate because it requires extensibility for semantically-irrelevant items like parentheses
+and any other syntactic sugar we might want to add. We basically treat type variables as
+a hook point that can be filled by other constructs like inference variables or skolems.  */
+
+use crate::names::TypeName;
+use crate::never::Never;
+use std::rc::Rc;
+
+#[derive(Debug, Clone)]
+pub enum TypeExpr<TV: Clone, X: Clone> {
+    TypeVar(TV),
+    Ext(X),
+    Unit,
+    Named(TypeName),
+    Tuple(Rc<[TypeExpr<TV, X>]>),
+    Func(Rc<Func<TV, X>>),
+    Apply(Rc<Apply<TV, X>>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Func<TV: Clone, X: Clone> {
+    pub param: TypeExpr<TV, X>,
+    pub result: TypeExpr<TV, X>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Apply<TV: Clone, X: Clone> {
+    pub constructor: TypeExpr<TV, X>,
+    pub arg: TypeExpr<TV, X>,
+}
+
+impl<TV: Clone, X: Clone> TypeExpr<TV, X> {
+    pub fn type_var(tv: TV) -> Self {
+        Self::TypeVar(tv)
+    }
+
+    pub fn ext(x: X) -> Self {
+        Self::Ext(x)
+    }
+
+    pub fn unit() -> Self {
+        Self::Unit
+    }
+
+    pub fn named(type_name: &TypeName) -> Self {
+        Self::Named(type_name.clone())
+    }
+
+    pub fn tuple(element_types: Vec<Self>) -> Self {
+        Self::Tuple(element_types.into())
+    }
+
+    pub fn func(param: Self, result: Self) -> Self {
+        Self::Func(Func { param, result }.into())
+    }
+
+    pub fn apply(constructor: Self, arg: Self) -> Self {
+        Self::Apply(Apply { constructor, arg }.into())
+    }
+
+    /* It's a monad! */
+
+    pub fn bind_type_vars<TV2: Clone, F>(&self, f: &mut F) -> TypeExpr<TV2, X>
+    where
+        F: FnMut(&TV) -> TypeExpr<TV2, X>,
+    {
+        match self {
+            Self::TypeVar(tv) => f(tv),
+            Self::Ext(x) => TypeExpr::ext(x.clone()),
+            Self::Unit => TypeExpr::Unit,
+            Self::Named(type_name) => TypeExpr::named(type_name),
+            Self::Tuple(elements) => {
+                let mapped_elements = elements
+                    .iter()
+                    .map(|element| element.bind_type_vars(f))
+                    .collect::<Vec<TypeExpr<TV2, X>>>();
+                TypeExpr::tuple(mapped_elements)
+            }
+            Self::Func(func) => {
+                let param = func.param.bind_type_vars(f);
+                let result = func.result.bind_type_vars(f);
+                TypeExpr::func(param, result)
+            }
+            Self::Apply(apply) => {
+                let constructor = apply.constructor.bind_type_vars(f);
+                let arg = apply.arg.bind_type_vars(f);
+                TypeExpr::apply(constructor, arg)
+            }
+        }
+    }
+
+    /* In two ways! */
+
+    pub fn bind_extensions<X2: Clone, F>(&self, f: &mut F) -> TypeExpr<TV, X2>
+    where
+        F: FnMut(&X) -> TypeExpr<TV, X2>,
+    {
+        match self {
+            Self::TypeVar(tv) => TypeExpr::type_var(tv.clone()),
+            Self::Ext(x) => f(x),
+            Self::Unit => TypeExpr::Unit,
+            Self::Named(type_name) => TypeExpr::named(type_name),
+            Self::Tuple(elements) => {
+                let mapped_elements = elements
+                    .iter()
+                    .map(|element| element.bind_extensions(f))
+                    .collect::<Vec<TypeExpr<TV, X2>>>();
+                TypeExpr::tuple(mapped_elements)
+            }
+            Self::Func(func) => {
+                let param = func.param.bind_extensions(f);
+                let result = func.result.bind_extensions(f);
+                TypeExpr::func(param, result)
+            }
+            Self::Apply(apply) => {
+                let constructor = apply.constructor.bind_extensions(f);
+                let arg = apply.arg.bind_extensions(f);
+                TypeExpr::apply(constructor, arg)
+            }
+        }
+    }
+}
+
+impl<TV: Clone> TypeExpr<TV, Never> {
+    pub fn extend<X: Clone>(&self) -> TypeExpr<TV, X> {
+        self.bind_extensions(&mut |x| match *x {})
+    }
+
+    /* We also introduce a case for mapping type variables to extensions when we
+    have no extensions. */
+
+    pub fn bind_to_extended<TV2: Clone, X: Clone, F>(&self, f: &mut F) -> TypeExpr<TV2, X>
+    where
+        F: FnMut(&TV) -> TypeExpr<TV2, X>,
+    {
+        match self {
+            Self::TypeVar(tv) => f(tv),
+            Self::Ext(never) => match *never {},
+            Self::Unit => TypeExpr::Unit,
+            Self::Named(type_name) => TypeExpr::named(type_name),
+            Self::Tuple(elements) => {
+                let mapped_elements = elements
+                    .iter()
+                    .map(|element| element.bind_to_extended(f))
+                    .collect::<Vec<TypeExpr<TV2, X>>>();
+                TypeExpr::tuple(mapped_elements)
+            }
+            Self::Func(func) => {
+                let param = func.param.bind_to_extended(f);
+                let result = func.result.bind_to_extended(f);
+                TypeExpr::func(param, result)
+            }
+            Self::Apply(apply) => {
+                let constructor = apply.constructor.bind_to_extended(f);
+                let arg = apply.arg.bind_to_extended(f);
+                TypeExpr::apply(constructor, arg)
+            }
+        }
+    }
+}

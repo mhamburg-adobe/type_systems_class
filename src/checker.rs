@@ -38,19 +38,36 @@ pub fn check_value_definition<E>(
     opt_type_decl: Option<&TypeDecl>,
     def_expr: &Expr,
 ) -> Result<TypeDecl, Error> {
-    // FIXME: This needs to handle recursive access to the name.
     let mut ctx = Context::new(env);
     match opt_type_decl {
         Some(type_decl) => {
-            ctx.with_skolemized_type_decl(type_decl, |inner_ctx, skolemized_type_expr| {
-                inner_ctx.check_expr(&skolemized_type_expr, def_expr)
-            })?;
-            Ok(type_decl.clone())
+            let variable_type = if allow_recursion(def_expr) {
+                VariableType::RootDecl(type_decl.clone().into())
+            } else {
+                VariableType::IllegalRecursion
+            };
+            ctx.with_var(&name, variable_type, |inner_ctx| {
+                inner_ctx.with_skolemized_type_decl(
+                    type_decl,
+                    |innermost_ctx, skolemized_type_expr| {
+                        innermost_ctx.check_expr(&skolemized_type_expr, def_expr)
+                    },
+                )?;
+                Ok(type_decl.clone())
+            })
         }
         None => {
-            let inferred_type = ctx.infer_expr(def_expr)?;
-            let declared_type = ctx.generalize_type_instance(&inferred_type)?;
-            Ok(declared_type)
+            let inference_variable = ctx.create_inference_variable();
+            let variable_type = if allow_recursion(def_expr) {
+                VariableType::Instance(inference_variable.clone())
+            } else {
+                VariableType::IllegalRecursion
+            };
+            ctx.with_var(&name, variable_type, |inner_ctx| {
+                let inferred_type = inner_ctx.check_expr(&inference_variable, def_expr)?;
+                let declared_type = inner_ctx.generalize_type_instance(&inference_variable)?;
+                Ok(declared_type)
+            })
         }
     }
 }

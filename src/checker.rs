@@ -243,7 +243,14 @@ impl<E> Context<E> {
         &mut self,
         local_type_decl: &LocalTypeDecl,
     ) -> Result<TypeInstanceExpr, InternalError> {
-        Err(InternalError::NotYetImplemented)
+        let variable_replacements = local_type_decl
+            .opt_type_vars
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|var_name| (var_name.clone(), self.create_inference_variable()))
+            .collect::<Vec<(TypeVarName, TypeInstanceExpr)>>();
+        do_instantiate_local_type_decl_expr(&local_type_decl.type_decl_expr, &variable_replacements)
     }
 
     /* We now have the pieces we need in order to handle variable instantiation. */
@@ -639,6 +646,54 @@ fn do_instantiate_type_decl_expr(
                 None => Err(Error::Internal(
                     InternalError::NoReplacementForTypeVariable(type_var_name.clone()),
                 )),
+            }
+        }
+    }
+}
+
+/* Similar instantiation for LocalTypeDecl. */
+
+fn do_instantiate_local_type_decl_expr(
+    expr: &LocalTypeDeclExpr,
+    type_var_replacements: &[(VarName, TypeInstanceExpr)],
+) -> Result<TypeInstanceExpr, InternalError> {
+    use LocalTypeDeclExpr as LTDE;
+    use TypeInstanceExpr as TIE;
+    match expr {
+        LTDE::Unit => Ok(TIE::Unit),
+        LTDE::Bool => Ok(TIE::Bool),
+        LTDE::Inference => Ok(TIE::Inference),
+        LTDE::Skolem => Ok(TIE::Skolem),
+        LTDE::Named(type_name) => Ok(TIE::Named(type_name.clone())),
+        LTDE::Func(func_expr) => Ok(TIE::func(
+            do_instantiate_local_type_decl_expr(&func_expr.param_type_expr, type_var_replacements)?,
+            do_instantiate_local_type_decl_expr(&func_expr.result_type_expr, type_var_replacements)?,
+        )),
+        LTDE::Apply(apply_expr) => Ok(TIE::apply(
+            do_instantiate_local_type_decl_expr(
+                &apply_expr.constructor_type_expr,
+                type_var_replacements,
+            )?,
+            do_instantiate_local_type_decl_expr(&apply_expr.arg_type_expr, type_var_replacements)?,
+        )),
+        LTDE::Tuple(elements) => {
+            let type_instance_elements = elements
+                .iter()
+                .map(|element_expr| {
+                    do_instantiate_local_type_decl_expr(element_expr, type_var_replacements)
+                })
+                .collect::<Result<Vec<TypeInstanceExpr>, InternalError>>()?;
+            Ok(TIE::tuple(type_instance_elements))
+        }
+        LTDE::TypeVar(type_var_name) => {
+            let opt_replacement_entry = type_var_replacements
+                .iter()
+                .rev()
+                .find(|(replacement_var_name, _)| replacement_var_name == type_var_name);
+            match opt_replacement_entry {
+                Some((_, replacement)) => Ok(replacement.clone()),
+                None => Err(
+                    InternalError::NoReplacementForTypeVariable(type_var_name.clone())),
             }
         }
     }

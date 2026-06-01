@@ -128,7 +128,12 @@ enum LocalTypeDeclExpr {
 }
 
 /* We store a TypeDecl as a list of type variable names and  a TypeDeclExpr. The list
-of names should cover all of the free variables named in the TypeDeclExpr. */
+of names should cover all of the free variables named in the TypeDeclExpr. We use
+an Rc rather than a Box around the type variable name list to make these cheap to
+copy. The logic at the lambda structure level is that these types are generally
+not copied and hence we use boxes. Here we know we will likely copy the values
+and reuse them in various ways as we reference variables repeatedly, so we make
+them cheap to copy. */
 
 #[derive(Clone)]
 struct LocalTypeDecl {
@@ -139,7 +144,6 @@ struct LocalTypeDecl {
 #[derive(Clone)]
 enum VariableType {
     Instance(TypeInstanceExpr),
-    // We make duplication cheap by using a reference counted pointer to the type decl
     LocalDecl(LocalTypeDecl),
     // We can also use a non-local TypeDecl for the root type (for the cases where we
     // are evaluating a possibly recursive value).

@@ -162,7 +162,19 @@ impl<E> Context<E> {
     variables already in scope with their current binding. */
 
     fn import_lexical_type_decl(&self, type_decl: &TypeDecl) -> Result<LocalTypeDecl, Error> {
-        Err(Error::Internal(InternalError::NotYetImplemented))
+        let local_type_decl_expr: LocalTypeDeclExpr = type_decl
+            .type_decl_expr
+            .extend()
+            .bind_type_vars(&mut |type_var_name| {
+                if let Some(instance_extension) = self.find_type_var_rep(0, type_var_name) {
+                    TypeExpr::ext(instance_extension)
+                } else {
+                    TypeExpr::type_var(type_var_name.clone())
+                }
+            });
+        Ok(LocalTypeDecl {
+            type_decl_expr: local_type_decl_expr,
+        })
     }
 
     /* Take a local type decl and convert it int a type instance by skolemizing the

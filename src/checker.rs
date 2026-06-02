@@ -143,8 +143,12 @@ impl<E> Context<E> {
         base_height: usize,
         type_var_name: &TypeVarName,
     ) -> Option<InstanceExtension> {
-        // NotYetImplemented
-        None
+        self.type_vars[base_height..]
+            .iter()
+            .rev()
+            .find(|(name, _)| name == type_var_name)
+            .map(|(_, replacement)| replacement)
+            .cloned()
     }
 
     /* Create a skolem. This wraps the skolem in a type expression, but we do not

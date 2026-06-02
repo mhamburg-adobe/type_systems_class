@@ -49,14 +49,15 @@ pub fn check_value_definition<E>(
     let mut ctx = Context::new(env);
     match opt_type_decl {
         Some(type_decl) => {
+            let local_type_decl = ctx.import_lexical_type_decl(type_decl)?;
             let variable_type = if allow_recursion(def_expr) {
-                VariableType::GlobalDecl(type_decl.clone().into())
+                VariableType::LocalDecl(local_type_decl.clone())
             } else {
                 VariableType::IllegalRecursion
             };
             ctx.with_var(&name, variable_type, |inner_ctx| {
-                inner_ctx.with_skolemized_global_type_decl(
-                    type_decl,
+                inner_ctx.with_skolemized_local_type_decl(
+                    &local_type_decl,
                     |innermost_ctx, skolemized_type_expr| {
                         innermost_ctx.check_expr(&skolemized_type_expr, def_expr)
                     },
@@ -133,9 +134,6 @@ signaling an illegal recursion. */
 enum VariableType {
     Instance(TypeInstanceExpr),
     LocalDecl(LocalTypeDecl),
-    // We can also use a non-local TypeDecl for the root type (for the cases where we
-    // are evaluating a possibly recursive value).
-    GlobalDecl(Rc<TypeDecl>),
     IllegalRecursion,
 }
 
@@ -166,23 +164,6 @@ impl<E> Context<E> {
             skolem_level: 0,
             next_skolem_id: 0,
         }
-    }
-
-    /* The following operations work with lambda::TypeDecl type declarations. */
-
-    /* We can skolemize a lambda::TypeDecl. This generates skolems for the variables quantified
-    in the type decl and adds those skolems to the activation stack. Generally this is handled
-    at the outermost level. Because it returns (), it does not allow leakage of the new skolems. */
-
-    fn with_skolemized_global_type_decl<F>(
-        &mut self,
-        type_decl: &TypeDecl,
-        inner: F,
-    ) -> Result<(), Error>
-    where
-        F: FnOnce(&mut Self, TypeInstanceExpr) -> Result<(), Error>,
-    {
-        self.with_skolemized_local_type_decl_expr(&type_decl.type_decl_expr.extend(), inner)
     }
 
     /* Find the instance extension being used to represent the type variable. */
@@ -363,9 +344,6 @@ impl<E> Context<E> {
             Some(VariableType::Instance(instance)) => Ok(instance),
             Some(VariableType::LocalDecl(local_type_decl)) => self
                 .instantiate_local_type_decl(&local_type_decl)
-                .map_err(Error::Internal),
-            Some(VariableType::GlobalDecl(type_decl)) => self
-                .instantiate_global_type_decl(&type_decl)
                 .map_err(Error::Internal),
             Some(VariableType::IllegalRecursion) => Err(Error::IllegalRecursion(var_name.clone())),
         }

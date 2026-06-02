@@ -564,9 +564,40 @@ impl<E> Context<E> {
     fn split_tuple(
         &mut self,
         tuple_size: usize,
-        tuple_expr: TypeInstanceExpr,
+        tuple_type_expr: TypeInstanceExpr,
     ) -> Result<Rc<[TypeInstanceExpr]>, Error> {
-        Err(Error::Internal(InternalError::NotYetImplemented))
+        let pruned = self.prune(tuple_type_expr);
+        match pruned {
+            // If we have a tuple, then it either has the right number of elements and we
+            // can run with it or it does not and we trigger an error.
+            TypeExpr::Tuple(elements) => {
+                if elements.len() == tuple_size {
+                    Ok(elements)
+                } else {
+                    Err(Error::TupleSizeMismatch {
+                        want: tuple_size,
+                        have: elements.len(),
+                    })
+                }
+            }
+            // If we prune down to an instance, then it must be unresolved and we will resolve
+            // it to a tuple built with fresh inference variables.
+            TypeExpr::Ext(InstanceExtension::Inference) => {
+                let elements = std::iter::repeat_with(|| self.create_inference_variable())
+                    .take(tuple_size)
+                    .collect::<Vec<TypeInstanceExpr>>();
+                let elements_rc: Rc<[TypeInstanceExpr]> = Rc::from(elements);
+                let new_tuple_type = TypeExpr::tuple_from_rc(elements_rc.clone());
+                self.resolve_inference_variable(new_tuple_type)?;
+                Ok(elements_rc)
+            }
+            // Anything else is not a tuple and never will be.
+            TypeExpr::Named(_)
+            | TypeExpr::Apply(_)
+            | TypeExpr::Unit
+            | TypeExpr::Func(_)
+            | TypeExpr::Ext(InstanceExtension::Skolem) => Err(Error::NotATuple(pruned)),
+        }
     }
 }
 

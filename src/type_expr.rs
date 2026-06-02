@@ -134,7 +134,7 @@ impl<TV: Clone> TypeExpr<TV, Never> {
     /* We also introduce a case for mapping type variables to extensions when we
     have no extensions. */
 
-    pub fn bind_to_extended<TV2: Clone, X: Clone, F>(&self, f: &mut F) -> TypeExpr<TV2, X>
+    pub fn extend_and_bind_type_vars<TV2: Clone, X: Clone, F>(&self, f: &mut F) -> TypeExpr<TV2, X>
     where
         F: FnMut(&TV) -> TypeExpr<TV2, X>,
     {
@@ -146,18 +146,18 @@ impl<TV: Clone> TypeExpr<TV, Never> {
             Self::Tuple(elements) => {
                 let mapped_elements = elements
                     .iter()
-                    .map(|element| element.bind_to_extended(f))
+                    .map(|element| element.extend_and_bind_type_vars(f))
                     .collect::<Vec<TypeExpr<TV2, X>>>();
                 TypeExpr::tuple(mapped_elements)
             }
             Self::Func(func) => {
-                let param = func.param.bind_to_extended(f);
-                let result = func.result.bind_to_extended(f);
+                let param = func.param.extend_and_bind_type_vars(f);
+                let result = func.result.extend_and_bind_type_vars(f);
                 TypeExpr::func(param, result)
             }
             Self::Apply(apply) => {
-                let constructor = apply.constructor.bind_to_extended(f);
-                let arg = apply.arg.bind_to_extended(f);
+                let constructor = apply.constructor.extend_and_bind_type_vars(f);
+                let arg = apply.arg.extend_and_bind_type_vars(f);
                 TypeExpr::apply(constructor, arg)
             }
         }

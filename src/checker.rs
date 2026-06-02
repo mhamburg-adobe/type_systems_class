@@ -80,17 +80,33 @@ pub fn check_value_definition<E>(
     }
 }
 
+/* We extend type expressions with support for inferences and skolems. */
+
+#[derive(Clone)]
+enum InstanceExtension {
+    Inference(InferenceId),
+    Skolem(SkolemConst),
+}
+
+/* Inference variables are identified by an index into the inference entry vector in
+the context. */
+
+#[derive(Clone)]
+struct InferenceId {
+    id: usize
+}
+
+/* Skolem constants are made unique by an id counter. We also track the level in the skolem
+scope stack at which they are created so that we can detect skolem escapes.  */
+
 #[derive(Clone)]
 struct SkolemConst {
     level: u32,
     id: u32
 }
 
-#[derive(Clone)]
-enum InstanceExtension {
-    Inference,
-    Skolem(SkolemConst),
-}
+/* When we are reasoning about types, we use type instance expressions. These
+have no free type variables. */
 
 type TypeInstanceExpr = TypeExpr<Never, InstanceExtension>;
 
@@ -98,12 +114,20 @@ fn bool_type_instance() -> TypeInstanceExpr {
     TypeExpr::named(&TypeName::new("Bool"))
 }
 
+/* Whewn we declare a local variable's type, it will still have type
+variables if it is polymorphic but may also have inference variables and
+skolems. */
+
 type LocalTypeDeclExpr = TypeExpr<TypeVarName, InstanceExtension>;
 
 #[derive(Clone)]
 struct LocalTypeDecl {
     type_decl_expr: LocalTypeDeclExpr,
 }
+
+/* Local variable types can be declared in a variety of ways depending on
+whether we  are inferring them, have already resolved a type, or they are
+signaling an illegal recursion. */
 
 #[derive(Clone)]
 enum VariableType {
@@ -115,12 +139,21 @@ enum VariableType {
     IllegalRecursion,
 }
 
+/* Inference variables lead to inference entries which track the resolution if any
+as well as the level from which they can be reached. */
+
+struct InferenceEntry {
+    reachable_from_level: u32,
+    opt_resolution: Option<TypeInstanceExpr>
+}
+
 struct Context<E> {
     env: E,
     vars: Vec<(VarName, VariableType)>,
     type_vars: Vec<(TypeVarName, InstanceExtension)>,
+    inferences: Vec<InferenceEntry>,
     skolem_level: u32,
-    next_skolem_id: u32
+    next_skolem_id: u32,
 }
 
 impl<E> Context<E> {
@@ -129,8 +162,9 @@ impl<E> Context<E> {
             env,
             vars: Vec::with_capacity(16),
             type_vars: Vec::with_capacity(16),
+            inferences: Vec::with_capacity(16),
             skolem_level: 0,
-            next_skolem_id: 0
+            next_skolem_id: 0,
         }
     }
 
@@ -621,9 +655,10 @@ impl<E> Context<E> {
         rx
     }
 
-    fn create_inference_variable(&self) -> TypeInstanceExpr {
-        // NotYetImplemented
-        TypeInstanceExpr::ext(InstanceExtension::Inference)
+    fn create_inference_variable(&mut self) -> TypeInstanceExpr {
+        let inference_id = self.inferences.len();
+        self.inferences.push(InferenceEntry{ reachable_from_level: self.skolem_level, opt_resolution: None });
+        TypeInstanceExpr::ext(InstanceExtension::Inference(InferenceId{ id: inference_id }))
     }
 
     fn resolve_inference_variable(&self, resolution: TypeInstanceExpr) -> Result<(), Error> {
@@ -648,7 +683,7 @@ impl<E> Context<E> {
             TypeExpr::Func(ft) => Ok((ft.param.clone(), ft.result.clone())),
             // If we have an inference variable, it must be unresolved and we
             // build a resolution.
-            TypeExpr::Ext(InstanceExtension::Inference) => {
+            TypeExpr::Ext(InstanceExtension::Inference(inference_id)) => {
                 let param_type_expr = self.create_inference_variable();
                 let result_type_expr = self.create_inference_variable();
                 let func_type_expr =
@@ -686,7 +721,7 @@ impl<E> Context<E> {
             }
             // If we prune down to an instance, then it must be unresolved and we will resolve
             // it to a tuple built with fresh inference variables.
-            TypeExpr::Ext(InstanceExtension::Inference) => {
+            TypeExpr::Ext(InstanceExtension::Inference(inference_id)) => {
                 let elements = std::iter::repeat_with(|| self.create_inference_variable())
                     .take(tuple_size)
                     .collect::<Vec<TypeInstanceExpr>>();

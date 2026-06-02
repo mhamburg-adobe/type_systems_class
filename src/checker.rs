@@ -538,26 +538,33 @@ impl<E> Context<E> {
         t
     }
 
+    /* Split a type instance expression into a parameter and a result type instance.
+    If the input type instance is not a function or an unresolved inference variable,
+    then we generate an error. */
     fn split_function(
         &mut self,
         fn_type_expr: TypeInstanceExpr,
     ) -> Result<(TypeInstanceExpr, TypeInstanceExpr), Error> {
         let pruned = self.prune(fn_type_expr);
-        use TypeInstanceExpr as TIE;
         match pruned {
-            TIE::Func(ft) => Ok((ft.param.clone(), ft.result.clone())),
-            TIE::Ext(InstanceExtension::Inference) => {
+            // If we have a function, we can just split it.
+            TypeExpr::Func(ft) => Ok((ft.param.clone(), ft.result.clone())),
+            // If we have an inference variable, it must be unresolved and we
+            // build a resolution.
+            TypeExpr::Ext(InstanceExtension::Inference) => {
                 let param_type_expr = self.create_inference_variable();
                 let result_type_expr = self.create_inference_variable();
-                let func_type_expr = TIE::func(param_type_expr.clone(), result_type_expr.clone());
+                let func_type_expr =
+                    TypeExpr::func(param_type_expr.clone(), result_type_expr.clone());
                 self.resolve_inference_variable(func_type_expr)?;
                 Ok((param_type_expr, result_type_expr))
             }
-            TIE::Named(_)
-            | TIE::Apply(_)
-            | TIE::Unit
-            | TIE::Tuple(_)
-            | TIE::Ext(InstanceExtension::Skolem) => Err(Error::NotAFunction(pruned)),
+            // Otherwise, the type is not a function and never will be.
+            TypeExpr::Named(_)
+            | TypeExpr::Apply(_)
+            | TypeExpr::Unit
+            | TypeExpr::Tuple(_)
+            | TypeExpr::Ext(InstanceExtension::Skolem) => Err(Error::NotAFunction(pruned)),
         }
     }
 

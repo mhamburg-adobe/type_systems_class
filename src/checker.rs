@@ -22,6 +22,12 @@ pub enum Error {
     TupleSizeMismatch { want: usize, have: usize },
     IllegalRecursion(VarName),
     Internal(InternalError),
+    Unification(UnificationError)
+}
+
+pub enum UnificationError {
+    CircularTypeResolution,
+    SkolemEscape,
 }
 
 /* The following errors should not happen and should in theory be eligible for
@@ -75,9 +81,15 @@ pub fn check_value_definition<E>(
 }
 
 #[derive(Clone)]
+struct SkolemConst {
+    level: u32,
+    id: u32
+}
+
+#[derive(Clone)]
 enum InstanceExtension {
     Inference,
-    Skolem,
+    Skolem(SkolemConst),
 }
 
 type TypeInstanceExpr = TypeExpr<Never, InstanceExtension>;
@@ -107,7 +119,8 @@ struct Context<E> {
     env: E,
     vars: Vec<(VarName, VariableType)>,
     type_vars: Vec<(TypeVarName, InstanceExtension)>,
-    skolem_scope: i32,
+    skolem_level: u32,
+    next_skolem_id: u32
 }
 
 impl<E> Context<E> {
@@ -116,7 +129,8 @@ impl<E> Context<E> {
             env,
             vars: Vec::with_capacity(16),
             type_vars: Vec::with_capacity(16),
-            skolem_scope: 0,
+            skolem_level: 0,
+            next_skolem_id: 0
         }
     }
 
@@ -151,12 +165,14 @@ impl<E> Context<E> {
             .cloned()
     }
 
-    /* Create a skolem. This wraps the skolem in a type expression, but we do not
+    /* Create a skolem. This wraps the skolem in an InstanceExtension, but we do not
     know what the actual type expr type is because we do not know whether type variables
     are allowed. */
+
     fn create_skolem(&mut self) -> InstanceExtension {
-        // NotYetImplemented
-        InstanceExtension::Skolem
+        let sk = InstanceExtension::Skolem( SkolemConst{ level: self.skolem_level, id: self.next_skolem_id });
+        self.next_skolem_id += 1;
+        sk
     }
 
     /* We can also instantiate type declaration. This will ignore the contents of the type
@@ -229,9 +245,9 @@ impl<E> Context<E> {
     {
         // Remember the type vars stack height and skolem scope so we can reset them
         let old_type_vars_height = self.type_vars.len();
-        let old_skolem_scope = self.skolem_scope;
+        let old_skolem_level = self.skolem_level;
         // Increment the skolem scope level.
-        self.skolem_scope += 1;
+        self.skolem_level += 1;
         // Generate a skolemized version of the declared type expression generating new
         // skolems for each type variable we encounter, pushing the new skolems onto the
         // type vars stack, and only generating instances once.
@@ -250,7 +266,7 @@ impl<E> Context<E> {
         let rx = inner(self, skolemized_type_expr);
         // Reset the type vars state.
         self.type_vars.truncate(old_type_vars_height);
-        self.skolem_scope = old_skolem_scope;
+        self.skolem_level = old_skolem_level;
         // Return the results from inner.
         return rx;
     }
@@ -274,20 +290,20 @@ impl<E> Context<E> {
     ) -> Result<TypeInstanceExpr, InternalError> {
         let mut variable_replacements: Vec<(TypeVarName, TypeInstanceExpr)> = Vec::new();
         let mapped = local_type_decl_expr.bind_type_vars(&mut |type_var_name| {
-                let opt_replacement = variable_replacements
-                    .iter()
-                    .rev()
-                    .find(|(name, _)| name == type_var_name)
-                    .map(|(_, replacement)| replacement);
-                match opt_replacement {
-                    Some(rep) => rep.clone(),
-                    None => {
-                        let rep = self.create_inference_variable();
-                        variable_replacements.push((type_var_name.clone(), rep.clone()));
-                        rep
-                    }
+            let opt_replacement = variable_replacements
+                .iter()
+                .rev()
+                .find(|(name, _)| name == type_var_name)
+                .map(|(_, replacement)| replacement);
+            match opt_replacement {
+                Some(rep) => rep.clone(),
+                None => {
+                    let rep = self.create_inference_variable();
+                    variable_replacements.push((type_var_name.clone(), rep.clone()));
+                    rep
                 }
-            });
+            }
+        });
         Ok(mapped)
     }
 
@@ -606,6 +622,7 @@ impl<E> Context<E> {
     }
 
     fn create_inference_variable(&self) -> TypeInstanceExpr {
+        // NotYetImplemented
         TypeInstanceExpr::ext(InstanceExtension::Inference)
     }
 
@@ -644,7 +661,7 @@ impl<E> Context<E> {
             | TypeExpr::Apply(_)
             | TypeExpr::Unit
             | TypeExpr::Tuple(_)
-            | TypeExpr::Ext(InstanceExtension::Skolem) => Err(Error::NotAFunction(pruned)),
+            | TypeExpr::Ext(InstanceExtension::Skolem(_)) => Err(Error::NotAFunction(pruned)),
         }
     }
 
@@ -683,7 +700,7 @@ impl<E> Context<E> {
             | TypeExpr::Apply(_)
             | TypeExpr::Unit
             | TypeExpr::Func(_)
-            | TypeExpr::Ext(InstanceExtension::Skolem) => Err(Error::NotATuple(pruned)),
+            | TypeExpr::Ext(InstanceExtension::Skolem(_)) => Err(Error::NotATuple(pruned)),
         }
     }
 }

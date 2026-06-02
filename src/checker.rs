@@ -22,7 +22,7 @@ pub enum Error {
     TupleSizeMismatch { want: usize, have: usize },
     IllegalRecursion(VarName),
     Internal(InternalError),
-    Unification(UnificationError)
+    Unification(UnificationError),
 }
 
 pub enum UnificationError {
@@ -94,7 +94,7 @@ the context. */
 
 #[derive(Clone)]
 struct InferenceId {
-    id: usize
+    id: usize,
 }
 
 /* Skolem constants are made unique by an id counter. We also track the level in the skolem
@@ -103,7 +103,7 @@ scope stack at which they are created so that we can detect skolem escapes.  */
 #[derive(Clone)]
 struct SkolemConst {
     level: u32,
-    id: u32
+    id: u32,
 }
 
 /* When we are reasoning about types, we use type instance expressions. These
@@ -142,7 +142,7 @@ as well as the level from which they can be reached. */
 
 struct InferenceEntry {
     reachable_from_level: u32,
-    opt_resolution: Option<TypeInstanceExpr>
+    opt_resolution: Option<TypeInstanceExpr>,
 }
 
 struct Context<E> {
@@ -185,7 +185,10 @@ impl<E> Context<E> {
     are allowed. */
 
     fn create_skolem(&mut self) -> InstanceExtension {
-        let sk = InstanceExtension::Skolem( SkolemConst{ level: self.skolem_level, id: self.next_skolem_id });
+        let sk = InstanceExtension::Skolem(SkolemConst {
+            level: self.skolem_level,
+            id: self.next_skolem_id,
+        });
         self.next_skolem_id += 1;
         sk
     }
@@ -635,8 +638,13 @@ impl<E> Context<E> {
 
     fn create_inference_variable(&mut self) -> TypeInstanceExpr {
         let inference_id = self.inferences.len();
-        self.inferences.push(InferenceEntry{ reachable_from_level: self.skolem_level, opt_resolution: None });
-        TypeInstanceExpr::ext(InstanceExtension::Inference(InferenceId{ id: inference_id }))
+        self.inferences.push(InferenceEntry {
+            reachable_from_level: self.skolem_level,
+            opt_resolution: None,
+        });
+        TypeInstanceExpr::ext(InstanceExtension::Inference(InferenceId {
+            id: inference_id,
+        }))
     }
 
     fn resolve_inference_variable(&self, resolution: TypeInstanceExpr) -> Result<(), Error> {

@@ -609,6 +609,7 @@ impl<E> Context<E> {
     }
 
     fn prune(&mut self, t: TypeInstanceExpr) -> TypeInstanceExpr {
+        // NotYetImplemented
         t
     }
 

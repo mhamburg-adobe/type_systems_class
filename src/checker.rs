@@ -167,13 +167,9 @@ impl<E> Context<E> {
         &mut self,
         type_decl: &TypeDecl,
     ) -> Result<TypeInstanceExpr, InternalError> {
-        /* Convert to a local type decl without reference to any other type variables that
-        are in scope. */
-        let local_type_decl_expr = type_decl.type_decl_expr.extend::<InstanceExtension>();
-        let local_type_decl = LocalTypeDecl {
-            type_decl_expr: local_type_decl_expr,
-        };
-        self.instantiate_local_type_decl(&local_type_decl)
+        // We implement by extending to the structure of a LocalTypeDeclExpr and
+        // then instantiate that.
+        self.instantiate_local_type_decl_expr(&type_decl.type_decl_expr.extend())
     }
 
     /* We can also go the other way. This should only be used at the top level of the logic
@@ -269,10 +265,15 @@ impl<E> Context<E> {
         &mut self,
         local_type_decl: &LocalTypeDecl,
     ) -> Result<TypeInstanceExpr, InternalError> {
+        self.instantiate_local_type_decl_expr(&local_type_decl.type_decl_expr)
+    }
+
+    fn instantiate_local_type_decl_expr(
+        &mut self,
+        local_type_decl_expr: &LocalTypeDeclExpr,
+    ) -> Result<TypeInstanceExpr, InternalError> {
         let mut variable_replacements: Vec<(TypeVarName, TypeInstanceExpr)> = Vec::new();
-        let mapped = local_type_decl
-            .type_decl_expr
-            .bind_type_vars(&mut |type_var_name| {
+        let mapped = local_type_decl_expr.bind_type_vars(&mut |type_var_name| {
                 let opt_replacement = variable_replacements
                     .iter()
                     .rev()

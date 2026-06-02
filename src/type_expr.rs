@@ -48,7 +48,11 @@ impl<TV: Clone, X: Clone> TypeExpr<TV, X> {
     }
 
     pub fn tuple(element_types: Vec<Self>) -> Self {
-        Self::Tuple(element_types.into())
+        Self::tuple_from_rc(element_types.into())
+    }
+
+    pub fn tuple_from_rc(rc_elements: Rc<[Self]>) -> Self {
+        Self::Tuple(rc_elements)
     }
 
     pub fn func(param: Self, result: Self) -> Self {

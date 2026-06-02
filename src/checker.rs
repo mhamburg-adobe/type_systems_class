@@ -106,6 +106,8 @@ enum VariableType {
 struct Context<E> {
     env: E,
     vars: Vec<(VarName, VariableType)>,
+    type_vars: Vec<(TypeVarName, InstanceExtension)>,
+    skolem_scope: i32,
 }
 
 impl<E> Context<E> {
@@ -113,6 +115,8 @@ impl<E> Context<E> {
         Self {
             env,
             vars: Vec::with_capacity(16),
+            type_vars: Vec::with_capacity(16),
+            skolem_scope: 0,
         }
     }
 
@@ -122,11 +126,60 @@ impl<E> Context<E> {
     in the type decl and adds those skolems to the activation stack. Generally this is handled
     at the outermost level. Because it returns (), it does not allow leakage of the new skolems. */
 
-    fn with_skolemized_global_type_decl<F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error>
+    fn with_skolemized_global_type_decl<F>(
+        &mut self,
+        type_decl: &TypeDecl,
+        inner: F,
+    ) -> Result<(), Error>
     where
         F: FnOnce(&mut Self, TypeInstanceExpr) -> Result<(), Error>,
     {
-        Err(Error::Internal(InternalError::NotYetImplemented))
+        // Remember the type vars stack height and skolem scope so we can reset them
+        let old_type_vars_height = self.type_vars.len();
+        let old_skolem_scope = self.skolem_scope;
+        // Increment the skolem scope level.
+        self.skolem_scope += 1;
+        // Generate a skolemized version of the declared type expression generating new
+        // skolems for each type variable we encounter, pushing the new skolems onto the
+        // type vars stack, and only generating instances once.
+        let skolemized_type_expr: TypeInstanceExpr = type_decl
+            .type_decl_expr
+            .extend()
+            .bind_type_vars(&mut |type_var_name| match self
+                .find_type_var_rep(old_type_vars_height, type_var_name)
+            {
+                Some(rep_type_instance) => TypeExpr::ext(rep_type_instance.clone()),
+                None => {
+                    let sk = self.create_skolem();
+                    self.type_vars.push((type_var_name.clone(), sk.clone()));
+                    TypeExpr::ext(sk)
+                }
+            });
+        // Run inner.
+        let rx = inner(self, skolemized_type_expr);
+        // Reset the type vars state.
+        self.type_vars.truncate(old_type_vars_height);
+        self.skolem_scope = old_skolem_scope;
+        // Return the results from inner.
+        return rx;
+    }
+
+    /* Find the instance extension being used to represent the type variable. */
+    fn find_type_var_rep(
+        &self,
+        base_height: usize,
+        type_var_name: &TypeVarName,
+    ) -> Option<InstanceExtension> {
+        // NotYetImplemented
+        None
+    }
+
+    /* Create a skolem. This wraps the skolem in a type expression, but we do not
+    know what the actual type expr type is because we do not know whether type variables
+    are allowed. */
+    fn create_skolem(&mut self) -> InstanceExtension {
+        // NotYetImplemented
+        InstanceExtension::Skolem
     }
 
     /* We can also instantiate type declaration. This will ignore the contents of the type

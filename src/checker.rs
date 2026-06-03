@@ -73,7 +73,7 @@ pub fn check_value_definition<E>(
                 VariableType::IllegalRecursion
             };
             ctx.with_var(&name, variable_type, |inner_ctx| {
-                let inferred_type = inner_ctx.check_expr(&inference_variable, def_expr)?;
+                inner_ctx.check_expr(&inference_variable, def_expr)?;
                 let declared_type = inner_ctx.generalize_type_instance(&inference_variable)?;
                 Ok(declared_type)
             })
@@ -293,7 +293,7 @@ impl<E> Context<E> {
         self.type_vars.truncate(old_type_vars_height);
         self.skolem_level = old_skolem_level;
         // Return the results from inner.
-        return rx;
+        rx
     }
 
     /* When we reference a variable referenced in a local type declaration, we instantiate it
@@ -553,7 +553,7 @@ impl<E> Context<E> {
         body_expr: &Expr,
     ) -> Result<(), Error> {
         let body_var_type = self.check_let_var_def(var_name, opt_type_decl, def_expr)?;
-        self.with_var(&var_name, body_var_type, |ctx| {
+        self.with_var(var_name, body_var_type, |ctx| {
             ctx.check_expr(want_type_expr, body_expr)
         })
     }
@@ -566,7 +566,7 @@ impl<E> Context<E> {
         body_expr: &Expr,
     ) -> Result<TypeInstanceExpr, Error> {
         let body_var_type = self.check_let_var_def(var_name, opt_type_decl, def_expr)?;
-        self.with_var(&var_name, body_var_type, |ctx| ctx.infer_expr(body_expr))
+        self.with_var(var_name, body_var_type, |ctx| ctx.infer_expr(body_expr))
     }
 
     /* Check the type for a let var definition returning the variable type to use
@@ -588,7 +588,7 @@ impl<E> Context<E> {
                     VariableType::IllegalRecursion
                 };
                 // Process the definition.
-                self.with_var(&var_name, def_var_type, |ctx| {
+                self.with_var(var_name, def_var_type, |ctx| {
                     ctx.with_skolemized_local_type_decl(
                         &local_type_decl,
                         |ctx2, skolemized_type_expr| {
@@ -607,7 +607,7 @@ impl<E> Context<E> {
                 } else {
                     VariableType::IllegalRecursion
                 };
-                self.with_var(&var_name, def_var_type, |ctx| {
+                self.with_var(var_name, def_var_type, |ctx| {
                     ctx.check_expr(&inferred_var_type, def_expr)
                 })?;
                 Ok(body_var_type)

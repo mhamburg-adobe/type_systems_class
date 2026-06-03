@@ -17,8 +17,8 @@ use std::rc::Rc;
 // prohibit returning anything across the scope.
 
 pub enum Error {
-    NotAFunction(TypeInstanceExpr),
-    NotATuple(TypeInstanceExpr),
+    NotAFunction(MetaVarTypeExpr),
+    NotATuple(MetaVarTypeExpr),
     TupleSizeMismatch { want: usize, have: usize },
     IllegalRecursion(VarName),
     Internal(InternalError),
@@ -84,16 +84,16 @@ pub fn check_value_definition(
 have no free type variables. They do have instances to be solved for and
 skolem constants representing specific but unknown types. */
 
-type TypeInstanceExpr = TypeExpr<MetaVarExtension>;
+type MetaVarTypeExpr = TypeExpr<MetaVar>;
 
 #[derive(Clone)]
-enum MetaVarExtension {
+enum MetaVar {
     Inference(InferenceId),
     Skolem(SkolemConst),
 }
 
-impl TypeInstanceExpr {
-    fn meta_var(mv: MetaVarExtension) -> Self {
+impl MetaVarTypeExpr {
+    fn meta_var(mv: MetaVar) -> Self {
         TypeExpr::ext(mv)
     }
 }
@@ -112,7 +112,7 @@ impl LexicalTypeDeclExpr {
 #[derive(Clone)]
 enum LexicalDeclExtension {
     TypeVar(TypeVarName),
-    MetaVar(MetaVarExtension),
+    MetaVar(MetaVar),
 }
 
 /* Inference variables are identified by an index into the inference entry vector in
@@ -134,7 +134,7 @@ struct SkolemConst {
 
 /* We need booleans when checking if/then/else expressions. */
 
-fn bool_type_instance() -> TypeInstanceExpr {
+fn bool_type_instance() -> MetaVarTypeExpr {
     TypeExpr::named(&TypeName::new("Bool"))
 }
 
@@ -153,7 +153,7 @@ impl LexicalTypeDeclExpr {
     /* See whether we can simply map to a type instance expression without
     any true changes. */
 
-    fn without_type_vars(&self) -> Option<TypeInstanceExpr> {
+    fn without_type_vars(&self) -> Option<MetaVarTypeExpr> {
         if self.has_type_vars() {
             None
         } else {
@@ -165,7 +165,7 @@ impl LexicalTypeDeclExpr {
         self.any(&|e| matches!(e, LexicalDeclExtension::TypeVar(_)))
     }
 
-    fn convert_to_type_instance_expr(&self) -> Option<TypeInstanceExpr> {
+    fn convert_to_type_instance_expr(&self) -> Option<MetaVarTypeExpr> {
         self.map_option(&mut |x| match x {
             LexicalDeclExtension::MetaVar(mv) => Some(mv.clone()),
             LexicalDeclExtension::TypeVar(_) => None,
@@ -179,7 +179,7 @@ signaling an illegal recursion. */
 
 #[derive(Clone)]
 enum VariableType {
-    Instance(TypeInstanceExpr),
+    Instance(MetaVarTypeExpr),
     LexicalDecl(LexicalTypeDeclExpr),
     IllegalRecursion,
 }
@@ -189,12 +189,12 @@ as well as the level from which they can be reached. */
 
 struct InferenceEntry {
     reachable_from_level: u32,
-    opt_resolution: Option<TypeInstanceExpr>,
+    opt_resolution: Option<MetaVarTypeExpr>,
 }
 
 struct Context {
     vars: Vec<(VarName, VariableType)>,
-    type_vars: Vec<(TypeVarName, MetaVarExtension)>,
+    type_vars: Vec<(TypeVarName, MetaVar)>,
     inferences: Vec<InferenceEntry>,
     skolem_level: u32,
     next_skolem_id: u32,
@@ -216,7 +216,7 @@ impl Context {
         &self,
         base_height: usize,
         type_var_name: &TypeVarName,
-    ) -> Option<MetaVarExtension> {
+    ) -> Option<MetaVar> {
         self.type_vars[base_height..]
             .iter()
             .rev()
@@ -229,8 +229,8 @@ impl Context {
     know what the actual type expr type is because we do not know whether type variables
     are allowed. */
 
-    fn create_skolem(&mut self) -> MetaVarExtension {
-        let sk = MetaVarExtension::Skolem(SkolemConst {
+    fn create_skolem(&mut self) -> MetaVar {
+        let sk = MetaVar::Skolem(SkolemConst {
             level: self.skolem_level,
             id: self.next_skolem_id,
         });
@@ -245,7 +245,7 @@ impl Context {
     fn instantiate_global_type_decl(
         &mut self,
         type_decl: &TypeDecl,
-    ) -> Result<TypeInstanceExpr, InternalError> {
+    ) -> Result<MetaVarTypeExpr, InternalError> {
         // We implement by converting to the structure of a LexicalTypeDeclExpr and
         // then instantiate that.
         let lexical_type_decl_expr =
@@ -264,7 +264,7 @@ impl Context {
 
     fn generalize_type_instance(
         &mut self,
-        _instance_type: &TypeInstanceExpr,
+        _instance_type: &MetaVarTypeExpr,
     ) -> Result<TypeDecl, Error> {
         Err(Error::Internal(InternalError::NotYetImplemented))
     }
@@ -298,7 +298,7 @@ impl Context {
         inner: F,
     ) -> Result<(), Error>
     where
-        F: FnOnce(&mut Self, TypeInstanceExpr) -> Result<(), Error>,
+        F: FnOnce(&mut Self, MetaVarTypeExpr) -> Result<(), Error>,
     {
         // Remember the type vars stack height and skolem scope so we can reset them
         let old_type_vars_height = self.type_vars.len();
@@ -308,7 +308,7 @@ impl Context {
         // Generate a skolemized version of the declared type expression generating new
         // skolems for each type variable we encounter, pushing the new skolems onto the
         // type vars stack, and only generating instances once.
-        let skolemized_type_expr: TypeInstanceExpr =
+        let skolemized_type_expr: MetaVarTypeExpr =
             lexical_type_decl_expr.map(&mut |ex| match ex {
                 LexicalDeclExtension::MetaVar(mv) => mv.clone(),
                 LexicalDeclExtension::TypeVar(type_var_name) => {
@@ -341,8 +341,8 @@ impl Context {
     fn instantiate_lexical_type_decl_expr(
         &mut self,
         lexical_type_decl_expr: &LexicalTypeDeclExpr,
-    ) -> Result<TypeInstanceExpr, InternalError> {
-        let mut variable_replacements: Vec<(TypeVarName, MetaVarExtension)> = Vec::new();
+    ) -> Result<MetaVarTypeExpr, InternalError> {
+        let mut variable_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
         let mapped = lexical_type_decl_expr.map(&mut |ex| match ex {
             LexicalDeclExtension::TypeVar(type_var_name) => {
                 let opt_replacement = variable_replacements
@@ -366,7 +366,7 @@ impl Context {
 
     /* We now have the pieces we need in order to handle variable instantiation. */
 
-    fn instantiate_var(&mut self, var_name: &VarName) -> Result<TypeInstanceExpr, Error> {
+    fn instantiate_var(&mut self, var_name: &VarName) -> Result<MetaVarTypeExpr, Error> {
         // Ugh: We use cloned below to get the borrow checker to stop thinking
         // that self is in use. If we just leave opt_var_type as a reference,
         // then it could be a reference inside self which means that it is
@@ -391,11 +391,11 @@ impl Context {
         }
     }
 
-    fn instantiate_const(&mut self, type_name: &TypeName) -> TypeInstanceExpr {
-        TypeInstanceExpr::named(type_name)
+    fn instantiate_const(&mut self, type_name: &TypeName) -> MetaVarTypeExpr {
+        MetaVarTypeExpr::named(type_name)
     }
 
-    fn infer_expr(&mut self, expr: &Expr) -> Result<TypeInstanceExpr, Error> {
+    fn infer_expr(&mut self, expr: &Expr) -> Result<MetaVarTypeExpr, Error> {
         use crate::lambda::Expr as E;
         match expr {
             E::Var(var_name) => self.instantiate_var(var_name),
@@ -403,7 +403,7 @@ impl Context {
             E::Global(_, type_decl) => self
                 .instantiate_global_type_decl(type_decl)
                 .map_err(Error::Internal),
-            E::Unit => Ok(TypeInstanceExpr::Unit),
+            E::Unit => Ok(MetaVarTypeExpr::Unit),
             E::Tuple(element_exprs) => self.infer_tuple(element_exprs),
             E::Apply(apply_expr) => self.infer_apply(&apply_expr.fn_expr, &apply_expr.arg_expr),
             E::Lambda(lambda_expr) => {
@@ -430,7 +430,7 @@ impl Context {
         }
     }
 
-    fn check_expr(&mut self, want_type_expr: &TypeInstanceExpr, expr: &Expr) -> Result<(), Error> {
+    fn check_expr(&mut self, want_type_expr: &MetaVarTypeExpr, expr: &Expr) -> Result<(), Error> {
         use crate::lambda::Expr as E;
         match expr {
             // The first batch of types is all based on instantiation. So, we use infer
@@ -466,7 +466,7 @@ impl Context {
 
     fn check_tuple(
         &mut self,
-        want_type_expr: &TypeInstanceExpr,
+        want_type_expr: &MetaVarTypeExpr,
         element_exprs: &[Expr],
     ) -> Result<(), Error> {
         // Split the want type into element types and check them
@@ -480,7 +480,7 @@ impl Context {
         Ok(())
     }
 
-    fn infer_apply(&mut self, fn_expr: &Expr, arg_expr: &Expr) -> Result<TypeInstanceExpr, Error> {
+    fn infer_apply(&mut self, fn_expr: &Expr, arg_expr: &Expr) -> Result<MetaVarTypeExpr, Error> {
         // Infer the function type
         let fn_type_expr = self.infer_expr(fn_expr)?;
         // It needs to split into the requisite parts to be a function
@@ -493,7 +493,7 @@ impl Context {
 
     fn check_apply(
         &mut self,
-        want_type_expr: &TypeInstanceExpr,
+        want_type_expr: &MetaVarTypeExpr,
         fn_expr: &Expr,
         arg_expr: &Expr,
     ) -> Result<(), Error> {
@@ -518,17 +518,17 @@ impl Context {
         }
     }
 
-    fn infer_tuple(&mut self, element_exprs: &[Expr]) -> Result<TypeInstanceExpr, Error> {
+    fn infer_tuple(&mut self, element_exprs: &[Expr]) -> Result<MetaVarTypeExpr, Error> {
         let inferred_element_type_exprs = element_exprs
             .iter()
             .map(|element_expr| self.infer_expr(element_expr))
-            .collect::<Result<Vec<TypeInstanceExpr>, Error>>()?;
-        Ok(TypeInstanceExpr::tuple(inferred_element_type_exprs))
+            .collect::<Result<Vec<MetaVarTypeExpr>, Error>>()?;
+        Ok(MetaVarTypeExpr::tuple(inferred_element_type_exprs))
     }
 
     fn check_if_then_else(
         &mut self,
-        want_type_expr: &TypeInstanceExpr,
+        want_type_expr: &MetaVarTypeExpr,
         condition_expr: &Expr,
         consequent_expr: &Expr,
         alternative_expr: &Expr,
@@ -543,7 +543,7 @@ impl Context {
         condition_expr: &Expr,
         consequent_expr: &Expr,
         alternative_expr: &Expr,
-    ) -> Result<TypeInstanceExpr, Error> {
+    ) -> Result<MetaVarTypeExpr, Error> {
         self.check_bool(condition_expr)?;
         let then_type_expr = self.infer_expr(consequent_expr)?;
         self.check_expr(&then_type_expr, alternative_expr)?;
@@ -552,7 +552,7 @@ impl Context {
 
     fn check_lambda(
         &mut self,
-        want_type_expr: &TypeInstanceExpr,
+        want_type_expr: &MetaVarTypeExpr,
         var_name: &VarName,
         body_expr: &Expr,
     ) -> Result<(), Error> {
@@ -566,19 +566,19 @@ impl Context {
         &mut self,
         var_name: &VarName,
         body_expr: &Expr,
-    ) -> Result<TypeInstanceExpr, Error> {
+    ) -> Result<MetaVarTypeExpr, Error> {
         let param_type_expr = self.create_inference_type_instance();
         let result_type_expr = self.with_var(
             var_name,
             VariableType::Instance(param_type_expr.clone()),
             |ctx| ctx.infer_expr(body_expr),
         )?;
-        Ok(TypeInstanceExpr::func(param_type_expr, result_type_expr))
+        Ok(MetaVarTypeExpr::func(param_type_expr, result_type_expr))
     }
 
     fn check_let_var(
         &mut self,
-        want_type_expr: &TypeInstanceExpr,
+        want_type_expr: &MetaVarTypeExpr,
         var_name: &VarName,
         opt_type_decl: &Option<TypeDecl>,
         def_expr: &Expr,
@@ -596,7 +596,7 @@ impl Context {
         opt_type_decl: &Option<TypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
-    ) -> Result<TypeInstanceExpr, Error> {
+    ) -> Result<MetaVarTypeExpr, Error> {
         let body_var_type = self.check_let_var_def(var_name, opt_type_decl, def_expr)?;
         self.with_var(var_name, body_var_type, |ctx| ctx.infer_expr(body_expr))
     }
@@ -653,8 +653,8 @@ impl Context {
 
     fn check_type(
         &mut self,
-        want_type_expr: &TypeInstanceExpr,
-        have_type_expr: &TypeInstanceExpr,
+        want_type_expr: &MetaVarTypeExpr,
+        have_type_expr: &MetaVarTypeExpr,
     ) -> Result<(), Error> {
         Err(Error::Internal(InternalError::NotYetImplemented))
     }
@@ -675,25 +675,25 @@ impl Context {
         rx
     }
 
-    fn create_inference_metavar(&mut self) -> MetaVarExtension {
+    fn create_inference_metavar(&mut self) -> MetaVar {
         let inference_id = self.inferences.len();
         self.inferences.push(InferenceEntry {
             reachable_from_level: self.skolem_level,
             opt_resolution: None,
         });
-        MetaVarExtension::Inference(InferenceId { id: inference_id })
+        MetaVar::Inference(InferenceId { id: inference_id })
     }
 
-    fn create_inference_type_instance(&mut self) -> TypeInstanceExpr {
+    fn create_inference_type_instance(&mut self) -> MetaVarTypeExpr {
         let inference_metavar = self.create_inference_metavar();
-        TypeInstanceExpr::ext(inference_metavar)
+        MetaVarTypeExpr::ext(inference_metavar)
     }
 
-    fn resolve_inference_variable(&self, resolution: TypeInstanceExpr) -> Result<(), Error> {
+    fn resolve_inference_variable(&self, resolution: MetaVarTypeExpr) -> Result<(), Error> {
         Err(Error::Internal(InternalError::NotYetImplemented))
     }
 
-    fn prune(&mut self, t: TypeInstanceExpr) -> TypeInstanceExpr {
+    fn prune(&mut self, t: MetaVarTypeExpr) -> MetaVarTypeExpr {
         // NotYetImplemented
         t
     }
@@ -703,15 +703,15 @@ impl Context {
     then we generate an error. */
     fn split_function(
         &mut self,
-        fn_type_expr: TypeInstanceExpr,
-    ) -> Result<(TypeInstanceExpr, TypeInstanceExpr), Error> {
+        fn_type_expr: MetaVarTypeExpr,
+    ) -> Result<(MetaVarTypeExpr, MetaVarTypeExpr), Error> {
         let pruned = self.prune(fn_type_expr);
         match pruned {
             // If we have a function, we can just split it.
             TypeExpr::Func(ft) => Ok((ft.param.clone(), ft.result.clone())),
             // If we have an inference variable, it must be unresolved and we
             // build a resolution.
-            TypeExpr::Ext(MetaVarExtension::Inference(inference_id)) => {
+            TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
                 let param_type_expr = self.create_inference_type_instance();
                 let result_type_expr = self.create_inference_type_instance();
                 let func_type_expr =
@@ -724,15 +724,15 @@ impl Context {
             | TypeExpr::Apply(_)
             | TypeExpr::Unit
             | TypeExpr::Tuple(_)
-            | TypeExpr::Ext(MetaVarExtension::Skolem(_)) => Err(Error::NotAFunction(pruned)),
+            | TypeExpr::Ext(MetaVar::Skolem(_)) => Err(Error::NotAFunction(pruned)),
         }
     }
 
     fn split_tuple(
         &mut self,
         tuple_size: usize,
-        tuple_type_expr: TypeInstanceExpr,
-    ) -> Result<Rc<[TypeInstanceExpr]>, Error> {
+        tuple_type_expr: MetaVarTypeExpr,
+    ) -> Result<Rc<[MetaVarTypeExpr]>, Error> {
         let pruned = self.prune(tuple_type_expr);
         match pruned {
             // If we have a tuple, then it either has the right number of elements and we
@@ -749,11 +749,11 @@ impl Context {
             }
             // If we prune down to an instance, then it must be unresolved and we will resolve
             // it to a tuple built with fresh inference variables.
-            TypeExpr::Ext(MetaVarExtension::Inference(inference_id)) => {
+            TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
                 let elements = std::iter::repeat_with(|| self.create_inference_type_instance())
                     .take(tuple_size)
-                    .collect::<Vec<TypeInstanceExpr>>();
-                let elements_rc: Rc<[TypeInstanceExpr]> = Rc::from(elements);
+                    .collect::<Vec<MetaVarTypeExpr>>();
+                let elements_rc: Rc<[MetaVarTypeExpr]> = Rc::from(elements);
                 let new_tuple_type = TypeExpr::tuple_from_rc(elements_rc.clone());
                 self.resolve_inference_variable(new_tuple_type)?;
                 Ok(elements_rc)
@@ -763,7 +763,7 @@ impl Context {
             | TypeExpr::Apply(_)
             | TypeExpr::Unit
             | TypeExpr::Func(_)
-            | TypeExpr::Ext(MetaVarExtension::Skolem(_)) => Err(Error::NotATuple(pruned)),
+            | TypeExpr::Ext(MetaVar::Skolem(_)) => Err(Error::NotATuple(pruned)),
         }
     }
 }

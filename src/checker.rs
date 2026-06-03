@@ -51,7 +51,7 @@ pub fn check_value_definition<E>(
         Some(type_decl) => {
             let local_type_decl = ctx.import_lexical_type_decl(type_decl)?;
             let variable_type = if allow_recursion(def_expr) {
-                VariableType::LocalDecl(local_type_decl.clone())
+                local_type_decl.to_variable_type()
             } else {
                 VariableType::IllegalRecursion
             };
@@ -124,6 +124,15 @@ type LocalTypeDeclExpr = TypeExpr<TypeVarName, InstanceExtension>;
 #[derive(Clone)]
 struct LocalTypeDecl {
     type_decl_expr: LocalTypeDeclExpr,
+}
+
+impl LocalTypeDecl {
+    fn to_variable_type(&self) -> VariableType {
+        match self.type_decl_expr.without_type_vars() {
+            Some(simple_type_expr) => VariableType::Instance(simple_type_expr),
+            None => VariableType::LocalDecl(self.clone()),
+        }
+    }
 }
 
 /* Local variable types can be declared in a variety of ways depending on
@@ -572,7 +581,7 @@ impl<E> Context<E> {
         match &opt_type_decl {
             Some(type_decl) => {
                 let local_type_decl = self.import_lexical_type_decl(type_decl)?;
-                let body_var_type = VariableType::LocalDecl(local_type_decl.clone().into());
+                let body_var_type = local_type_decl.to_variable_type();
                 let def_var_type = if allow_recursion(def_expr) {
                     body_var_type.clone()
                 } else {

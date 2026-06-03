@@ -40,13 +40,12 @@ pub enum InternalError {
     NoReplacementForTypeVariable(TypeVarName),
 }
 
-pub fn check_value_definition<E>(
-    env: E,
-    name: VarName,
+pub fn check_value_definition(
+    name: &VarName,
     opt_type_decl: Option<&TypeDecl>,
     def_expr: &Expr,
 ) -> Result<TypeDecl, Error> {
-    let mut ctx = Context::new(env);
+    let mut ctx = Context::new();
     match opt_type_decl {
         Some(type_decl) => {
             let local_type_decl = ctx.import_lexical_type_decl(type_decl)?;
@@ -55,7 +54,7 @@ pub fn check_value_definition<E>(
             } else {
                 VariableType::IllegalRecursion
             };
-            ctx.with_var(&name, variable_type, |inner_ctx| {
+            ctx.with_var(name, variable_type, |inner_ctx| {
                 inner_ctx.with_skolemized_local_type_decl(
                     &local_type_decl,
                     |innermost_ctx, skolemized_type_expr| {
@@ -72,7 +71,7 @@ pub fn check_value_definition<E>(
             } else {
                 VariableType::IllegalRecursion
             };
-            ctx.with_var(&name, variable_type, |inner_ctx| {
+            ctx.with_var(name, variable_type, |inner_ctx| {
                 inner_ctx.check_expr(&inference_variable, def_expr)?;
                 let declared_type = inner_ctx.generalize_type_instance(&inference_variable)?;
                 Ok(declared_type)
@@ -154,8 +153,7 @@ struct InferenceEntry {
     opt_resolution: Option<TypeInstanceExpr>,
 }
 
-struct Context<E> {
-    env: E,
+struct Context {
     vars: Vec<(VarName, VariableType)>,
     type_vars: Vec<(TypeVarName, InstanceExtension)>,
     inferences: Vec<InferenceEntry>,
@@ -163,10 +161,9 @@ struct Context<E> {
     next_skolem_id: u32,
 }
 
-impl<E> Context<E> {
-    fn new(env: E) -> Self {
+impl Context {
+    fn new() -> Self {
         Self {
-            env,
             vars: Vec::with_capacity(16),
             type_vars: Vec::with_capacity(16),
             inferences: Vec::with_capacity(16),

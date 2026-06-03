@@ -3,7 +3,7 @@
 use crate::lambda;
 use crate::names::{TypeName, TypeVarName, VarName};
 use crate::type_expr::TypeExpr;
-use lambda::{Expr, TypeDecl, TypeDeclExpr};
+use lambda::Expr;
 use std::rc::Rc;
 
 // FIXME: This may have issues with skolem escape. That said, there are two
@@ -42,9 +42,9 @@ pub enum InternalError {
 
 pub fn check_value_definition(
     name: &VarName,
-    opt_type_decl: Option<&TypeDecl>,
+    opt_type_decl: Option<&lambda::TypeDecl>,
     def_expr: &Expr,
-) -> Result<TypeDecl, Error> {
+) -> Result<lambda::TypeDecl, Error> {
     let mut ctx = Context::new();
     match opt_type_decl {
         Some(type_decl) => {
@@ -244,7 +244,7 @@ impl Context {
 
     fn instantiate_global_type_decl(
         &mut self,
-        type_decl: &TypeDecl,
+        type_decl: &lambda::TypeDecl,
     ) -> Result<MetaVarTypeExpr, InternalError> {
         // We implement by converting to the structure of a LexicalTypeDeclExpr and
         // then instantiate that.
@@ -265,14 +265,14 @@ impl Context {
     fn generalize_type_instance(
         &mut self,
         _instance_type: &MetaVarTypeExpr,
-    ) -> Result<TypeDecl, Error> {
+    ) -> Result<lambda::TypeDecl, Error> {
         Err(Error::Internal(InternalError::NotYetImplemented))
     }
 
     /* We can also convert a lambda::TypeDecl into a LexicalTypeDecl replacing any type
     variables already in scope with their current binding. */
 
-    fn import_lexical_type_decl(&self, type_decl: &TypeDecl) -> Result<LexicalTypeDeclExpr, Error> {
+    fn import_lexical_type_decl(&self, type_decl: &lambda::TypeDecl) -> Result<LexicalTypeDeclExpr, Error> {
         let local_type_decl_expr: LexicalTypeDeclExpr =
             type_decl
                 .type_decl_expr
@@ -580,7 +580,7 @@ impl Context {
         &mut self,
         want_type_expr: &MetaVarTypeExpr,
         var_name: &VarName,
-        opt_type_decl: &Option<TypeDecl>,
+        opt_type_decl: &Option<lambda::TypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
     ) -> Result<(), Error> {
@@ -593,7 +593,7 @@ impl Context {
     fn infer_let_var(
         &mut self,
         var_name: &VarName,
-        opt_type_decl: &Option<TypeDecl>,
+        opt_type_decl: &Option<lambda::TypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
     ) -> Result<MetaVarTypeExpr, Error> {
@@ -607,7 +607,7 @@ impl Context {
     fn check_let_var_def(
         &mut self,
         var_name: &VarName,
-        opt_type_decl: &Option<TypeDecl>,
+        opt_type_decl: &Option<lambda::TypeDecl>,
         def_expr: &Expr,
     ) -> Result<VariableType, Error> {
         match &opt_type_decl {

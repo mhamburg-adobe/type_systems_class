@@ -124,6 +124,70 @@ impl<TV: Clone, X: Clone> TypeExpr<TV, X> {
             }
         }
     }
+
+    /* Does the type expression lack type variables? Private. We actually use this in the next
+    function to decide whether to strip type variables. */
+
+    fn is_without_type_variables(&self) -> bool {
+        match self {
+            Self::TypeVar(_) => false,
+            Self::Ext(_) => true,
+            Self::Named(_) => true,
+            Self::Unit => true,
+            Self::Func(fn_expr) => {
+                fn_expr.param.is_without_type_variables()
+                    && fn_expr.result.is_without_type_variables()
+            }
+            Self::Apply(apply_expr) => {
+                apply_expr.constructor.is_without_type_variables()
+                    && apply_expr.arg.is_without_type_variables()
+            }
+            Self::Tuple(elements) => elements
+                .iter()
+                .all(|element| element.is_without_type_variables()),
+        }
+    }
+
+    /* THe following executes much the same logic as the is_without test but actually
+    generates a new type expression. */
+
+    fn rewrite_without_type_variables(&self) -> Option<TypeExpr<Never, X>> {
+        match self {
+            Self::TypeVar(_) => None,
+            Self::Ext(e) => Some(TypeExpr::ext(e.clone())),
+            Self::Named(name) => Some(TypeExpr::Named(name.clone())),
+            Self::Unit => Some(TypeExpr::unit()),
+            Self::Func(fn_expr) => {
+                let param = fn_expr.param.rewrite_without_type_variables()?;
+                let result = fn_expr.result.rewrite_without_type_variables()?;
+                Some(TypeExpr::func(param, result))
+            }
+            Self::Apply(apply_expr) => {
+                let constructor = apply_expr.constructor.rewrite_without_type_variables()?;
+                let arg = apply_expr.arg.rewrite_without_type_variables()?;
+                Some(TypeExpr::apply(constructor, arg))
+            }
+            Self::Tuple(elements) => {
+                let mapped_elements = elements
+                    .iter()
+                    .map(|element| element.rewrite_without_type_variables())
+                    .collect::<Option<Vec<TypeExpr<Never, X>>>>()?;
+                Some(TypeExpr::tuple(mapped_elements))
+            }
+        }
+    }
+
+    /* If no type variables appear within the expression, then we can convert to a form
+    that represents these with the Never type. This can allow future code to recognize that
+    it does not need to worry about type variables.  */
+
+    pub fn without_type_vars(&self) -> Option<TypeExpr<Never, X>> {
+        if self.is_without_type_variables() {
+            self.rewrite_without_type_variables()
+        } else {
+            None
+        }
+    }
 }
 
 impl<TV: Clone> TypeExpr<TV, Never> {

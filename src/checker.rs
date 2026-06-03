@@ -233,11 +233,11 @@ impl<E> Context<E> {
     fn import_lexical_type_decl(&self, type_decl: &TypeDecl) -> Result<LocalTypeDecl, Error> {
         let local_type_decl_expr: LocalTypeDeclExpr = type_decl
             .type_decl_expr
-            .extend_and_bind_type_vars(&mut |type_var_name| {
-                match self.find_type_var_rep(0, type_var_name) {
-                    Some(instance_extension) => TypeExpr::ext(instance_extension),
-                    None => TypeExpr::type_var(type_var_name.clone())
-                }
+            .extend_and_bind_type_vars(&mut |type_var_name| match self
+                .find_type_var_rep(0, type_var_name)
+            {
+                Some(instance_extension) => TypeExpr::ext(instance_extension),
+                None => TypeExpr::type_var(type_var_name.clone()),
             });
         Ok(LocalTypeDecl {
             type_decl_expr: local_type_decl_expr,

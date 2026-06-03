@@ -115,7 +115,7 @@ fn process_value_decl(
         } => {
             let type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
             let def_expr = import::import_expr(env, def_expr).map_err(Error::Import)?;
-            let r = checker::check_value_definition(value_name,Some(&type_decl), &def_expr);
+            let r = checker::check_value_definition(value_name, Some(&type_decl), &def_expr);
             env.define_global_value(value_name, type_decl)
         }
     }

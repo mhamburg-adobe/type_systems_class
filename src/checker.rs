@@ -1,9 +1,9 @@
 /* Type Checker */
 
-use crate::lambda::{Expr, TypeDecl};
+use crate::lambda;
 use crate::names::{TypeName, TypeVarName, VarName};
-use crate::never::Never;
 use crate::type_expr::TypeExpr;
+use lambda::{Expr, TypeDecl, TypeDeclExpr};
 use std::rc::Rc;
 
 // FIXME: This may have issues with skolem escape. That said, there are two
@@ -48,15 +48,15 @@ pub fn check_value_definition(
     let mut ctx = Context::new();
     match opt_type_decl {
         Some(type_decl) => {
-            let local_type_decl = ctx.import_lexical_type_decl(type_decl)?;
+            let lexical_type_decl_expr = ctx.import_lexical_type_decl(type_decl)?;
             let variable_type = if allow_recursion(def_expr) {
-                local_type_decl.to_variable_type()
+                lexical_type_decl_expr.to_variable_type()
             } else {
                 VariableType::IllegalRecursion
             };
             ctx.with_var(name, variable_type, |inner_ctx| {
-                inner_ctx.with_skolemized_local_type_decl(
-                    &local_type_decl,
+                inner_ctx.with_skolemized_lexical_type_decl_expr(
+                    &lexical_type_decl_expr,
                     |innermost_ctx, skolemized_type_expr| {
                         innermost_ctx.check_expr(&skolemized_type_expr, def_expr)
                     },
@@ -65,27 +65,54 @@ pub fn check_value_definition(
             })
         }
         None => {
-            let inference_variable = ctx.create_inference_variable();
+            let inference_type_instance = ctx.create_inference_type_instance();
             let variable_type = if allow_recursion(def_expr) {
-                VariableType::Instance(inference_variable.clone())
+                VariableType::Instance(inference_type_instance.clone())
             } else {
                 VariableType::IllegalRecursion
             };
             ctx.with_var(name, variable_type, |inner_ctx| {
-                inner_ctx.check_expr(&inference_variable, def_expr)?;
-                let declared_type = inner_ctx.generalize_type_instance(&inference_variable)?;
+                inner_ctx.check_expr(&inference_type_instance, def_expr)?;
+                let declared_type = inner_ctx.generalize_type_instance(&inference_type_instance)?;
                 Ok(declared_type)
             })
         }
     }
 }
 
-/* We extend type expressions with support for inferences and skolems. */
+/* When we are reasoning about types, we use type instance expressions. These
+have no free type variables. They do have instances to be solved for and
+skolem constants representing specific but unknown types. */
+
+type TypeInstanceExpr = TypeExpr<MetaVarExtension>;
 
 #[derive(Clone)]
-enum InstanceExtension {
+enum MetaVarExtension {
     Inference(InferenceId),
     Skolem(SkolemConst),
+}
+
+impl TypeInstanceExpr {
+    fn meta_var(mv: MetaVarExtension) -> Self {
+        TypeExpr::ext(mv)
+    }
+}
+
+/* Declarations can also include type variables for variables to be filled in when
+checking or instantiating the declaration. */
+
+type LexicalTypeDeclExpr = TypeExpr<LexicalDeclExtension>;
+
+impl LexicalTypeDeclExpr {
+    fn type_var(tv_name: &TypeVarName) -> Self {
+        LexicalTypeDeclExpr::ext(LexicalDeclExtension::TypeVar(tv_name.clone()))
+    }
+}
+
+#[derive(Clone)]
+enum LexicalDeclExtension {
+    TypeVar(TypeVarName),
+    MetaVar(MetaVarExtension),
 }
 
 /* Inference variables are identified by an index into the inference entry vector in
@@ -105,32 +132,44 @@ struct SkolemConst {
     id: u32,
 }
 
-/* When we are reasoning about types, we use type instance expressions. These
-have no free type variables. */
-
-type TypeInstanceExpr = TypeExpr<Never, InstanceExtension>;
+/* We need booleans when checking if/then/else expressions. */
 
 fn bool_type_instance() -> TypeInstanceExpr {
     TypeExpr::named(&TypeName::new("Bool"))
 }
 
-/* Whewn we declare a local variable's type, it will still have type
-variables if it is polymorphic but may also have inference variables and
-skolems. */
+/* We provide a way to conver a type decl to a variable type.  */
 
-type LocalTypeDeclExpr = TypeExpr<TypeVarName, InstanceExtension>;
+impl LexicalTypeDeclExpr {
+    /* Convert to variable type. */
 
-#[derive(Clone)]
-struct LocalTypeDecl {
-    type_decl_expr: LocalTypeDeclExpr,
-}
-
-impl LocalTypeDecl {
     fn to_variable_type(&self) -> VariableType {
-        match self.type_decl_expr.without_type_vars() {
+        match self.without_type_vars() {
             Some(simple_type_expr) => VariableType::Instance(simple_type_expr),
-            None => VariableType::LocalDecl(self.clone()),
+            None => VariableType::LexicalDecl(self.clone()),
         }
+    }
+
+    /* See whether we can simply map to a type instance expression without
+    any true changes. */
+
+    fn without_type_vars(&self) -> Option<TypeInstanceExpr> {
+        if self.has_type_vars() {
+            None
+        } else {
+            self.convert_to_type_instance_expr()
+        }
+    }
+
+    fn has_type_vars(&self) -> bool {
+        self.any(&|e| matches!(e, LexicalDeclExtension::TypeVar(_)))
+    }
+
+    fn convert_to_type_instance_expr(&self) -> Option<TypeInstanceExpr> {
+        self.map_option(&mut |x| match x {
+            LexicalDeclExtension::MetaVar(mv) => Some(mv.clone()),
+            LexicalDeclExtension::TypeVar(_) => None,
+        })
     }
 }
 
@@ -141,7 +180,7 @@ signaling an illegal recursion. */
 #[derive(Clone)]
 enum VariableType {
     Instance(TypeInstanceExpr),
-    LocalDecl(LocalTypeDecl),
+    LexicalDecl(LexicalTypeDeclExpr),
     IllegalRecursion,
 }
 
@@ -155,7 +194,7 @@ struct InferenceEntry {
 
 struct Context {
     vars: Vec<(VarName, VariableType)>,
-    type_vars: Vec<(TypeVarName, InstanceExtension)>,
+    type_vars: Vec<(TypeVarName, MetaVarExtension)>,
     inferences: Vec<InferenceEntry>,
     skolem_level: u32,
     next_skolem_id: u32,
@@ -177,7 +216,7 @@ impl Context {
         &self,
         base_height: usize,
         type_var_name: &TypeVarName,
-    ) -> Option<InstanceExtension> {
+    ) -> Option<MetaVarExtension> {
         self.type_vars[base_height..]
             .iter()
             .rev()
@@ -190,8 +229,8 @@ impl Context {
     know what the actual type expr type is because we do not know whether type variables
     are allowed. */
 
-    fn create_skolem(&mut self) -> InstanceExtension {
-        let sk = InstanceExtension::Skolem(SkolemConst {
+    fn create_skolem(&mut self) -> MetaVarExtension {
+        let sk = MetaVarExtension::Skolem(SkolemConst {
             level: self.skolem_level,
             id: self.next_skolem_id,
         });
@@ -207,9 +246,15 @@ impl Context {
         &mut self,
         type_decl: &TypeDecl,
     ) -> Result<TypeInstanceExpr, InternalError> {
-        // We implement by extending to the structure of a LocalTypeDeclExpr and
+        // We implement by converting to the structure of a LexicalTypeDeclExpr and
         // then instantiate that.
-        self.instantiate_local_type_decl_expr(&type_decl.type_decl_expr.extend())
+        let lexical_type_decl_expr =
+            type_decl
+                .type_decl_expr
+                .map(&mut |lambda::TVar(type_var_name)| {
+                    LexicalDeclExtension::TypeVar(type_var_name.clone())
+                });
+        self.instantiate_lexical_type_decl_expr(&lexical_type_decl_expr)
     }
 
     /* We can also go the other way. This should only be used at the top level of the logic
@@ -219,26 +264,27 @@ impl Context {
 
     fn generalize_type_instance(
         &mut self,
-        instance_type: &TypeInstanceExpr,
+        _instance_type: &TypeInstanceExpr,
     ) -> Result<TypeDecl, Error> {
         Err(Error::Internal(InternalError::NotYetImplemented))
     }
 
-    /* We can also convert a lambda::TypeDecl into a LocalTypeDecl replacing any type
+    /* We can also convert a lambda::TypeDecl into a LexicalTypeDecl replacing any type
     variables already in scope with their current binding. */
 
-    fn import_lexical_type_decl(&self, type_decl: &TypeDecl) -> Result<LocalTypeDecl, Error> {
-        let local_type_decl_expr: LocalTypeDeclExpr = type_decl
-            .type_decl_expr
-            .extend_and_bind_type_vars(&mut |type_var_name| match self
-                .find_type_var_rep(0, type_var_name)
-            {
-                Some(instance_extension) => TypeExpr::ext(instance_extension),
-                None => TypeExpr::type_var(type_var_name.clone()),
-            });
-        Ok(LocalTypeDecl {
-            type_decl_expr: local_type_decl_expr,
-        })
+    fn import_lexical_type_decl(&self, type_decl: &TypeDecl) -> Result<LexicalTypeDeclExpr, Error> {
+        let local_type_decl_expr: LexicalTypeDeclExpr =
+            type_decl
+                .type_decl_expr
+                .map(&mut |lambda::TVar(type_var_name)| match self
+                    .find_type_var_rep(0, type_var_name)
+                {
+                    Some(instance_extension) => {
+                        LexicalDeclExtension::MetaVar(instance_extension.clone())
+                    }
+                    None => LexicalDeclExtension::TypeVar(type_var_name.clone()),
+                });
+        Ok(local_type_decl_expr)
     }
 
     /* Take a local type decl and convert it int a type instance by skolemizing the
@@ -246,20 +292,9 @@ impl Context {
     stack. The stack will be cleaned up when we exit. Because the inner function returns
     () if it succeeds, we cannot have any skolem leakage through this function. */
 
-    fn with_skolemized_local_type_decl<F>(
+    fn with_skolemized_lexical_type_decl_expr<F>(
         &mut self,
-        local_type_decl: &LocalTypeDecl,
-        inner: F,
-    ) -> Result<(), Error>
-    where
-        F: FnOnce(&mut Self, TypeInstanceExpr) -> Result<(), Error>,
-    {
-        self.with_skolemized_local_type_decl_expr(&local_type_decl.type_decl_expr, inner)
-    }
-
-    fn with_skolemized_local_type_decl_expr<F>(
-        &mut self,
-        local_type_decl_expr: &LocalTypeDeclExpr,
+        lexical_type_decl_expr: &LexicalTypeDeclExpr,
         inner: F,
     ) -> Result<(), Error>
     where
@@ -274,14 +309,18 @@ impl Context {
         // skolems for each type variable we encounter, pushing the new skolems onto the
         // type vars stack, and only generating instances once.
         let skolemized_type_expr: TypeInstanceExpr =
-            local_type_decl_expr.bind_type_vars(&mut |type_var_name| match self
-                .find_type_var_rep(old_type_vars_height, type_var_name)
-            {
-                Some(rep_type_instance) => TypeExpr::ext(rep_type_instance.clone()),
-                None => {
-                    let sk = self.create_skolem();
-                    self.type_vars.push((type_var_name.clone(), sk.clone()));
-                    TypeExpr::ext(sk)
+            lexical_type_decl_expr.map(&mut |ex| match ex {
+                LexicalDeclExtension::MetaVar(mv) => mv.clone(),
+                LexicalDeclExtension::TypeVar(type_var_name) => {
+                    let option_rep = self.find_type_var_rep(old_type_vars_height, type_var_name);
+                    match option_rep {
+                        Some(rep_type_instance) => rep_type_instance.clone(),
+                        None => {
+                            let sk = self.create_skolem();
+                            self.type_vars.push((type_var_name.clone(), sk.clone()));
+                            sk
+                        }
+                    }
                 }
             });
         // Run inner.
@@ -293,38 +332,34 @@ impl Context {
         rx
     }
 
-    /* When we reference a variable referenced in a local type declaration, we instantiate it
-    as a fresh inference variable. Since these variables are not in scope — the inference variables
-    bubble up — they do not extend the set of type variable mappings in scope. Since we
-    reference the in scope variables as part of converting lexical type decls into local type
+    /* When we reference a variable referenced within a lexical type declaration expression, we
+    instantiate it as a fresh inference variable. Since these variables are not in scope — the
+    inference variables bubble up — they do not extend the set of type variable mappings in scope.
+    Since we reference the in scope variables as part of converting lambda type decls into lexical type
     decls, we do not need to check those either at this point. */
 
-    fn instantiate_local_type_decl(
+    fn instantiate_lexical_type_decl_expr(
         &mut self,
-        local_type_decl: &LocalTypeDecl,
+        lexical_type_decl_expr: &LexicalTypeDeclExpr,
     ) -> Result<TypeInstanceExpr, InternalError> {
-        self.instantiate_local_type_decl_expr(&local_type_decl.type_decl_expr)
-    }
-
-    fn instantiate_local_type_decl_expr(
-        &mut self,
-        local_type_decl_expr: &LocalTypeDeclExpr,
-    ) -> Result<TypeInstanceExpr, InternalError> {
-        let mut variable_replacements: Vec<(TypeVarName, TypeInstanceExpr)> = Vec::new();
-        let mapped = local_type_decl_expr.bind_type_vars(&mut |type_var_name| {
-            let opt_replacement = variable_replacements
-                .iter()
-                .rev()
-                .find(|(name, _)| name == type_var_name)
-                .map(|(_, replacement)| replacement);
-            match opt_replacement {
-                Some(rep) => rep.clone(),
-                None => {
-                    let rep = self.create_inference_variable();
-                    variable_replacements.push((type_var_name.clone(), rep.clone()));
-                    rep
+        let mut variable_replacements: Vec<(TypeVarName, MetaVarExtension)> = Vec::new();
+        let mapped = lexical_type_decl_expr.map(&mut |ex| match ex {
+            LexicalDeclExtension::TypeVar(type_var_name) => {
+                let opt_replacement = variable_replacements
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| name == type_var_name)
+                    .map(|(_, replacement)| replacement);
+                match opt_replacement {
+                    Some(rep) => rep.clone(),
+                    None => {
+                        let rep = self.create_inference_metavar();
+                        variable_replacements.push((type_var_name.clone(), rep.clone()));
+                        rep
+                    }
                 }
             }
+            LexicalDeclExtension::MetaVar(mvar) => mvar.clone(),
         });
         Ok(mapped)
     }
@@ -349,8 +384,8 @@ impl Context {
                 var_name.clone(),
             ))),
             Some(VariableType::Instance(instance)) => Ok(instance),
-            Some(VariableType::LocalDecl(local_type_decl)) => self
-                .instantiate_local_type_decl(&local_type_decl)
+            Some(VariableType::LexicalDecl(lexical_type_decl)) => self
+                .instantiate_lexical_type_decl_expr(&lexical_type_decl)
                 .map_err(Error::Internal),
             Some(VariableType::IllegalRecursion) => Err(Error::IllegalRecursion(var_name.clone())),
         }
@@ -532,7 +567,7 @@ impl Context {
         var_name: &VarName,
         body_expr: &Expr,
     ) -> Result<TypeInstanceExpr, Error> {
-        let param_type_expr = self.create_inference_variable();
+        let param_type_expr = self.create_inference_type_instance();
         let result_type_expr = self.with_var(
             var_name,
             VariableType::Instance(param_type_expr.clone()),
@@ -586,7 +621,7 @@ impl Context {
                 };
                 // Process the definition.
                 self.with_var(var_name, def_var_type, |ctx| {
-                    ctx.with_skolemized_local_type_decl(
+                    ctx.with_skolemized_lexical_type_decl_expr(
                         &local_type_decl,
                         |ctx2, skolemized_type_expr| {
                             ctx2.check_expr(&skolemized_type_expr, def_expr)
@@ -597,7 +632,7 @@ impl Context {
                 Ok(body_var_type)
             }
             None => {
-                let inferred_var_type = self.create_inference_variable();
+                let inferred_var_type = self.create_inference_type_instance();
                 let body_var_type = VariableType::Instance(inferred_var_type.clone());
                 let def_var_type = if allow_recursion(def_expr) {
                     body_var_type.clone()
@@ -640,15 +675,18 @@ impl Context {
         rx
     }
 
-    fn create_inference_variable(&mut self) -> TypeInstanceExpr {
+    fn create_inference_metavar(&mut self) -> MetaVarExtension {
         let inference_id = self.inferences.len();
         self.inferences.push(InferenceEntry {
             reachable_from_level: self.skolem_level,
             opt_resolution: None,
         });
-        TypeInstanceExpr::ext(InstanceExtension::Inference(InferenceId {
-            id: inference_id,
-        }))
+        MetaVarExtension::Inference(InferenceId { id: inference_id })
+    }
+
+    fn create_inference_type_instance(&mut self) -> TypeInstanceExpr {
+        let inference_metavar = self.create_inference_metavar();
+        TypeInstanceExpr::ext(inference_metavar)
     }
 
     fn resolve_inference_variable(&self, resolution: TypeInstanceExpr) -> Result<(), Error> {
@@ -673,9 +711,9 @@ impl Context {
             TypeExpr::Func(ft) => Ok((ft.param.clone(), ft.result.clone())),
             // If we have an inference variable, it must be unresolved and we
             // build a resolution.
-            TypeExpr::Ext(InstanceExtension::Inference(inference_id)) => {
-                let param_type_expr = self.create_inference_variable();
-                let result_type_expr = self.create_inference_variable();
+            TypeExpr::Ext(MetaVarExtension::Inference(inference_id)) => {
+                let param_type_expr = self.create_inference_type_instance();
+                let result_type_expr = self.create_inference_type_instance();
                 let func_type_expr =
                     TypeExpr::func(param_type_expr.clone(), result_type_expr.clone());
                 self.resolve_inference_variable(func_type_expr)?;
@@ -686,7 +724,7 @@ impl Context {
             | TypeExpr::Apply(_)
             | TypeExpr::Unit
             | TypeExpr::Tuple(_)
-            | TypeExpr::Ext(InstanceExtension::Skolem(_)) => Err(Error::NotAFunction(pruned)),
+            | TypeExpr::Ext(MetaVarExtension::Skolem(_)) => Err(Error::NotAFunction(pruned)),
         }
     }
 
@@ -711,8 +749,8 @@ impl Context {
             }
             // If we prune down to an instance, then it must be unresolved and we will resolve
             // it to a tuple built with fresh inference variables.
-            TypeExpr::Ext(InstanceExtension::Inference(inference_id)) => {
-                let elements = std::iter::repeat_with(|| self.create_inference_variable())
+            TypeExpr::Ext(MetaVarExtension::Inference(inference_id)) => {
+                let elements = std::iter::repeat_with(|| self.create_inference_type_instance())
                     .take(tuple_size)
                     .collect::<Vec<TypeInstanceExpr>>();
                 let elements_rc: Rc<[TypeInstanceExpr]> = Rc::from(elements);
@@ -725,7 +763,7 @@ impl Context {
             | TypeExpr::Apply(_)
             | TypeExpr::Unit
             | TypeExpr::Func(_)
-            | TypeExpr::Ext(InstanceExtension::Skolem(_)) => Err(Error::NotATuple(pruned)),
+            | TypeExpr::Ext(MetaVarExtension::Skolem(_)) => Err(Error::NotATuple(pruned)),
         }
     }
 }

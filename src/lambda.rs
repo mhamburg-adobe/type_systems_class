@@ -1,7 +1,6 @@
 /* Lambda calculus (curried) expressions. This also covers internalized type expressions. */
 
 use crate::names::*;
-use crate::never::Never;
 use crate::type_expr::TypeExpr;
 use std::rc::Rc;
 
@@ -103,7 +102,16 @@ pub struct TypeDecl {
     pub type_decl_expr: TypeDeclExpr,
 }
 
-pub type TypeDeclExpr = TypeExpr<TypeVarName, Never>;
+pub type TypeDeclExpr = TypeExpr<TVar>;
+
+impl TypeDeclExpr {
+    pub fn type_var(type_var_name: TypeVarName) -> TypeDeclExpr {
+        TypeExpr::ext(TVar(type_var_name))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TVar(pub TypeVarName);
 
 /* Patterns call out their variables so that we can check them once for duplicates and
 use them without other concerns. */

@@ -9,7 +9,11 @@ pub struct Name<T>(pub Rc<str>, std::marker::PhantomData<T>);
 
 impl<T> Name<T> {
     pub fn new(text: &str) -> Self {
-        Self(text.into(), std::marker::PhantomData)
+        Self::new_from_rc(text.into())
+    }
+
+    pub fn new_from_rc(rc: Rc<str>) -> Self {
+        Self(rc, std::marker::PhantomData)
     }
 
     pub fn is(&self, rhs: &str) -> bool {
@@ -47,15 +51,3 @@ impl<T> std::hash::Hash for Name<T> {
         self.0.hash(state)
     }
 }
-
-/* Specific types of names. We might want to add phantoms to make these distinct. */
-
-pub type VarName = Name<VarNamePhantom>;
-pub type TypeVarName = Name<TypeVarNamePhantom>;
-pub type TypeName = Name<TypeNamePhantom>;
-
-pub struct VarNamePhantom {}
-
-pub struct TypeVarNamePhantom {}
-
-pub struct TypeNamePhantom {}

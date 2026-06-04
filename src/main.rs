@@ -3,26 +3,25 @@ mod import;
 mod lambda;
 mod names;
 mod never;
-mod parser;
 mod syntax;
 mod tokenizer;
 mod type_expr;
 
 use crate::lambda::TypeDecl;
-use names::VarName;
 use std::collections::HashMap;
 use std::rc::Rc;
+use syntax::ValueName;
 
 /* We maintain the definition environment as a dictionary that we can
 grow as we process value definitions.   */
 
 struct Env {
-    globals: HashMap<names::VarName, Rc<TypeDecl>>,
+    globals: HashMap<ValueName, Rc<TypeDecl>>,
 }
 
 impl import::EnvLookup for Env {
-    fn lookup_global_value(&self, value_name: &VarName) -> Option<Rc<TypeDecl>> {
-        self.globals.get(value_name).cloned()
+    fn lookup_global_value(&self, global_name: &ValueName) -> Option<Rc<TypeDecl>> {
+        self.globals.get(global_name).cloned()
     }
 }
 
@@ -34,7 +33,7 @@ impl Env {
 
     fn define_global_value(
         &mut self,
-        value_name: &VarName,
+        value_name: &ValueName,
         type_decl: TypeDecl,
     ) -> Result<(), Error> {
         use std::collections::hash_map::Entry;
@@ -49,8 +48,8 @@ impl Env {
 }
 
 enum Error {
-    AttemptToRedefine(VarName),
-    TypeInferenceIsNotYetImplemented(VarName),
+    AttemptToRedefine(ValueName),
+    TypeInferenceIsNotYetImplemented(ValueName),
     Import(import::Error),
 }
 
@@ -72,7 +71,7 @@ fn main() {
     let tokenizer_result = tokenizer::scan_tokens(TEST_TEXT, &mut tokens);
     println!("Tokenizer Result: {:#?}", tokenizer_result);
     println!("Tokens: {:#?}", tokens);
-    let parser_result = parser::parse_doc(&tokens[..]);
+    let parser_result = syntax::parse_doc(&tokens[..]);
     println!("Parser Result: {:#?}", parser_result);
     if let Ok(doc) = parser_result {
         let mut env = Env::new();
@@ -99,7 +98,7 @@ fn main() {
 
 fn process_value_decl(
     env: &mut Env,
-    value_name: &VarName,
+    value_name: &ValueName,
     value_decl_case: &syntax::ValueDeclCase,
 ) -> Result<(), Error> {
     use syntax::ValueDeclCase as VDC;

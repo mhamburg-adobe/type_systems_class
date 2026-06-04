@@ -1,14 +1,51 @@
 /* Lambda calculus (curried) expressions. This also covers internalized type expressions. */
 
-use crate::names::*;
+use crate::names;
+use crate::syntax;
 use crate::type_expr::TypeExpr;
 use std::rc::Rc;
 
+pub type LocalName = names::Name<LocalNamePhantom>;
+pub type GlobalName = names::Name<GlobalNamePhantom>;
+
+pub struct LocalNamePhantom {}
+pub struct GlobalNamePhantom {}
+
+/* We can construct local names from value names and convert local names back to value names. */
+
+impl LocalName {
+    pub fn from_value_name(value_name: &syntax::ValueName) -> Self {
+        Self::new_from_rc(value_name.0.clone())
+    }
+
+    pub fn as_value_name(&self) -> syntax::ValueName {
+        syntax::ValueName::new_from_rc(self.0.clone())
+    }
+}
+
+/* We can construct global names from value names. We can convert global
+names to local names for use in checking recursive definitions. */
+
+impl GlobalName {
+    pub fn from_value_name(value_name: &syntax::ValueName) -> Self {
+        Self::new_from_rc(value_name.0.clone())
+    }
+
+    pub fn as_local_name(&self) -> LocalName {
+        LocalName::new_from_rc(self.0.clone())
+    }
+}
+
+/* For types and type variables, we just use the types defined in syntax. */
+
+use syntax::TypeName;
+use syntax::TypeVarName;
+
 #[derive(Debug, Clone)]
 pub enum Expr {
-    Var(VarName),
+    Local(LocalName),
     Const(TypeName),
-    Global(VarName, Rc<TypeDecl>),
+    Global(GlobalName, Rc<TypeDecl>),
     Apply(Box<ApplyExpr>),
     Lambda(Box<LambdaExpr>),
     LetVar(Box<LetVarExpr>),
@@ -25,13 +62,13 @@ pub struct ApplyExpr {
 
 #[derive(Debug, Clone)]
 pub struct LambdaExpr {
-    pub var_name: VarName,
+    pub param_name: LocalName,
     pub body_expr: Expr,
 }
 
 #[derive(Debug, Clone)]
 pub struct LetVarExpr {
-    pub var_name: VarName,
+    pub var_name: LocalName,
     pub opt_type_decl: Option<TypeDecl>,
     pub def_expr: Expr,
     pub body_expr: Expr,
@@ -61,7 +98,7 @@ impl Expr {
     }
 
     pub fn let_var(
-        var_name: VarName,
+        var_name: LocalName,
         opt_type_decl: Option<TypeDecl>,
         def_expr: Expr,
         body_expr: Expr,
@@ -77,10 +114,10 @@ impl Expr {
         )
     }
 
-    pub fn lambda(var_name: VarName, body_expr: Expr) -> Self {
+    pub fn lambda(param_name: LocalName, body_expr: Expr) -> Self {
         Self::Lambda(
             LambdaExpr {
-                var_name,
+                param_name,
                 body_expr,
             }
             .into(),
@@ -118,7 +155,7 @@ use them without other concerns. */
 
 #[derive(Debug, Clone)]
 pub struct Pattern {
-    pub vars: Box<[VarName]>,
+    pub vars: Box<[LocalName]>,
     pub root_element: PatternElement,
 }
 
@@ -126,7 +163,7 @@ pub struct Pattern {
 pub enum PatternElement {
     Blank,
     Unit,
-    Var(VarName),
+    Var(LocalName),
     Tuple(Box<[PatternElement]>),
 }
 
@@ -139,7 +176,7 @@ impl PatternElement {
         Self::Unit
     }
 
-    pub fn var(var_name: VarName) -> Self {
+    pub fn var(var_name: LocalName) -> Self {
         Self::Var(var_name)
     }
 
@@ -149,14 +186,14 @@ impl PatternElement {
 }
 
 impl Pattern {
-    pub fn simple_var(var_name: VarName) -> Self {
+    pub fn simple_var(var_name: LocalName) -> Self {
         Self {
             vars: Box::new([var_name.clone()]),
             root_element: PatternElement::var(var_name),
         }
     }
 
-    pub fn to_simple_var(&self) -> Option<VarName> {
+    pub fn to_simple_var(&self) -> Option<LocalName> {
         if self.vars.len() == 1 {
             if let PatternElement::Var(vname) = &self.root_element {
                 Some(vname.clone())

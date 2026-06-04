@@ -1,9 +1,10 @@
 /* Type Checker */
 
 use crate::lambda;
-use crate::names::{TypeName, TypeVarName, VarName};
+use crate::syntax::{TypeName, TypeVarName};
 use crate::type_expr::TypeExpr;
 use lambda::Expr;
+use lambda::LocalName;
 use std::rc::Rc;
 
 // FIXME: This may have issues with skolem escape. That said, there are two
@@ -20,7 +21,7 @@ pub enum Error {
     NotAFunction(MetaVarTypeExpr),
     NotATuple(MetaVarTypeExpr),
     TupleSizeMismatch { want: usize, have: usize },
-    IllegalRecursion(VarName),
+    IllegalRecursion(LocalName),
     Internal(InternalError),
     Unification(UnificationError),
 }
@@ -36,12 +37,12 @@ we can just fail to complete the computation and report the error. With more
 testing experience, it may be worthwhile to convert these into panics. */
 pub enum InternalError {
     NotYetImplemented,
-    VariableNotFound(VarName),
+    VariableNotFound(LocalName),
     NoReplacementForTypeVariable(TypeVarName),
 }
 
 pub fn check_value_definition(
-    name: &VarName,
+    value_name: &crate::syntax::ValueName,
     opt_type_decl: Option<&lambda::TypeDecl>,
     def_expr: &Expr,
 ) -> Result<lambda::TypeDecl, Error> {
@@ -54,15 +55,19 @@ pub fn check_value_definition(
             } else {
                 VariableType::IllegalRecursion
             };
-            ctx.with_var(name, variable_type, |inner_ctx| {
-                inner_ctx.with_skolemized_decl_type_expr(
-                    &decl_type_expr,
-                    |innermost_ctx, skolemized_type_expr| {
-                        innermost_ctx.check_expr(&skolemized_type_expr, def_expr)
-                    },
-                )?;
-                Ok(type_decl.clone())
-            })
+            ctx.with_var(
+                LocalName::from_value_name(value_name),
+                variable_type,
+                |inner_ctx| {
+                    inner_ctx.with_skolemized_decl_type_expr(
+                        &decl_type_expr,
+                        |innermost_ctx, skolemized_type_expr| {
+                            innermost_ctx.check_expr(&skolemized_type_expr, def_expr)
+                        },
+                    )?;
+                    Ok(type_decl.clone())
+                },
+            )
         }
         None => {
             let inference_type_instance = ctx.create_inference_type_instance();
@@ -71,11 +76,16 @@ pub fn check_value_definition(
             } else {
                 VariableType::IllegalRecursion
             };
-            ctx.with_var(name, variable_type, |inner_ctx| {
-                inner_ctx.check_expr(&inference_type_instance, def_expr)?;
-                let declared_type = inner_ctx.generalize_type_instance(&inference_type_instance)?;
-                Ok(declared_type)
-            })
+            ctx.with_var(
+                LocalName::from_value_name(value_name),
+                variable_type,
+                |inner_ctx| {
+                    inner_ctx.check_expr(&inference_type_instance, def_expr)?;
+                    let declared_type =
+                        inner_ctx.generalize_type_instance(&inference_type_instance)?;
+                    Ok(declared_type)
+                },
+            )
         }
     }
 }
@@ -187,7 +197,7 @@ struct InferenceEntry {
 }
 
 struct Context {
-    vars: Vec<(VarName, VariableType)>,
+    vars: Vec<(LocalName, VariableType)>,
     type_vars: Vec<(TypeVarName, MetaVar)>,
     inferences: Vec<InferenceEntry>,
     skolem_level: u32,
@@ -352,7 +362,7 @@ impl Context {
 
     /* We now have the pieces we need in order to handle variable instantiation. */
 
-    fn instantiate_var(&mut self, var_name: &VarName) -> Result<MetaVarTypeExpr, Error> {
+    fn instantiate_local(&mut self, local_name: &LocalName) -> Result<MetaVarTypeExpr, Error> {
         // Ugh: We use cloned below to get the borrow checker to stop thinking
         // that self is in use. If we just leave opt_var_type as a reference,
         // then it could be a reference inside self which means that it is
@@ -362,18 +372,20 @@ impl Context {
             .vars
             .iter()
             .rev()
-            .find(|(vname, _)| vname == var_name)
-            .map(|(_, vtype)| vtype)
+            .find(|(lname, _)| lname == local_name)
+            .map(|(_, lv_type)| lv_type)
             .cloned();
         match opt_var_type {
             None => Err(Error::Internal(InternalError::VariableNotFound(
-                var_name.clone(),
+                local_name.clone(),
             ))),
             Some(VariableType::Instance(instance)) => Ok(instance),
             Some(VariableType::Declaration(decl_type_expr)) => {
                 Ok(self.instantiate_decl_type_expr(&decl_type_expr))
             }
-            Some(VariableType::IllegalRecursion) => Err(Error::IllegalRecursion(var_name.clone())),
+            Some(VariableType::IllegalRecursion) => {
+                Err(Error::IllegalRecursion(local_name.clone()))
+            }
         }
     }
 
@@ -384,14 +396,14 @@ impl Context {
     fn infer_expr(&mut self, expr: &Expr) -> Result<MetaVarTypeExpr, Error> {
         use crate::lambda::Expr as E;
         match expr {
-            E::Var(var_name) => self.instantiate_var(var_name),
+            E::Local(local_name) => self.instantiate_local(local_name),
             E::Const(type_name) => Ok(self.instantiate_const(type_name)),
             E::Global(_, type_decl) => Ok(self.instantiate_global_lambda_type_decl(type_decl)),
             E::Unit => Ok(MetaVarTypeExpr::Unit),
             E::Tuple(element_exprs) => self.infer_tuple(element_exprs),
             E::Apply(apply_expr) => self.infer_apply(&apply_expr.fn_expr, &apply_expr.arg_expr),
             E::Lambda(lambda_expr) => {
-                self.infer_lambda(&lambda_expr.var_name, &lambda_expr.body_expr)
+                self.infer_lambda(&lambda_expr.param_name, &lambda_expr.body_expr)
             }
             E::IfThenElse(if_expr) => self.infer_if_then_else(
                 &if_expr.cond_expr,
@@ -419,7 +431,7 @@ impl Context {
         match expr {
             // The first batch of types is all based on instantiation. So, we use infer
             // to instantiate and then we check.
-            E::Var(..) | E::Global(..) | E::Const(..) | E::Unit => {
+            E::Local(..) | E::Global(..) | E::Const(..) | E::Unit => {
                 let inferred_type = self.infer_expr(expr)?;
                 self.check_type(want_type_expr, &inferred_type)
             }
@@ -435,7 +447,7 @@ impl Context {
             }
             E::Lambda(lambda_expr) => self.check_lambda(
                 want_type_expr,
-                &lambda_expr.var_name,
+                &lambda_expr.param_name,
                 &lambda_expr.body_expr,
             ),
             E::LetVar(let_var_expr) => self.check_let_var(
@@ -537,23 +549,25 @@ impl Context {
     fn check_lambda(
         &mut self,
         want_type_expr: &MetaVarTypeExpr,
-        var_name: &VarName,
+        param_name: &LocalName,
         body_expr: &Expr,
     ) -> Result<(), Error> {
         let (param_type_expr, result_type_expr) = self.split_function(want_type_expr.clone())?;
-        self.with_var(var_name, VariableType::Instance(param_type_expr), |ctx| {
-            ctx.check_expr(&result_type_expr, body_expr)
-        })
+        self.with_var(
+            param_name.clone(),
+            VariableType::Instance(param_type_expr),
+            |ctx| ctx.check_expr(&result_type_expr, body_expr),
+        )
     }
 
     fn infer_lambda(
         &mut self,
-        var_name: &VarName,
+        param_name: &LocalName,
         body_expr: &Expr,
     ) -> Result<MetaVarTypeExpr, Error> {
         let param_type_expr = self.create_inference_type_instance();
         let result_type_expr = self.with_var(
-            var_name,
+            param_name.clone(),
             VariableType::Instance(param_type_expr.clone()),
             |ctx| ctx.infer_expr(body_expr),
         )?;
@@ -563,26 +577,28 @@ impl Context {
     fn check_let_var(
         &mut self,
         want_type_expr: &MetaVarTypeExpr,
-        var_name: &VarName,
+        var_name: &LocalName,
         opt_type_decl: &Option<lambda::TypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
     ) -> Result<(), Error> {
         let body_var_type = self.check_let_var_def(var_name, opt_type_decl, def_expr)?;
-        self.with_var(var_name, body_var_type, |ctx| {
+        self.with_var(var_name.clone(), body_var_type, |ctx| {
             ctx.check_expr(want_type_expr, body_expr)
         })
     }
 
     fn infer_let_var(
         &mut self,
-        var_name: &VarName,
+        var_name: &LocalName,
         opt_type_decl: &Option<lambda::TypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
     ) -> Result<MetaVarTypeExpr, Error> {
         let body_var_type = self.check_let_var_def(var_name, opt_type_decl, def_expr)?;
-        self.with_var(var_name, body_var_type, |ctx| ctx.infer_expr(body_expr))
+        self.with_var(var_name.clone(), body_var_type, |ctx| {
+            ctx.infer_expr(body_expr)
+        })
     }
 
     /* Check the type for a let var definition returning the variable type to use
@@ -590,7 +606,7 @@ impl Context {
 
     fn check_let_var_def(
         &mut self,
-        var_name: &VarName,
+        var_name: &LocalName,
         opt_type_decl: &Option<lambda::TypeDecl>,
         def_expr: &Expr,
     ) -> Result<VariableType, Error> {
@@ -604,7 +620,7 @@ impl Context {
                     VariableType::IllegalRecursion
                 };
                 // Process the definition.
-                self.with_var(var_name, def_var_type, |ctx| {
+                self.with_var(var_name.clone(), def_var_type, |ctx| {
                     ctx.with_skolemized_decl_type_expr(
                         &decl_type_expr,
                         |ctx2, skolemized_type_expr| {
@@ -623,7 +639,7 @@ impl Context {
                 } else {
                     VariableType::IllegalRecursion
                 };
-                self.with_var(var_name, def_var_type, |ctx| {
+                self.with_var(var_name.clone(), def_var_type, |ctx| {
                     ctx.check_expr(&inferred_var_type, def_expr)
                 })?;
                 Ok(body_var_type)
@@ -645,7 +661,7 @@ impl Context {
 
     fn with_var<F, X>(
         &mut self,
-        var_name: &VarName,
+        var_name: LocalName,
         var_type: VariableType,
         inner: F,
     ) -> Result<X, Error>
@@ -653,7 +669,7 @@ impl Context {
         F: FnOnce(&mut Self) -> Result<X, Error>,
     {
         let old_height = self.vars.len();
-        self.vars.push((var_name.clone(), var_type));
+        self.vars.push((var_name, var_type));
         let rx = inner(self);
         self.vars.truncate(old_height);
         rx
@@ -764,7 +780,7 @@ fn allow_recursion(expr: &Expr) -> bool {
         E::LetVar(..) => false,
         E::Const(..) => false,
         E::Tuple(..) => false,
-        E::Var(..) => false,
+        E::Local(..) => false,
         E::Global(..) => false,
         E::Unit => false,
     }

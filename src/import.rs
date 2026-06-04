@@ -1,7 +1,6 @@
 /* Convert external syntax to internal forms. */
 
 use crate::lambda as L;
-use crate::names::*;
 use crate::syntax as S;
 use std::rc::Rc;
 
@@ -25,9 +24,9 @@ pub fn import_type_decl<E: EnvLookup>(
 such usage does not represent an illegal recursion.  */
 
 pub enum Error {
-    RecursiveVariableUsage(VarName),
-    UndefinedVariable(VarName),
-    RepeatedVariableInPattern(VarName),
+    RecursiveVariableUsage(S::ValueName),
+    UndefinedVariable(S::ValueName),
+    RepeatedVariableInPattern(S::ValueName),
     LambdasMustHaveParameters,
     PatternsAreNotSupportedInLet(S::Pattern),
 }
@@ -56,21 +55,21 @@ impl std::fmt::Debug for Error {
 value names etc. */
 
 pub trait EnvLookup {
-    fn lookup_global_value(&self, value_name: &VarName) -> Option<Rc<L::TypeDecl>>;
+    fn lookup_global_value(&self, value_name: &S::ValueName) -> Option<Rc<L::TypeDecl>>;
 }
 
 struct Context<'e, E: EnvLookup> {
     env: &'e E,
-    locals: Vec<VarName>,
-    type_vars: Vec<TypeVarName>,
+    active_local_value_names: Vec<S::ValueName>,
+    active_type_vars: Vec<S::TypeVarName>,
 }
 
 impl<'e, E: EnvLookup> Context<'e, E> {
     fn new(env: &'e E) -> Self {
         Self {
             env,
-            locals: Vec::new(),
-            type_vars: Vec::new(),
+            active_local_value_names: Vec::new(),
+            active_type_vars: Vec::new(),
         }
     }
 
@@ -100,19 +99,22 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         }
     }
 
-    fn import_var(&mut self, var_name: &VarName) -> Result<L::Expr, Error> {
-        // When we import a variable we check that is defined and allows recursion.
-        if self.locals.contains(var_name) {
-            Ok(L::Expr::Var(var_name.clone()))
+    fn import_var(&mut self, value_name: &S::ValueName) -> Result<L::Expr, Error> {
+        // When we import a value name, we check whether it is a local, global, or undefined.
+        if self.active_local_value_names.contains(value_name) {
+            Ok(L::Expr::Local(L::LocalName::from_value_name(value_name)))
         } else {
-            match self.env.lookup_global_value(var_name) {
-                Some(type_decl) => Ok(L::Expr::Global(var_name.clone(), type_decl)),
-                None => Err(Error::UndefinedVariable(var_name.clone())),
+            match self.env.lookup_global_value(value_name) {
+                Some(type_decl) => Ok(L::Expr::Global(
+                    L::GlobalName::from_value_name(value_name),
+                    type_decl,
+                )),
+                None => Err(Error::UndefinedVariable(value_name.clone())),
             }
         }
     }
 
-    fn import_const(&mut self, type_name: &TypeName) -> Result<L::Expr, Error> {
+    fn import_const(&mut self, type_name: &S::TypeName) -> Result<L::Expr, Error> {
         Ok(L::Expr::const_expr(type_name.clone()))
     }
 
@@ -145,7 +147,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             .as_ref()
             .map(|type_decl| unwrap_opt_boxed_slice(&type_decl.opt_type_vars))
             .unwrap_or_default();
-        let def_expr = self.with_type_vars(type_decl_type_vars, |inner_ctx| {
+        let def_expr = self.with_active_type_vars(type_decl_type_vars, |inner_ctx| {
             inner_ctx.with_pattern_vars(&def_pattern, |inner_ctx2| inner_ctx2.import_expr(def_expr))
         })?;
         let body_expr = self.with_pattern_vars(&def_pattern, |ctx| ctx.import_expr(body_expr))?;
@@ -171,14 +173,14 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 
     fn import_lambda(
         &mut self,
-        param_names: &[VarName],
+        param_names: &[S::ValueName],
         body_expr: &S::Expr,
     ) -> Result<L::Expr, Error> {
         if param_names.is_empty() {
             Err(Error::LambdasMustHaveParameters)
         } else {
             let var_name = &param_names[0];
-            let inner_expr = self.with_var(var_name, |ctx| {
+            let inner_expr = self.with_active_local_value_name(var_name, |ctx| {
                 let remaining_params = &param_names[1..];
                 if remaining_params.is_empty() {
                     ctx.import_expr(body_expr)
@@ -186,7 +188,10 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                     ctx.import_lambda(remaining_params, body_expr)
                 }
             })?;
-            Ok(L::Expr::lambda(var_name.clone(), inner_expr))
+            Ok(L::Expr::lambda(
+                L::LocalName::from_value_name(var_name),
+                inner_expr,
+            ))
         }
     }
 
@@ -204,46 +209,65 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         Ok(final_expr)
     }
 
-    fn with_var<X, F>(&mut self, var_name: &VarName, inner: F) -> Result<X, Error>
+    fn with_active_local_value_name<X, F>(
+        &mut self,
+        var_name: &S::ValueName,
+        inner: F,
+    ) -> Result<X, Error>
     where
         F: Fn(&mut Self) -> Result<X, Error>,
     {
-        self.with_vars(std::slice::from_ref(var_name), inner)
+        self.with_active_local_value_names(std::slice::from_ref(var_name), inner)
     }
 
     fn with_pattern_vars<X, F>(&mut self, pattern: &L::Pattern, inner: F) -> Result<X, Error>
     where
         F: Fn(&mut Self) -> Result<X, Error>,
     {
-        self.with_vars(&pattern.vars, inner)
+        self.with_active_local_value_names(
+            &pattern
+                .vars
+                .iter()
+                .map(L::LocalName::as_value_name)
+                .collect::<Vec<S::ValueName>>(),
+            inner,
+        )
     }
 
-    fn with_vars<X, F>(&mut self, var_names: &[VarName], inner: F) -> Result<X, Error>
+    fn with_active_local_value_names<X, F>(
+        &mut self,
+        var_names: &[S::ValueName],
+        inner: F,
+    ) -> Result<X, Error>
     where
         F: Fn(&mut Self) -> Result<X, Error>,
     {
         // FIXME: If we wanted to do checking for shadowing, this is where it
         // should go. We might also want to distinguish between shadowing within
         // the slice and shadowing existing variables.
-        let old_height = self.locals.len();
+        let old_height = self.active_local_value_names.len();
         for var_name in var_names.iter() {
-            self.locals.push(var_name.clone())
+            self.active_local_value_names.push(var_name.clone())
         }
         let rx = inner(self);
-        self.locals.truncate(old_height);
+        self.active_local_value_names.truncate(old_height);
         rx
     }
 
-    fn with_type_vars<X, F>(&mut self, type_vars: &[TypeVarName], inner: F) -> Result<X, Error>
+    fn with_active_type_vars<X, F>(
+        &mut self,
+        type_vars: &[S::TypeVarName],
+        inner: F,
+    ) -> Result<X, Error>
     where
         F: Fn(&mut Self) -> Result<X, Error>,
     {
-        let old_height = self.type_vars.len();
+        let old_height = self.active_type_vars.len();
         for type_var_name in type_vars.iter() {
-            self.type_vars.push(type_var_name.clone());
+            self.active_type_vars.push(type_var_name.clone());
         }
         let rx = inner(self);
-        self.type_vars.truncate(old_height);
+        self.active_type_vars.truncate(old_height);
         rx
     }
 
@@ -258,7 +282,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 
     fn import_pattern_element(
         &mut self,
-        pat_vars: &mut Vec<VarName>,
+        pat_vars: &mut Vec<L::LocalName>,
         pattern: &S::Pattern,
     ) -> Result<L::PatternElement, Error> {
         match pattern {
@@ -273,18 +297,15 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                 Ok(L::PatternElement::tuple(&imported_elements))
             }
             S::Pattern::Var(var_name) => {
-                if pat_vars.contains(var_name) {
+                let local_var_name = L::LocalName::from_value_name(var_name);
+                if pat_vars.contains(&local_var_name) {
                     Err(Error::RepeatedVariableInPattern(var_name.clone()))
                 } else {
-                    pat_vars.push(var_name.clone());
-                    Ok(L::PatternElement::var(var_name.clone()))
+                    pat_vars.push(local_var_name.clone());
+                    Ok(L::PatternElement::var(local_var_name))
                 }
             }
         }
-    }
-
-    fn defines_type_var(&self, type_var_name: &TypeVarName) -> bool {
-        self.type_vars.contains(type_var_name)
     }
 }
 
@@ -304,7 +325,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 
     fn import_type_decl_expr(
         &self,
-        free_type_vars: &mut Vec<TypeVarName>,
+        free_type_vars: &mut Vec<S::TypeVarName>,
         type_expr: &S::TypeExpr,
     ) -> Result<L::TypeDeclExpr, Error> {
         use S::TypeExpr as STE;
@@ -316,7 +337,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                 // Check for existing type variable in context
                 if free_type_vars.contains(type_var_name) {
                     /* Already defined */
-                } else if self.defines_type_var(type_var_name) {
+                } else if self.active_type_vars.contains(type_var_name) {
                     /* Already defined */
                 } else {
                     free_type_vars.push(type_var_name.clone());

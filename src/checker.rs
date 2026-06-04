@@ -7,16 +7,6 @@ use lambda::Expr;
 use lambda::LocalName;
 use std::rc::Rc;
 
-// FIXME: This may have issues with skolem escape. That said, there are two
-// ways for it to escape: Via a return value or via being unified with an
-// instance that is reachable from outside the scope.
-//
-// We can either reveal a skolem by creating a path through inference
-// variables from an inference variable outside the skolems scope through
-// inference resolution OR we can return a type with a skolem constant
-// across a skolem scope. The easiest way to prevent that would be to
-// prohibit returning anything across the scope.
-
 pub enum Error {
     NotAFunction(MetaVarTypeExpr),
     NotATuple(MetaVarTypeExpr),

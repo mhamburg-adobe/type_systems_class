@@ -354,7 +354,7 @@ impl Expr {
 
 #[derive(Debug, Clone)]
 pub enum Pattern {
-    Blank(Name),
+    Blank(Name<Pattern>),
     Var(VarName),
     Unit,
     Parens(Box<Pattern>),
@@ -376,7 +376,7 @@ impl Parenthesized for Pattern {
 }
 
 impl Pattern {
-    pub fn blank(name: Name) -> Self {
+    pub fn blank(name: Name<Pattern>) -> Self {
         Self::Blank(name)
     }
 

@@ -452,11 +452,11 @@ fn expect_const_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
     Ok(Expr::const_expr(type_name))
 }
 
-fn require_name<'a, F>(
+fn require_name<'a, T, F>(
     tokens: &mut TokenSeq<'a>,
     token: Token,
     to_error: F,
-) -> Result<Name, Error<'a>>
+) -> Result<Name<T>, Error<'a>>
 where
     F: Fn(&TokenSeq<'a>) -> Error<'a>,
 {
@@ -467,7 +467,7 @@ where
     }
 }
 
-fn expect_name<'a>(tokens: &mut TokenSeq<'a>, token: Token) -> Result<Name, Error<'a>> {
+fn expect_name<'a, T>(tokens: &mut TokenSeq<'a>, token: Token) -> Result<Name<T>, Error<'a>> {
     require_name(tokens, token, |tks| {
         Error::Internal(Box::new(Error::UnexpectedTokenWanted(token, tks)))
     })

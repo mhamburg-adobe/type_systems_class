@@ -1,30 +1,61 @@
-/* Names are basically just immutable strings. A real compiler might decide it was worth interning them. */
+/* Names are basically just immutable strings. A real compiler might decide it was worth interning them.
+We use phantom types to tag them. */
 
 use std::rc::Rc;
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub struct Name(pub Rc<str>);
+/* Note that we will implement Clone, PartialEq, and Eq by deferring to self.0 -- i.e., the actual
+text. */
+pub struct Name<T>(pub Rc<str>, std::marker::PhantomData<T>);
 
-impl Name {
+impl<T> Name<T> {
     pub fn new(text: &str) -> Self {
-        Self(text.into())
+        Self(text.into(), std::marker::PhantomData)
     }
 
     pub fn is(&self, rhs: &str) -> bool {
-        let Name(rep) = self;
+        let Name(rep, _) = self;
         let s = rep.as_ref();
         s == rhs
     }
 }
 
-impl std::fmt::Debug for Name {
+impl<T> Clone for Name<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), std::marker::PhantomData)
+    }
+}
+
+impl<T> PartialEq for Name<T> {
+    fn eq(&self, rhs: &Self) -> bool {
+        self.0.eq(&rhs.0)
+    }
+}
+
+impl<T> Eq for Name<T> {}
+
+impl<T> std::fmt::Debug for Name<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         write!(f, "{}", self.0)
     }
 }
 
+impl<T> std::hash::Hash for Name<T> {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: std::hash::Hasher,
+    {
+        self.0.hash(state)
+    }
+}
+
 /* Specific types of names. We might want to add phantoms to make these distinct. */
 
-pub type VarName = Name;
-pub type TypeVarName = Name;
-pub type TypeName = Name;
+pub type VarName = Name<VarNamePhantom>;
+pub type TypeVarName = Name<TypeVarNamePhantom>;
+pub type TypeName = Name<TypeNamePhantom>;
+
+pub struct VarNamePhantom {}
+
+pub struct TypeVarNamePhantom {}
+
+pub struct TypeNamePhantom {}

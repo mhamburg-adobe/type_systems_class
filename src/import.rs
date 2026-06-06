@@ -24,7 +24,6 @@ pub fn import_type_decl<E: EnvLookup>(
 such usage does not represent an illegal recursion.  */
 
 pub enum Error {
-    RecursiveVariableUsage(S::ValueName),
     UndefinedVariable(S::ValueName),
     RepeatedVariableInPattern(S::ValueName),
     LambdasMustHaveParameters,
@@ -34,9 +33,6 @@ pub enum Error {
 impl std::fmt::Debug for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
-            Error::RecursiveVariableUsage(var_name) => {
-                write!(f, "Illegal recursive variable usage: {:#?}", var_name)
-            }
             Error::UndefinedVariable(var_name) => {
                 write!(f, "Illegal undefined variable: {:#?}", var_name)
             }

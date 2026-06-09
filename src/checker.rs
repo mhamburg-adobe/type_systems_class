@@ -432,14 +432,19 @@ impl Context {
             }
             E::Unit => self.check_type(want_type, MetaVarTypeExpr::Unit),
             E::Tuple(element_exprs) => self.check_tuple(want_type, element_exprs),
-            E::IfThenElse(if_expr) => self.check_if_then_else(
-                want_type,
-                &if_expr.cond_expr,
-                &if_expr.consequent_expr,
-                &if_expr.alternative_expr,
-            ),
+            E::IfThenElse(if_expr) => {
+                self.check_bool(&if_expr.cond_expr)?;
+                let result_type_expr = want_type.to_type_expr();
+                let check_result_type_expr = WantType::Check(result_type_expr);
+                self.check_expr(check_result_type_expr.clone(), &if_expr.consequent_expr)?;
+                self.check_expr(check_result_type_expr, &if_expr.alternative_expr)
+            }
             E::Apply(apply_expr) => {
-                self.check_apply(want_type, &apply_expr.fn_expr, &apply_expr.arg_expr)
+                let param_type_expr = self.create_inference_variable_type_expr();
+                let result_type_expr = want_type.to_type_expr();
+                let fn_type_expr = TypeExpr::func(param_type_expr.clone(), result_type_expr);
+                self.check_expr(WantType::Check(fn_type_expr), &apply_expr.fn_expr)?;
+                self.check_expr(WantType::Check(param_type_expr), &apply_expr.arg_expr)
             }
             E::Lambda(lambda_expr) => {
                 self.check_lambda(want_type, &lambda_expr.param_name, &lambda_expr.body_expr)
@@ -470,7 +475,7 @@ impl Context {
                 let element_type_exprs = self.split_tuple(element_exprs.len(), want_type_expr)?;
                 // Check each element. split_tuple should have ensured that the counts match.
                 assert!(element_exprs.len() == element_type_exprs.len());
-                for (expr, type_expr) in element_exprs.iter().zip(element_type_exprs.iter()) {
+                for (expr, type_expr) in element_exprs.iter().zip(element_type_exprs.into_iter()) {
                     // FIXME: Useless clone since element_type_exprs is owned
                     self.check_expr(WantType::Check(type_expr.clone()), expr)?;
                 }
@@ -478,35 +483,6 @@ impl Context {
                 Ok(())
             }
         }
-    }
-
-    fn check_apply(
-        &mut self,
-        want_type: WantType,
-        fn_expr: &Expr,
-        arg_expr: &Expr,
-    ) -> Result<(), Error> {
-        let param_type_expr = self.create_inference_variable_type_expr();
-        let result_type_expr = want_type.to_type_expr();
-        let fn_type_expr = TypeExpr::func(param_type_expr.clone(), result_type_expr);
-        self.check_expr(WantType::Check(fn_type_expr), fn_expr)?;
-        self.check_expr(WantType::Check(param_type_expr), arg_expr)
-    }
-
-    fn check_if_then_else(
-        &mut self,
-        want_type: WantType,
-        condition_expr: &Expr,
-        consequent_expr: &Expr,
-        alternative_expr: &Expr,
-    ) -> Result<(), Error> {
-        self.check_bool(condition_expr)?;
-        // For the CheckType case, this unwraps and rewraps the wanted type expr
-        // but doing so is essentially free and this keeps the logic tight.
-        let result_type_expr = want_type.to_type_expr();
-        let check_result_type_expr = WantType::Check(result_type_expr);
-        self.check_expr(check_result_type_expr.clone(), consequent_expr)?;
-        self.check_expr(check_result_type_expr, alternative_expr)
     }
 
     fn check_lambda(
@@ -539,39 +515,6 @@ impl Context {
                 )
             }
         }
-    }
-
-    fn check_with_var_expr(
-        &mut self,
-        want_type: WantType,
-        var_name: LocalName,
-        var_type: VariableType,
-        expr: &Expr,
-    ) -> Result<(), Error> {
-        self.with_var(var_name, var_type, |inner_ctx| {
-            inner_ctx.check_expr(want_type, expr)
-        })
-    }
-
-    fn check_declared_var(
-        &mut self,
-        var_name: LocalName,
-        decl_type: DeclTypeExpr,
-        def_expr: &Expr,
-    ) -> Result<(), Error> {
-        let variable_type = if allow_recursion(def_expr) {
-            decl_type.to_variable_type()
-        } else {
-            VariableType::IllegalRecursion
-        };
-        self.with_var(var_name, variable_type, |inner_ctx| {
-            inner_ctx.with_skolemized_decl_type_expr(
-                &decl_type,
-                |inner_ctx2, skolemized_var_type_expr| {
-                    inner_ctx2.check_expr(WantType::Check(skolemized_var_type_expr), def_expr)
-                },
-            )
-        })
     }
 
     fn check_let_var(
@@ -641,6 +584,39 @@ impl Context {
                 }
             }
         }
+    }
+
+    fn check_with_var_expr(
+        &mut self,
+        want_type: WantType,
+        var_name: LocalName,
+        var_type: VariableType,
+        expr: &Expr,
+    ) -> Result<(), Error> {
+        self.with_var(var_name, var_type, |inner_ctx| {
+            inner_ctx.check_expr(want_type, expr)
+        })
+    }
+
+    fn check_declared_var(
+        &mut self,
+        var_name: LocalName,
+        decl_type: DeclTypeExpr,
+        def_expr: &Expr,
+    ) -> Result<(), Error> {
+        let variable_type = if allow_recursion(def_expr) {
+            decl_type.to_variable_type()
+        } else {
+            VariableType::IllegalRecursion
+        };
+        self.with_var(var_name, variable_type, |inner_ctx| {
+            inner_ctx.with_skolemized_decl_type_expr(
+                &decl_type,
+                |inner_ctx2, skolemized_var_type_expr| {
+                    inner_ctx2.check_expr(WantType::Check(skolemized_var_type_expr), def_expr)
+                },
+            )
+        })
     }
 
     fn check_bool(&mut self, expr: &Expr) -> Result<(), Error> {

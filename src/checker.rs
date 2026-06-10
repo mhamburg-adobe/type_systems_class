@@ -475,8 +475,8 @@ impl Context {
                 let element_type_exprs = self.split_tuple(element_exprs.len(), want_type_expr)?;
                 // Check each element. split_tuple should have ensured that the counts match.
                 assert!(element_exprs.len() == element_type_exprs.len());
-                for (expr, type_expr) in element_exprs.iter().zip(element_type_exprs.into_iter()) {
-                    // FIXME: Useless clone since element_type_exprs is owned
+                for (expr, type_expr) in element_exprs.iter().zip(element_type_exprs.iter()) {
+                    // We need to clone because we may not own the slice inside element_type_exprs.
                     self.check_expr(WantType::Check(type_expr.clone()), expr)?;
                 }
                 // If successful, report it

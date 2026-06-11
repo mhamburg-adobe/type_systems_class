@@ -29,6 +29,7 @@ pub enum InternalError {
     NotYetImplemented,
     VariableNotFound(LocalName),
     NoReplacementForTypeVariable(TypeVarName),
+    AttemptToReresolve,
 }
 
 /* The primary entry point checks a value definition. */
@@ -137,7 +138,7 @@ impl WantType {
 /* Inference variables are identified by an index into the inference entry vector in
 the context. */
 
-#[derive(Clone)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct InferenceId {
     id: usize,
 }
@@ -153,7 +154,7 @@ scope stack at which they are created so that we can detect skolem escapes.  */
 
 #[derive(Clone)]
 struct SkolemConst {
-    level: u32,
+    level: ScopeLevel,
     id: u32,
 }
 
@@ -164,6 +165,9 @@ fn bool_type_expr() -> MetaVarTypeExpr {
 }
 
 /* We provide a way to conver a type decl to a variable type.  */
+
+// FIXME: This needs to be aware of the pruning logic. Move it inside
+// of Context.
 
 impl DeclTypeExpr {
     /* Convert to variable type. */
@@ -181,7 +185,7 @@ impl DeclTypeExpr {
     fn without_type_vars(&self) -> Option<MetaVarTypeExpr> {
         // Fast path checks for type variables first. Then slow path
         // converts with an option path that can fail with None.
-        if self.any(&|e| matches!(e, DeclExtension::TypeVar(_))) {
+        if self.iter().any(|e| matches!(e, DeclExtension::TypeVar(_))) {
             None
         } else {
             self.map_option(&mut |e| match e {
@@ -203,11 +207,19 @@ enum VariableType {
     IllegalRecursion,
 }
 
+/* We track reachability at various levels. */
+
+type ScopeLevel = u32;
+
+/* Skolems get assigned ids */
+
+type SkolemId = u32;
+
 /* Inference variables lead to inference entries which track the resolution if any
 as well as the level from which they can be reached. */
 
 struct InferenceEntry {
-    reachable_from_level: u32,
+    reachable_from_level: ScopeLevel,
     opt_resolution: Option<MetaVarTypeExpr>,
 }
 
@@ -215,8 +227,8 @@ struct Context {
     vars: Vec<(LocalName, VariableType)>,
     type_vars: Vec<(TypeVarName, MetaVar)>,
     inferences: Vec<InferenceEntry>,
-    skolem_level: u32,
-    next_skolem_id: u32,
+    skolem_level: ScopeLevel,
+    next_skolem_id: SkolemId,
 }
 
 impl Context {
@@ -684,17 +696,137 @@ impl Context {
         create_type_expr_for_inference_id(inference_id)
     }
 
+    /* Resolve an inference variable by updating its entry in the inferences table. */
+
     fn resolve_inference_variable(
-        &self,
+        &mut self,
         inference_id: InferenceId,
         resolution: MetaVarTypeExpr,
     ) -> Result<(), Error> {
-        Err(Error::Internal(InternalError::NotYetImplemented))
+        self.check_non_resolved(inference_id)?;
+        self.check_acyclic(inference_id, &resolution)?;
+        self.check_for_skolem_escape(
+            self.inferences[inference_id.id].reachable_from_level,
+            &resolution,
+        )?;
+        /* This should not have changed while doing the work above but we have left things editable, so
+        we double-check. */
+        self.mark_reachable_from_level(
+            self.inferences[inference_id.id].reachable_from_level,
+            &resolution,
+        );
+        self.check_non_resolved(inference_id)?;
+        self.inferences[inference_id.id].opt_resolution = Some(resolution);
+        Ok(())
     }
 
+    fn check_non_resolved(&self, inference_id: InferenceId) -> Result<(), Error> {
+        if self.inferences[inference_id.id].opt_resolution.is_some() {
+            Err(Error::Internal(InternalError::AttemptToReresolve))
+        } else {
+            Ok(())
+        }
+    }
+
+    /* We are about to resolve an inference variable with a type expression. We need to ensure that this
+    does not create a cyclic type expression. */
+
+    fn check_acyclic(
+        &self,
+        target_id: InferenceId,
+        type_expr: &MetaVarTypeExpr,
+    ) -> Result<(), Error> {
+        // We need target_id to be non-resolved because otherwise the pruned iterator will forward
+        // to its resolution.
+        self.check_non_resolved(target_id)?;
+        self.pruned_iter_type_expr(type_expr)
+            .map(|mv| match mv {
+                MetaVar::Inference(inference_id) => {
+                    if *inference_id == target_id {
+                        Err(Error::Unification(UnificationError::CircularTypeResolution))
+                    } else {
+                        Ok(())
+                    }
+                }
+                _ => Ok(()),
+            })
+            .collect::<Result<(), Error>>()
+    }
+
+    /* We are attempting to resolve an inference variable with a type expression. We need to ensure that
+    doing so does not make any skolem constants visible at scope levels less than the the level for the skolem
+    constant.  */
+
+    fn check_for_skolem_escape(
+        &self,
+        reachable_from_level: ScopeLevel,
+        type_expr: &MetaVarTypeExpr,
+    ) -> Result<(), Error> {
+        self.pruned_iter_type_expr(type_expr)
+            .map(|mv| match mv {
+                MetaVar::Skolem(SkolemConst { level, .. }) => {
+                    if reachable_from_level < *level {
+                        Err(Error::Unification(UnificationError::SkolemEscape))
+                    } else {
+                        Ok(())
+                    }
+                }
+                _ => Ok(()),
+            })
+            .collect::<Result<(), Error>>()
+    }
+
+    /* We are about to resolve an inference variable with a type expression. That will make
+    all of the inference variables with the type expression reachable fron the same scope
+    level as the variable we are resolving. */
+
+    fn mark_reachable_from_level(&mut self, level: ScopeLevel, type_expr: &MetaVarTypeExpr) {
+        for mv in type_expr.iter() {
+            match mv {
+                MetaVar::Inference(inference_id) => {
+                    if level < self.inferences[inference_id.id].reachable_from_level {
+                        /* When we lower the reachability value for an inference, we need to
+                        lower it for all inference variables reachable from that inference. We
+                        do this first to make sure we never have a case where parents are shown
+                        as more reachable than their children. */
+                        let opt_resolution =
+                            self.inferences[inference_id.id].opt_resolution.clone();
+                        match opt_resolution {
+                            Some(resolution) => self.mark_reachable_from_level(level, &resolution),
+                            None => (),
+                        }
+                        /* Now we can adjust the parent. */
+                        self.inferences[inference_id.id].reachable_from_level = level;
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+
+    /* Chase down through resolved types. A more sophisticated version
+    could update the path or at least a cached path so that we could
+    move faster in the future. FIXME */
+
     fn prune(&mut self, t: MetaVarTypeExpr) -> MetaVarTypeExpr {
-        // NotYetImplemented
-        t
+        if let TypeExpr::Ext(MetaVar::Inference(inference_id)) = &t {
+            match &self.inferences[inference_id.id].opt_resolution {
+                Some(res) => self.prune(res.clone()),
+                None => t,
+            }
+        } else {
+            t
+        }
+    }
+
+    /* Iterate a type expression following resolved inference variables as we go
+    and reporting type extensions. */
+
+    fn pruned_iter_type_expr<'a>(&'a self, type_expr: &'a MetaVarTypeExpr) -> PrunedIter<'a> {
+        PrunedIter {
+            ctx: &self,
+            stack: vec![type_expr],
+        }
     }
 
     /* Split a type instance expression into a parameter and a result type instance.
@@ -783,5 +915,50 @@ fn allow_recursion(expr: &Expr) -> bool {
         E::Local(..) => false,
         E::Global(..) => false,
         E::Unit => false,
+    }
+}
+
+/* The following iterator is very similar to the iterator for TypeExpr but it is designed to
+follow inference resolutions and continue iterating. */
+struct PrunedIter<'a> {
+    ctx: &'a Context,
+    stack: Vec<&'a MetaVarTypeExpr>,
+}
+
+impl<'a> std::iter::Iterator for PrunedIter<'a> {
+    type Item = &'a MetaVar;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(top_expr) = self.stack.pop() {
+            use TypeExpr as TE;
+            match top_expr {
+                TE::Ext(x) => match x {
+                    MetaVar::Inference(inference_id) => {
+                        match &self.ctx.inferences[inference_id.id].opt_resolution {
+                            Some(res) => self.stack.push(&res),
+                            None => return Some(x),
+                        }
+                    }
+                    _ => (),
+                },
+                TE::Unit => (),
+                TE::Named(_) => (),
+                TE::Func(func_expr) => {
+                    self.stack.push(&func_expr.result);
+                    self.stack.push(&func_expr.param);
+                }
+                TE::Apply(apply_expr) => {
+                    self.stack.push(&apply_expr.arg);
+                    self.stack.push(&apply_expr.constructor);
+                }
+                TE::Tuple(elements) => {
+                    for element in elements.iter().rev() {
+                        self.stack.push(element)
+                    }
+                }
+            }
+        }
+
+        None
     }
 }

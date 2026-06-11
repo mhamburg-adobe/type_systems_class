@@ -142,21 +142,46 @@ impl<X: Clone> TypeExpr<X> {
             }
         }
     }
+}
 
-    /* Check for a particular extension. */
+/* Iterate the extensions */
 
-    pub fn any<F>(&self, f: &F) -> bool
-    where
-        F: Fn(&X) -> bool,
-    {
-        use TypeExpr as TE;
-        match self {
-            TE::Ext(x) => f(x),
-            TE::Unit => false,
-            TE::Named(_) => false,
-            TE::Tuple(elements) => elements.iter().any(|element| element.any(f)),
-            TE::Func(fn_expr) => fn_expr.param.any(f) || fn_expr.result.any(f),
-            TE::Apply(apply_expr) => apply_expr.constructor.any(f) || apply_expr.arg.any(f),
+pub struct Iter<'a, X: Clone> {
+    stack: Vec<&'a TypeExpr<X>>,
+}
+
+impl<'a, X: Clone> core::iter::Iterator for Iter<'a, X> {
+    type Item = &'a X;
+
+    fn next(&mut self) -> Option<&'a X> {
+        while let Some(top_expr) = self.stack.pop() {
+            use TypeExpr as TE;
+            match top_expr {
+                TE::Ext(x) => return Some(x),
+                TE::Unit => (),
+                TE::Named(_) => (),
+                TE::Func(func_expr) => {
+                    self.stack.push(&func_expr.result);
+                    self.stack.push(&func_expr.param);
+                }
+                TE::Apply(apply_expr) => {
+                    self.stack.push(&apply_expr.arg);
+                    self.stack.push(&apply_expr.constructor);
+                }
+                TE::Tuple(elements) => {
+                    for element in elements.iter().rev() {
+                        self.stack.push(element)
+                    }
+                }
+            }
         }
+
+        None
+    }
+}
+
+impl<X: Clone> TypeExpr<X> {
+    pub fn iter(&self) -> Iter<'_, X> {
+        Iter { stack: vec![self] }
     }
 }

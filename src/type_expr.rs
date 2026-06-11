@@ -57,90 +57,114 @@ impl<X: Clone> TypeExpr<X> {
         Self::Apply(Apply { constructor, arg }.into())
     }
 
+    /* It's a monad! */
+
+    pub fn bind<Y: Clone, F>(&self, f: &mut F) -> TypeExpr<Y>
+    where
+        F: FnMut(&X) -> TypeExpr<Y>,
+    {
+        match self {
+            Self::Ext(x) => f(x),
+            Self::Unit => TypeExpr::Unit,
+            Self::Named(type_name) => TypeExpr::named(type_name),
+            Self::Tuple(elements) => {
+                let mapped_elements = elements
+                    .iter()
+                    .map(|element| element.bind(f))
+                    .collect::<Vec<TypeExpr<Y>>>();
+                TypeExpr::tuple(mapped_elements)
+            }
+            Self::Func(func) => {
+                let param = func.param.bind(f);
+                let result = func.result.bind(f);
+                TypeExpr::func(param, result)
+            }
+            Self::Apply(apply) => {
+                let constructor = apply.constructor.bind(f);
+                let arg = apply.arg.bind(f);
+                TypeExpr::apply(constructor, arg)
+            }
+        }
+    }
+
     /* It's a functor! */
 
     pub fn map<Y: Clone, F>(&self, f: &mut F) -> TypeExpr<Y>
     where
         F: FnMut(&X) -> Y,
     {
-        match self {
-            Self::Ext(x) => TypeExpr::ext(f(x)),
-            Self::Unit => TypeExpr::Unit,
-            Self::Named(type_name) => TypeExpr::named(type_name),
-            Self::Tuple(elements) => {
-                let mapped_elements = elements
-                    .iter()
-                    .map(|element| element.map(f))
-                    .collect::<Vec<TypeExpr<Y>>>();
-                TypeExpr::tuple(mapped_elements)
-            }
-            Self::Func(func) => {
-                let param = func.param.map(f);
-                let result = func.result.map(f);
-                TypeExpr::func(param, result)
-            }
-            Self::Apply(apply) => {
-                let constructor = apply.constructor.map(f);
-                let arg = apply.arg.map(f);
-                TypeExpr::apply(constructor, arg)
-            }
-        }
+        self.bind(&mut |x| TypeExpr::ext(f(x)))
     }
 
-    /* We also provide a way to map to a result type so we can fail. */
+    /* We also provide a way to bind or map to a result type so we can fail. */
 
-    pub fn map_result<Y: Clone, F, E>(&self, f: &mut F) -> Result<TypeExpr<Y>, E>
+    pub fn bind_result<Y: Clone, F, E>(&self, f: &mut F) -> Result<TypeExpr<Y>, E>
     where
-        F: FnMut(&X) -> Result<Y, E>,
+        F: FnMut(&X) -> Result<TypeExpr<Y>, E>,
     {
         match self {
-            Self::Ext(x) => f(x).map(TypeExpr::ext),
+            Self::Ext(x) => f(x),
             Self::Unit => Ok(TypeExpr::Unit),
             Self::Named(type_name) => Ok(TypeExpr::named(type_name)),
             Self::Tuple(elements) => elements
                 .iter()
-                .map(|element| element.map_result(f))
+                .map(|element| element.bind_result(f))
                 .collect::<Result<Vec<TypeExpr<Y>>, E>>()
                 .map(TypeExpr::tuple),
             Self::Func(func) => {
-                let param = func.param.map_result(f)?;
-                let result = func.result.map_result(f)?;
+                let param = func.param.bind_result(f)?;
+                let result = func.result.bind_result(f)?;
                 Ok(TypeExpr::func(param, result))
             }
             Self::Apply(apply) => {
-                let constructor = apply.constructor.map_result(f)?;
-                let arg = apply.arg.map_result(f)?;
+                let constructor = apply.constructor.bind_result(f)?;
+                let arg = apply.arg.bind_result(f)?;
                 Ok(TypeExpr::apply(constructor, arg))
             }
         }
     }
 
-    /* And a version working with optional results. */
+    pub fn map_result<Y: Clone, E, F>(&self, f: &mut F) -> Result<TypeExpr<Y>, E>
+    where
+        F: FnMut(&X) -> Result<Y, E>,
+    {
+        self.bind_result(&mut |x| f(x).map(TypeExpr::ext))
+    }
+
+    /* And a version working with optional results. FIXME: This should be unifiable but the
+    Rust APIs to do so are reportedly unstable. */
+
+    pub fn bind_option<Y: Clone, F>(&self, f: &mut F) -> Option<TypeExpr<Y>>
+    where
+        F: FnMut(&X) -> Option<TypeExpr<Y>>,
+    {
+        match self {
+            Self::Ext(x) => f(x),
+            Self::Unit => Some(TypeExpr::Unit),
+            Self::Named(type_name) => Some(TypeExpr::named(type_name)),
+            Self::Tuple(elements) => elements
+                .iter()
+                .map(|element| element.bind_option(f))
+                .collect::<Option<Vec<TypeExpr<Y>>>>()
+                .map(TypeExpr::tuple),
+            Self::Func(func) => {
+                let param = func.param.bind_option(f)?;
+                let result = func.result.bind_option(f)?;
+                Some(TypeExpr::func(param, result))
+            }
+            Self::Apply(apply) => {
+                let constructor = apply.constructor.bind_option(f)?;
+                let arg = apply.arg.bind_option(f)?;
+                Some(TypeExpr::apply(constructor, arg))
+            }
+        }
+    }
 
     pub fn map_option<Y: Clone, F>(&self, f: &mut F) -> Option<TypeExpr<Y>>
     where
         F: FnMut(&X) -> Option<Y>,
     {
-        match self {
-            Self::Ext(x) => f(x).map(TypeExpr::ext),
-            Self::Unit => Some(TypeExpr::Unit),
-            Self::Named(type_name) => Some(TypeExpr::named(type_name)),
-            Self::Tuple(elements) => elements
-                .iter()
-                .map(|element| element.map_option(f))
-                .collect::<Option<Vec<TypeExpr<Y>>>>()
-                .map(TypeExpr::tuple),
-            Self::Func(func) => {
-                let param = func.param.map_option(f)?;
-                let result = func.result.map_option(f)?;
-                Some(TypeExpr::func(param, result))
-            }
-            Self::Apply(apply) => {
-                let constructor = apply.constructor.map_option(f)?;
-                let arg = apply.arg.map_option(f)?;
-                Some(TypeExpr::apply(constructor, arg))
-            }
-        }
+        self.bind_option(&mut |x| f(x).map(TypeExpr::ext))
     }
 }
 

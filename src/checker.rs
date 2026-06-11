@@ -714,12 +714,17 @@ impl Context {
             self.inferences[inference_id.id].reachable_from_level,
             &resolution,
         )?;
-        /* This should not have changed while doing the work above but we have left things editable, so
-        we double-check. */
-        self.mark_reachable_from_level(
-            self.inferences[inference_id.id].reachable_from_level,
-            &resolution,
-        );
+        // We know that the resolution cannot contain any inference variables only
+        // reachable from scope levels inside the current scope level. (See notes
+        // above.) Hence, we only need to update levels if we the level we would
+        // be propagating comes from outside the current scope level.
+        let inference_variable_reachable_from_level =
+            self.inferences[inference_id.id].reachable_from_level;
+        if inference_variable_reachable_from_level < self.skolem_level {
+            self.mark_reachable_from_level(inference_variable_reachable_from_level, &resolution);
+        }
+        // This should not have changed while doing the work above but we have left things editable, so
+        // we double-check.
         self.check_non_resolved(inference_id)?;
         self.inferences[inference_id.id].opt_resolution = Some(resolution);
         Ok(())

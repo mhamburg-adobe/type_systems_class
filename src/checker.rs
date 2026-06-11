@@ -71,9 +71,7 @@ pub fn check_value_definition(
             } else {
                 VariableType::IllegalRecursion
             };
-            ctx.with_var(local_name, variable_type, |inner_ctx| {
-                inner_ctx.check_expr(WantType::Infer(inference_id), def_expr)
-            })?;
+            ctx.check_with_var_expr(WantType::Infer(inference_id), local_name, variable_type, def_expr )?;
             ctx.generalize_type_instance(&create_type_expr_for_inference_id(inference_id))
         }
     }
@@ -583,9 +581,7 @@ impl Context {
                 match want_type {
                     WantType::Infer(_) => {
                         // Inferencing both sides, so infer the def side first.
-                        self.with_var(var_name.clone(), def_var_type, |inner_ctx| {
-                            inner_ctx.check_expr(WantType::Infer(var_inference_id), def_expr)
-                        })?;
+                        self.check_with_var_expr( WantType::Infer(var_inference_id), var_name.clone(), def_var_type, def_expr )?;
                         self.check_with_var_expr(want_type, var_name, body_var_type, body_expr)
                     }
                     WantType::Check(_) => {

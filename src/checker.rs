@@ -58,26 +58,34 @@ pub fn check_value_definition(
                             innermost_ctx
                                 .check_expr(WantType::Check(skolemized_type_expr), def_expr)
                         },
-                    )?;
-                    Ok(type_decl.clone())
+                    )
                 },
-            )
+            )?;
+            Ok(type_decl.clone())
         }
         None => {
-            let inference_id = ctx.create_inference_id();
             let local_name = LocalName::from_value_name(value_name);
-            let variable_type = if allow_recursion(def_expr) {
-                VariableType::Instance(create_type_expr_for_inference_id(inference_id))
+            /* We need to create the inference variable to generalize, the variable type to use
+            while checking def_expr, and the want type to use differently depending on whether or
+            not we allow recursion. */
+            let (inference_variable, variable_type, want_type) = if allow_recursion(def_expr) {
+                let inference_variable = ctx.create_inference_variable_type_expr();
+                (
+                    inference_variable.clone(),
+                    VariableType::Instance(inference_variable.clone()),
+                    WantType::Check(inference_variable),
+                )
             } else {
-                VariableType::IllegalRecursion
+                let inference_id = ctx.create_inference_id();
+                let inference_variable = create_type_expr_for_inference_id(inference_id);
+                (
+                    inference_variable,
+                    VariableType::IllegalRecursion,
+                    WantType::Infer(inference_id),
+                )
             };
-            ctx.check_with_var_expr(
-                WantType::Infer(inference_id),
-                local_name,
-                variable_type,
-                def_expr,
-            )?;
-            ctx.generalize_type_instance(&create_type_expr_for_inference_id(inference_id))
+            ctx.check_with_var_expr(want_type, local_name, variable_type, def_expr)?;
+            ctx.generalize_type_instance(&inference_variable)
         }
     }
 }

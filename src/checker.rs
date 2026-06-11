@@ -44,7 +44,7 @@ pub fn check_value_definition(
         Some(type_decl) => {
             let decl_type_expr = ctx.import_lexical_lambda_type_decl(type_decl);
             let variable_type = if allow_recursion(def_expr) {
-                decl_type_expr.to_variable_type()
+                VariableType::Declaration(decl_type_expr.clone())
             } else {
                 VariableType::IllegalRecursion
             };
@@ -156,38 +156,6 @@ fn create_type_expr_for_inference_id(inference_id: InferenceId) -> MetaVarTypeEx
 
 fn bool_type_expr() -> MetaVarTypeExpr {
     TypeExpr::named(&TypeName::new("Bool"))
-}
-
-/* We provide a way to conver a type decl to a variable type.  */
-
-// FIXME: This needs to be aware of the pruning logic. Move it inside
-// of Context.
-
-impl DeclTypeExpr {
-    /* Convert to variable type. */
-
-    fn to_variable_type(&self) -> VariableType {
-        match self.without_type_vars() {
-            Some(instance_type_expr) => VariableType::Instance(instance_type_expr),
-            None => VariableType::Declaration(self.clone()),
-        }
-    }
-
-    /* See whether we can simply map to a type instance expression without
-    any true changes. */
-
-    fn without_type_vars(&self) -> Option<MetaVarTypeExpr> {
-        // Fast path checks for type variables first. Then slow path
-        // converts with an option path that can fail with None.
-        if self.iter().any(|e| matches!(e, DeclExtension::TypeVar(_))) {
-            None
-        } else {
-            self.map_option(&mut |e| match e {
-                DeclExtension::MetaVar(mv) => Some(mv.clone()),
-                DeclExtension::TypeVar(_) => None,
-            })
-        }
-    }
 }
 
 /* Local variable types can be declared in a variety of ways depending on
@@ -566,7 +534,7 @@ impl Context {
         match opt_type_decl {
             Some(var_type_decl) => {
                 let var_decl_type_expr = self.import_lexical_lambda_type_decl(var_type_decl);
-                let body_var_type = var_decl_type_expr.to_variable_type();
+                let body_var_type = VariableType::Declaration(var_decl_type_expr.clone());
                 match want_type {
                     WantType::Infer(_) => {
                         // When inferring, we flow def to body.
@@ -646,7 +614,7 @@ impl Context {
         def_expr: &Expr,
     ) -> Result<(), Error> {
         let variable_type = if allow_recursion(def_expr) {
-            decl_type.to_variable_type()
+            VariableType::Declaration(decl_type.clone())
         } else {
             VariableType::IllegalRecursion
         };

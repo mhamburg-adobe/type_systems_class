@@ -135,7 +135,6 @@ impl Expr {
 
 #[derive(Debug, Clone)]
 pub struct TypeDecl {
-    pub opt_free_type_vars: Option<Box<[TypeVarName]>>,
     pub type_decl_expr: TypeDeclExpr,
 }
 

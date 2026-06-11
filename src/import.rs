@@ -307,13 +307,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
     fn import_type_decl(&self, type_expr: &S::TypeExpr) -> Result<(Vec<S::TypeVarName>, L::TypeDecl), Error> {
         let mut free_type_vars = Vec::new();
         let type_decl_expr = self.import_type_decl_expr(&mut free_type_vars, type_expr)?;
-        let opt_free_type_vars = if free_type_vars.is_empty() {
-                None
-            } else {
-                Some(free_type_vars.clone().into_boxed_slice())
-            };
         Ok((free_type_vars, L::TypeDecl {
-            opt_free_type_vars,
             type_decl_expr
         }))
     }

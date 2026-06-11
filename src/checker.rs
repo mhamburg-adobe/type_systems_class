@@ -207,7 +207,19 @@ enum VariableType {
     IllegalRecursion,
 }
 
-/* We track reachability at various levels. */
+/* We track scope levels when reasoning. This is primarily used to detect skolem
+escape. It could be used to do generalization at let statements. For inference
+variables, we want to know what scope level they are reachable from. When a
+variables is no longer reachable from the current scope or higher (i.e., lower level
+number), then we know that there is no way to update it. Note that whole we
+start out identifying reachability with the current level when creating variables,
+as soon as we resolve a variable X any variables in its resolution are reachable
+from X and hence reachable from the same level as X (or higher if it was already
+reachable from higher). Skolem constants are only meaningful within the scope
+where they were created and any scopes nested within that scope. To detect cases
+where this would fail, skolem constants are tagged with the scope level at which they
+were created and we need to make sure that they do not become reachable via inference
+variables from an outer scope. */
 
 type ScopeLevel = u32;
 

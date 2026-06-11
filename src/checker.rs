@@ -147,15 +147,6 @@ fn create_type_expr_for_inference_id(inference_id: InferenceId) -> MetaVarTypeEx
     MetaVarTypeExpr::ext(MetaVar::Inference(inference_id))
 }
 
-/* Skolem constants are made unique by an id counter. We also track the level in the skolem
-scope stack at which they are created so that we can detect skolem escapes.  */
-
-#[derive(Clone)]
-struct SkolemConst {
-    level: ScopeLevel,
-    id: u32,
-}
-
 /* We need booleans when checking if/then/else expressions. */
 
 fn bool_type_expr() -> MetaVarTypeExpr {
@@ -217,7 +208,18 @@ reachable from higher). Skolem constants are only meaningful within the scope
 where they were created and any scopes nested within that scope. To detect cases
 where this would fail, skolem constants are tagged with the scope level at which they
 were created and we need to make sure that they do not become reachable via inference
-variables from an outer scope. */
+variables from an outer scope.
+
+One consequence of this logic is that any inference variables that remain reachable
+will have a reachable_from_level values that are less than or equal to the current
+scope level.
+
+This is also why we hide the inference variable used on the infer path within the
+infer logic. This keeps the variable from escaping the inference except through
+being used to resolve a variable in an outer scope which will result in its
+reachable_from_level value being adjusted. 
+
+*/
 
 type ScopeLevel = u32;
 
@@ -231,6 +233,15 @@ as well as the level from which they can be reached. */
 struct InferenceEntry {
     reachable_from_level: ScopeLevel,
     opt_resolution: Option<MetaVarTypeExpr>,
+}
+
+/* Skolem constants are made unique by an id counter. We also track the level in the skolem
+scope stack at which they are created so that we can detect skolem escapes.  */
+
+#[derive(Clone)]
+struct SkolemConst {
+    level: ScopeLevel,
+    id: u32,
 }
 
 struct Context {

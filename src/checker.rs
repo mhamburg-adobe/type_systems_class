@@ -67,12 +67,12 @@ pub fn check_value_definition(
             let inference_id = ctx.create_inference_id();
             let local_name = LocalName::from_value_name(value_name);
             let variable_type = if allow_recursion(def_expr) {
-                VariableType::Instance(create_type_expr_for_inference_id(inference_id.clone()))
+                VariableType::Instance(create_type_expr_for_inference_id(inference_id))
             } else {
                 VariableType::IllegalRecursion
             };
             ctx.with_var(local_name, variable_type, |inner_ctx| {
-                inner_ctx.check_expr(WantType::Infer(inference_id.clone()), def_expr)
+                inner_ctx.check_expr(WantType::Infer(inference_id), def_expr)
             })?;
             ctx.generalize_type_instance(&create_type_expr_for_inference_id(inference_id))
         }
@@ -422,7 +422,7 @@ impl Context {
 
     fn infer_expr_type(&mut self, expr: &Expr) -> Result<MetaVarTypeExpr, Error> {
         let inference_id = self.create_inference_id();
-        self.check_expr(WantType::Infer(inference_id.clone()), expr)?;
+        self.check_expr(WantType::Infer(inference_id), expr)?;
         let pruned = self.prune(create_type_expr_for_inference_id(inference_id));
         Ok(pruned)
     }
@@ -561,7 +561,7 @@ impl Context {
             }
             None => {
                 let var_inference_id = self.create_inference_id();
-                let var_type_expr = create_type_expr_for_inference_id(var_inference_id.clone());
+                let var_type_expr = create_type_expr_for_inference_id(var_inference_id);
                 let body_var_type = VariableType::Instance(var_type_expr.clone());
                 let def_var_type = if allow_recursion(def_expr) {
                     body_var_type.clone()
@@ -740,7 +740,7 @@ impl Context {
         // to its resolution.
         self.check_non_resolved(target_id)?;
         self.pruned_iter_type_expr(type_expr)
-            .map(|mv| match mv {
+            .try_for_each(|mv| match mv {
                 MetaVar::Inference(inference_id) => {
                     if *inference_id == target_id {
                         Err(Error::Unification(UnificationError::CircularTypeResolution))
@@ -750,7 +750,6 @@ impl Context {
                 }
                 _ => Ok(()),
             })
-            .collect::<Result<(), Error>>()
     }
 
     /* We are attempting to resolve an inference variable with a type expression. We need to ensure that
@@ -763,7 +762,7 @@ impl Context {
         type_expr: &MetaVarTypeExpr,
     ) -> Result<(), Error> {
         self.pruned_iter_type_expr(type_expr)
-            .map(|mv| match mv {
+            .try_for_each(|mv| match mv {
                 MetaVar::Skolem(SkolemConst { level, .. }) => {
                     if reachable_from_level < *level {
                         Err(Error::Unification(UnificationError::SkolemEscape))
@@ -773,7 +772,6 @@ impl Context {
                 }
                 _ => Ok(()),
             })
-            .collect::<Result<(), Error>>()
     }
 
     /* We are about to resolve an inference variable with a type expression. That will make
@@ -782,24 +780,18 @@ impl Context {
 
     fn mark_reachable_from_level(&mut self, level: ScopeLevel, type_expr: &MetaVarTypeExpr) {
         for mv in type_expr.iter() {
-            match mv {
-                MetaVar::Inference(inference_id) => {
-                    if level < self.inferences[inference_id.id].reachable_from_level {
-                        /* When we lower the reachability value for an inference, we need to
-                        lower it for all inference variables reachable from that inference. We
-                        do this first to make sure we never have a case where parents are shown
-                        as more reachable than their children. */
-                        let opt_resolution =
-                            self.inferences[inference_id.id].opt_resolution.clone();
-                        match opt_resolution {
-                            Some(resolution) => self.mark_reachable_from_level(level, &resolution),
-                            None => (),
-                        }
-                        /* Now we can adjust the parent. */
-                        self.inferences[inference_id.id].reachable_from_level = level;
-                    }
+            if let MetaVar::Inference(inference_id) = mv
+                && level < self.inferences[inference_id.id].reachable_from_level
+            {
+                /* When we lower the reachability value for an inference, we need to
+                lower it for all inference variables reachable from that inference. We
+                do this first to make sure we never have a case where parents are shown
+                as more reachable than their children. */
+                if let Some(resolution) = self.inferences[inference_id.id].opt_resolution.clone() {
+                    self.mark_reachable_from_level(level, &resolution);
                 }
-                _ => (),
+                /* Now we can adjust the parent. */
+                self.inferences[inference_id.id].reachable_from_level = level;
             }
         }
     }
@@ -824,7 +816,7 @@ impl Context {
 
     fn pruned_iter_type_expr<'a>(&'a self, type_expr: &'a MetaVarTypeExpr) -> PrunedIter<'a> {
         PrunedIter {
-            ctx: &self,
+            ctx: self,
             stack: vec![type_expr],
         }
     }
@@ -932,15 +924,14 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
         while let Some(top_expr) = self.stack.pop() {
             use TypeExpr as TE;
             match top_expr {
-                TE::Ext(x) => match x {
-                    MetaVar::Inference(inference_id) => {
+                TE::Ext(x) => {
+                    if let MetaVar::Inference(inference_id) = x {
                         match &self.ctx.inferences[inference_id.id].opt_resolution {
-                            Some(res) => self.stack.push(&res),
+                            Some(res) => self.stack.push(res),
                             None => return Some(x),
                         }
                     }
-                    _ => (),
-                },
+                }
                 TE::Unit => (),
                 TE::Named(_) => (),
                 TE::Func(func_expr) => {

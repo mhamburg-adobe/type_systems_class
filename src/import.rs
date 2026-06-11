@@ -17,7 +17,9 @@ pub fn import_type_decl<E: EnvLookup>(
     env: &E,
     type_expr: &S::TypeExpr,
 ) -> Result<L::TypeDecl, Error> {
-    Context::new(env).import_type_decl(type_expr).map(|(free_type_vars,type_decl)| type_decl)
+    Context::new(env)
+        .import_type_decl(type_expr)
+        .map(|(free_type_vars, type_decl)| type_decl)
 }
 
 /* Conversion checks that variables are defined at their point of use and that
@@ -304,12 +306,13 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 }
 
 impl<'e, E: EnvLookup> Context<'e, E> {
-    fn import_type_decl(&self, type_expr: &S::TypeExpr) -> Result<(Vec<S::TypeVarName>, L::TypeDecl), Error> {
+    fn import_type_decl(
+        &self,
+        type_expr: &S::TypeExpr,
+    ) -> Result<(Vec<S::TypeVarName>, L::TypeDecl), Error> {
         let mut free_type_vars = Vec::new();
         let type_decl_expr = self.import_type_decl_expr(&mut free_type_vars, type_expr)?;
-        Ok((free_type_vars, L::TypeDecl {
-            type_decl_expr
-        }))
+        Ok((free_type_vars, L::TypeDecl { type_decl_expr }))
     }
 
     fn import_type_decl_expr(

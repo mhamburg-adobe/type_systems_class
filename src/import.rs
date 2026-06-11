@@ -139,11 +139,11 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             .as_ref()
             .map(|td| self.import_type_decl(td))
             .transpose()?;
-        let type_decl_type_vars = opt_type_decl
+        let type_decl_free_type_vars = opt_type_decl
             .as_ref()
-            .map(|type_decl| unwrap_opt_boxed_slice(&type_decl.opt_type_vars))
+            .map(|type_decl| unwrap_opt_boxed_slice(&type_decl.opt_free_type_vars))
             .unwrap_or_default();
-        let def_expr = self.with_active_type_vars(type_decl_type_vars, |inner_ctx| {
+        let def_expr = self.with_active_type_vars(type_decl_free_type_vars, |inner_ctx| {
             inner_ctx.with_pattern_vars(&def_pattern, |inner_ctx2| inner_ctx2.import_expr(def_expr))
         })?;
         let body_expr = self.with_pattern_vars(&def_pattern, |ctx| ctx.import_expr(body_expr))?;
@@ -310,7 +310,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         let mut free_type_vars = Vec::new();
         let type_decl_expr = self.import_type_decl_expr(&mut free_type_vars, type_expr)?;
         Ok(L::TypeDecl {
-            opt_type_vars: if free_type_vars.is_empty() {
+            opt_free_type_vars: if free_type_vars.is_empty() {
                 None
             } else {
                 Some(free_type_vars.into_boxed_slice())

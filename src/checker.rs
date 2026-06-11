@@ -6,6 +6,7 @@ use crate::type_expr::TypeExpr;
 use lambda::Expr;
 use lambda::LocalName;
 use std::rc::Rc;
+use std::collections::HashMap;
 
 pub enum Error {
     NotAFunction(MetaVarTypeExpr),
@@ -85,7 +86,7 @@ pub fn check_value_definition(
                 )
             };
             ctx.check_with_var_expr(want_type, local_name, variable_type, def_expr)?;
-            ctx.generalize_type_instance(&inference_variable)
+            Ok(ctx.generalize_type_instance(&inference_variable))
         }
     }
 }
@@ -152,6 +153,15 @@ the context. */
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct InferenceId {
     id: usize,
+}
+
+impl std::hash::Hash for InferenceId {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: std::hash::Hasher,
+    {
+        self.id.hash(state)
+    }
 }
 
 /* Turn an inference id into a MetaVarTypeExpr. */
@@ -223,6 +233,7 @@ scope stack at which they are created so that we can detect skolem escapes.  */
 struct SkolemConst {
     level: ScopeLevel,
     id: u32,
+    type_var_name: TypeVarName
 }
 
 struct Context {
@@ -262,10 +273,11 @@ impl Context {
     know what the actual type expr type is because we do not know whether type variables
     are allowed. */
 
-    fn create_skolem(&mut self) -> MetaVar {
+    fn create_skolem(&mut self, type_var_name: TypeVarName ) -> MetaVar {
         let sk = MetaVar::Skolem(SkolemConst {
             level: self.skolem_level,
             id: self.next_skolem_id,
+            type_var_name
         });
         self.next_skolem_id += 1;
         sk
@@ -290,9 +302,29 @@ impl Context {
 
     fn generalize_type_instance(
         &mut self,
-        _instance_type: &MetaVarTypeExpr,
-    ) -> Result<lambda::TypeDecl, Error> {
-        Err(Error::Internal(InternalError::NotYetImplemented))
+        instance_type: &MetaVarTypeExpr,
+    ) -> lambda::TypeDecl {
+        let pruned = self.prune_resolved_inferences(instance_type);
+        let mut synthetic_variables : HashMap<InferenceId, lambda::TypeDeclExpr > = HashMap::new();
+        let mut synthetic_counter = 0;
+        let type_decl_expr = pruned.bind(&mut |mv| match mv {
+            MetaVar::Inference(inference_id) => {
+                if let Some(existing_synthetic) = synthetic_variables.get(inference_id) {
+                    existing_synthetic.clone()
+                } else {
+                    synthetic_counter = synthetic_counter + 1;
+                    let synthetic_name = TypeVarName::new(&format!("_{}", synthetic_counter ));
+                    let decl_expr = lambda::TypeDeclExpr::type_var(synthetic_name);
+                    synthetic_variables.insert(inference_id.clone(),decl_expr.clone());
+                    decl_expr
+                }
+            }
+            MetaVar::Skolem(SkolemConst{ id, type_var_name, .. }) => {
+                let sk_type_var_name = TypeVarName::new(&format!("sk_{}_{}", id, type_var_name.get_text()));
+                lambda::TypeDeclExpr::type_var(sk_type_var_name)
+            }
+        });
+        lambda::TypeDecl{ type_decl_expr }
     }
 
     /* We can convert a global lambda::TypeDecl by just bringing the type variables over. */
@@ -345,7 +377,7 @@ impl Context {
                 match option_rep {
                     Some(rep_type_instance) => rep_type_instance.clone(),
                     None => {
-                        let sk = self.create_skolem();
+                        let sk = self.create_skolem(type_var_name.clone());
                         self.type_vars.push((type_var_name.clone(), sk.clone()));
                         sk
                     }
@@ -819,6 +851,19 @@ impl Context {
         } else {
             t
         }
+    }
+
+    /* Compact out all of the resolutions in a type expression so that inference
+    variables only appear at the leaves. */
+
+    fn prune_resolved_inferences(&mut self, type_expr: &MetaVarTypeExpr) -> MetaVarTypeExpr {
+        type_expr.bind(&mut |mv| match mv {
+            MetaVar::Inference(inference_id) => match self.inferences[inference_id.id].opt_resolution.clone() {
+                Some(resolution) => self.prune(resolution),
+                None => TypeExpr::ext(mv.clone())
+            }
+            MetaVar::Skolem(_) => TypeExpr::ext(mv.clone())
+        })
     }
 
     /* Iterate a type expression following resolved inference variables as we go

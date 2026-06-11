@@ -16,6 +16,10 @@ impl<T> Name<T> {
         Self(rc, std::marker::PhantomData)
     }
 
+    pub fn get_text(&self) -> Rc<str> {
+        self.0.clone()
+    }
+
     pub fn is(&self, rhs: &str) -> bool {
         let Name(rep, _) = self;
         let s = rep.as_ref();

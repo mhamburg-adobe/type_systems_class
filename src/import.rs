@@ -17,7 +17,7 @@ pub fn import_type_decl<E: EnvLookup>(
     env: &E,
     type_expr: &S::TypeExpr,
 ) -> Result<L::TypeDecl, Error> {
-    Context::new(env).import_type_decl(type_expr)
+    Context::new(env).import_type_decl(type_expr).map(|(free_type_vars,type_decl)| type_decl)
 }
 
 /* Conversion checks that variables are defined at their point of use and that
@@ -135,15 +135,13 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         body_expr: &S::Expr,
     ) -> Result<L::Expr, Error> {
         let def_pattern = self.import_pattern(pattern)?;
-        let opt_type_decl = opt_type_expr
+        let (opt_free_type_vars, opt_type_decl) = opt_type_expr
             .as_ref()
             .map(|td| self.import_type_decl(td))
-            .transpose()?;
-        let type_decl_free_type_vars = opt_type_decl
-            .as_ref()
-            .map(|type_decl| unwrap_opt_boxed_slice(&type_decl.opt_free_type_vars))
-            .unwrap_or_default();
-        let def_expr = self.with_active_type_vars(type_decl_free_type_vars, |inner_ctx| {
+            .transpose()?
+            .unzip();
+        let free_type_vars = opt_free_type_vars.unwrap_or_default();
+        let def_expr = self.with_active_type_vars(&free_type_vars, |inner_ctx| {
             inner_ctx.with_pattern_vars(&def_pattern, |inner_ctx2| inner_ctx2.import_expr(def_expr))
         })?;
         let body_expr = self.with_pattern_vars(&def_pattern, |ctx| ctx.import_expr(body_expr))?;
@@ -306,18 +304,18 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 }
 
 impl<'e, E: EnvLookup> Context<'e, E> {
-    fn import_type_decl(&self, type_expr: &S::TypeExpr) -> Result<L::TypeDecl, Error> {
+    fn import_type_decl(&self, type_expr: &S::TypeExpr) -> Result<(Vec<S::TypeVarName>, L::TypeDecl), Error> {
         let mut free_type_vars = Vec::new();
         let type_decl_expr = self.import_type_decl_expr(&mut free_type_vars, type_expr)?;
         let opt_free_type_vars = if free_type_vars.is_empty() {
                 None
             } else {
-                Some(free_type_vars.into_boxed_slice())
+                Some(free_type_vars.clone().into_boxed_slice())
             };
-        Ok(L::TypeDecl {
+        Ok((free_type_vars, L::TypeDecl {
             opt_free_type_vars,
             type_decl_expr
-        })
+        }))
     }
 
     fn import_type_decl_expr(

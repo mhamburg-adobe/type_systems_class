@@ -855,7 +855,7 @@ impl Context {
                         Ok(())
                     }
                 }
-            });
+            })?;
 
         // We know that the resolution cannot contain any inference variables only
         // reachable from scope levels inside the current scope level. (See notes

@@ -5,8 +5,8 @@ use crate::syntax::{TypeName, TypeVarName};
 use crate::type_expr::TypeExpr;
 use lambda::Expr;
 use lambda::LocalName;
-use std::rc::Rc;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 pub enum Error {
     NotAFunction(MetaVarTypeExpr),
@@ -31,6 +31,7 @@ pub enum InternalError {
     VariableNotFound(LocalName),
     NoReplacementForTypeVariable(TypeVarName),
     AttemptToReresolve,
+    PruneShouldNotReportInferenceVariables,
 }
 
 /* The primary entry point checks a value definition. */
@@ -66,27 +67,19 @@ pub fn check_value_definition(
         }
         None => {
             let local_name = LocalName::from_value_name(value_name);
-            /* We need to create the inference variable to generalize, the variable type to use
-            while checking def_expr, and the want type to use differently depending on whether or
-            not we allow recursion. */
-            let (inference_variable, variable_type, want_type) = if allow_recursion(def_expr) {
+            let inferred_variable_type_expr = if allow_recursion(def_expr) {
                 let inference_variable = ctx.create_inference_variable_type_expr();
-                (
-                    inference_variable.clone(),
+                ctx.with_var_check_expr_type(
+                    local_name,
                     VariableType::Instance(inference_variable.clone()),
-                    WantType::Check(inference_variable),
-                )
+                    inference_variable.clone(),
+                    def_expr,
+                )?;
+                inference_variable
             } else {
-                let inference_id = ctx.create_inference_id();
-                let inference_variable = create_type_expr_for_inference_id(inference_id);
-                (
-                    inference_variable,
-                    VariableType::IllegalRecursion,
-                    WantType::Infer(inference_id),
-                )
+                ctx.with_var_infer_expr_type(local_name, VariableType::IllegalRecursion, def_expr)?
             };
-            ctx.check_with_var_expr(want_type, local_name, variable_type, def_expr)?;
-            Ok(ctx.generalize_type_instance(&inference_variable))
+            Ok(ctx.generalize_type_instance(&inferred_variable_type_expr))
         }
     }
 }
@@ -130,19 +123,22 @@ enum DeclExtension {
 use much the same logic but the inference path potentially exploits the fact
 that we have no type to check against. */
 
-#[derive(Clone)]
 enum WantType {
-    Infer(InferenceId),
+    Infer(UnresolvedInference),
     Check(MetaVarTypeExpr),
 }
 
-/* Convert a WantType to a MetaVarTypeExpr */
+/* Convert a want type info a type expression we could later check against.
+This consumes the want type because we may need to consume an unresolved
+inference. */
 
 impl WantType {
     fn to_type_expr(self) -> MetaVarTypeExpr {
         match self {
-            WantType::Infer(inference_id) => create_type_expr_for_inference_id(inference_id),
-            WantType::Check(want_type_expr) => want_type_expr,
+            WantType::Infer(unresolved_inference) => {
+                unresolved_inference.to_inference_variable_type_expr()
+            }
+            WantType::Check(type_expr) => type_expr,
         }
     }
 }
@@ -233,7 +229,25 @@ scope stack at which they are created so that we can detect skolem escapes.  */
 struct SkolemConst {
     level: ScopeLevel,
     id: u32,
-    type_var_name: TypeVarName
+    type_var_name: TypeVarName,
+}
+
+/* When we get the status for an inference variable, it can either be an unresolved inference id
+or a resolved type. */
+
+struct UnresolvedInference(InferenceId);
+
+impl UnresolvedInference {
+    /* Consume the unresolved inference and turn it into a type expression to
+    be resolved later. */
+    fn to_inference_variable_type_expr(self) -> MetaVarTypeExpr {
+        MetaVarTypeExpr::ext(MetaVar::Inference(self.0))
+    }
+}
+
+enum PrunedTypeExpr<'a> {
+    Unresolved(UnresolvedInference),
+    Resolved(&'a MetaVarTypeExpr),
 }
 
 struct Context {
@@ -273,11 +287,11 @@ impl Context {
     know what the actual type expr type is because we do not know whether type variables
     are allowed. */
 
-    fn create_skolem(&mut self, type_var_name: TypeVarName ) -> MetaVar {
+    fn create_skolem(&mut self, type_var_name: TypeVarName) -> MetaVar {
         let sk = MetaVar::Skolem(SkolemConst {
             level: self.skolem_level,
             id: self.next_skolem_id,
-            type_var_name
+            type_var_name,
         });
         self.next_skolem_id += 1;
         sk
@@ -300,12 +314,9 @@ impl Context {
     variables for any unresolved inference variables since these can apparently be
     instantiates with any typ4. */
 
-    fn generalize_type_instance(
-        &mut self,
-        instance_type: &MetaVarTypeExpr,
-    ) -> lambda::TypeDecl {
+    fn generalize_type_instance(&mut self, instance_type: &MetaVarTypeExpr) -> lambda::TypeDecl {
         let pruned = self.prune_resolved_inferences(instance_type);
-        let mut synthetic_variables : HashMap<InferenceId, lambda::TypeDeclExpr > = HashMap::new();
+        let mut synthetic_variables: HashMap<InferenceId, lambda::TypeDeclExpr> = HashMap::new();
         let mut synthetic_counter = 0;
         let type_decl_expr = pruned.bind(&mut |mv| match mv {
             MetaVar::Inference(inference_id) => {
@@ -313,18 +324,21 @@ impl Context {
                     existing_synthetic.clone()
                 } else {
                     synthetic_counter = synthetic_counter + 1;
-                    let synthetic_name = TypeVarName::new(&format!("_{}", synthetic_counter ));
+                    let synthetic_name = TypeVarName::new(&format!("_{}", synthetic_counter));
                     let decl_expr = lambda::TypeDeclExpr::type_var(synthetic_name);
-                    synthetic_variables.insert(inference_id.clone(),decl_expr.clone());
+                    synthetic_variables.insert(inference_id.clone(), decl_expr.clone());
                     decl_expr
                 }
             }
-            MetaVar::Skolem(SkolemConst{ id, type_var_name, .. }) => {
-                let sk_type_var_name = TypeVarName::new(&format!("sk_{}_{}", id, type_var_name.get_text()));
+            MetaVar::Skolem(SkolemConst {
+                id, type_var_name, ..
+            }) => {
+                let sk_type_var_name =
+                    TypeVarName::new(&format!("sk_{}_{}", id, type_var_name.get_text()));
                 lambda::TypeDeclExpr::type_var(sk_type_var_name)
             }
         });
-        lambda::TypeDecl{ type_decl_expr }
+        lambda::TypeDecl { type_decl_expr }
     }
 
     /* We can convert a global lambda::TypeDecl by just bringing the type variables over. */
@@ -455,10 +469,13 @@ impl Context {
     }
 
     fn infer_expr_type(&mut self, expr: &Expr) -> Result<MetaVarTypeExpr, Error> {
-        let inference_id = self.create_inference_id();
-        self.check_expr(WantType::Infer(inference_id), expr)?;
-        let pruned = self.prune(create_type_expr_for_inference_id(inference_id));
-        Ok(pruned)
+        self.with_unresolved_inference(|inner_ctx, unresolved_inference| {
+            inner_ctx.check_expr(WantType::Infer(unresolved_inference), expr)
+        })
+    }
+
+    fn check_expr_type(&mut self, expr_type: MetaVarTypeExpr, expr: &Expr) -> Result<(), Error> {
+        self.check_expr(WantType::Check(expr_type), expr)
     }
 
     fn check_expr(&mut self, want_type: WantType, expr: &Expr) -> Result<(), Error> {
@@ -481,16 +498,15 @@ impl Context {
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
                 let result_type_expr = want_type.to_type_expr();
-                let check_result_type_expr = WantType::Check(result_type_expr);
-                self.check_expr(check_result_type_expr.clone(), &if_expr.consequent_expr)?;
-                self.check_expr(check_result_type_expr, &if_expr.alternative_expr)
+                self.check_expr_type(result_type_expr.clone(), &if_expr.consequent_expr)?;
+                self.check_expr_type(result_type_expr, &if_expr.alternative_expr)
             }
             E::Apply(apply_expr) => {
                 let param_type_expr = self.create_inference_variable_type_expr();
                 let result_type_expr = want_type.to_type_expr();
                 let fn_type_expr = TypeExpr::func(param_type_expr.clone(), result_type_expr);
-                self.check_expr(WantType::Check(fn_type_expr), &apply_expr.fn_expr)?;
-                self.check_expr(WantType::Check(param_type_expr), &apply_expr.arg_expr)
+                self.check_expr_type(fn_type_expr, &apply_expr.fn_expr)?;
+                self.check_expr_type(param_type_expr, &apply_expr.arg_expr)
             }
             E::Lambda(lambda_expr) => {
                 self.check_lambda(want_type, &lambda_expr.param_name, &lambda_expr.body_expr)
@@ -507,18 +523,18 @@ impl Context {
 
     fn check_tuple(&mut self, want_type: WantType, element_exprs: &[Expr]) -> Result<(), Error> {
         match want_type {
-            WantType::Infer(inference_id) => {
+            WantType::Infer(unresolved_inference) => {
                 let inferred_element_type_exprs = element_exprs
                     .iter()
                     .map(|element_expr| self.infer_expr_type(element_expr))
                     .collect::<Result<Vec<MetaVarTypeExpr>, Error>>()?;
                 self.resolve_inference_variable(
-                    inference_id,
-                    MetaVarTypeExpr::Tuple(inferred_element_type_exprs.into()),
+                    unresolved_inference,
+                    &MetaVarTypeExpr::Tuple(inferred_element_type_exprs.into()),
                 )
             }
             WantType::Check(want_type_expr) => {
-                let element_type_exprs = self.split_tuple(element_exprs.len(), want_type_expr)?;
+                let element_type_exprs = self.split_tuple(element_exprs.len(), &want_type_expr)?;
                 // Check each element. split_tuple should have ensured that the counts match.
                 assert!(element_exprs.len() == element_type_exprs.len());
                 for (expr, type_expr) in element_exprs.iter().zip(element_type_exprs.iter()) {
@@ -538,26 +554,27 @@ impl Context {
         body_expr: &Expr,
     ) -> Result<(), Error> {
         match want_type {
-            WantType::Infer(inference_id) => {
+            WantType::Infer(unresolved_inference) => {
                 // We create the param and result types and then use inference to fill them in.
                 let param_type_expr = self.create_inference_variable_type_expr();
-                let result_type_expr = self.with_var(
+                let result_type_expr = self.with_var_infer_expr_type(
                     param_name.clone(),
                     VariableType::Instance(param_type_expr.clone()),
-                    |ctx| ctx.infer_expr_type(body_expr),
+                    body_expr,
                 )?;
                 self.resolve_inference_variable(
-                    inference_id,
-                    TypeExpr::func(param_type_expr, result_type_expr),
+                    unresolved_inference,
+                    &TypeExpr::func(param_type_expr, result_type_expr),
                 )
             }
             WantType::Check(want_type_expr) => {
                 // We split the want type as a function and then check its logic.
-                let (param_type_expr, result_type_expr) = self.split_function(want_type_expr)?;
-                self.with_var(
+                let (param_type_expr, result_type_expr) = self.split_function(&want_type_expr)?;
+                self.with_var_check_expr_type(
                     param_name.clone(),
                     VariableType::Instance(param_type_expr),
-                    |ctx| ctx.check_expr(WantType::Check(result_type_expr), body_expr),
+                    result_type_expr,
+                    body_expr,
                 )
             }
         }
@@ -579,14 +596,14 @@ impl Context {
                     WantType::Infer(_) => {
                         // When inferring, we flow def to body.
                         self.check_declared_var(var_name.clone(), var_decl_type_expr, def_expr)?;
-                        self.check_with_var_expr(want_type, var_name, body_var_type, body_expr)
+                        self.with_var_check_expr(var_name, body_var_type, want_type, body_expr)
                     }
                     WantType::Check(_) => {
                         // When checking we check the body before the def to make best use of the want_type.
-                        self.check_with_var_expr(
-                            want_type,
+                        self.with_var_check_expr(
                             var_name.clone(),
                             body_var_type,
+                            want_type,
                             body_expr,
                         )?;
                         self.check_declared_var(var_name, var_decl_type_expr, def_expr)
@@ -594,39 +611,55 @@ impl Context {
                 }
             }
             None => {
-                let var_inference_id = self.create_inference_id();
-                let var_type_expr = create_type_expr_for_inference_id(var_inference_id);
-                let body_var_type = VariableType::Instance(var_type_expr.clone());
-                let def_var_type = if allow_recursion(def_expr) {
-                    body_var_type.clone()
-                } else {
-                    VariableType::IllegalRecursion
-                };
                 match want_type {
                     WantType::Infer(_) => {
-                        // Inferencing both sides, so infer the def side first.
-                        self.check_with_var_expr(
-                            WantType::Infer(var_inference_id),
-                            var_name.clone(),
-                            def_var_type,
-                            def_expr,
-                        )?;
-                        self.check_with_var_expr(want_type, var_name, body_var_type, body_expr)
+                        // Inferring both sides, so we proceed definition to body.
+                        if allow_recursion(def_expr) {
+                            // Recursive, so we need to create a variable type to share on both branches.
+                            let var_type_expr = self.create_inference_variable_type_expr();
+                            let var_type = VariableType::Instance(var_type_expr.clone());
+                            self.with_var_check_expr_type(
+                                var_name.clone(),
+                                var_type.clone(),
+                                var_type_expr.clone(),
+                                def_expr,
+                            )?;
+                            self.with_var_check_expr(var_name, var_type, want_type, body_expr)
+                        } else {
+                            // Non-recursive, so we infer the type from the definition and pass it to the body side.
+                            let var_type_expr = self.with_var_infer_expr_type(
+                                var_name.clone(),
+                                VariableType::IllegalRecursion,
+                                def_expr,
+                            )?;
+                            self.with_var_check_expr(
+                                var_name,
+                                VariableType::Instance(var_type_expr),
+                                want_type,
+                                body_expr,
+                            )
+                        }
                     }
                     WantType::Check(_) => {
-                        // Inferfencing the definition but we have a specific type we are checking
-                        // for the body so we process that first and let that push information
-                        // back into the definition check.
-                        self.check_with_var_expr(
-                            want_type,
+                        // We are going to check the body which creates information that will flow back to
+                        // the definition via the variable type.
+                        let var_type_expr = self.create_inference_variable_type_expr();
+                        let body_var_type = VariableType::Instance(var_type_expr.clone());
+                        let def_var_type = if allow_recursion(def_expr) {
+                            body_var_type.clone()
+                        } else {
+                            VariableType::IllegalRecursion
+                        };
+                        self.with_var_check_expr(
                             var_name.clone(),
                             body_var_type,
+                            want_type,
                             body_expr,
                         )?;
-                        self.check_with_var_expr(
-                            WantType::Check(var_type_expr),
+                        self.with_var_check_expr_type(
                             var_name,
                             def_var_type,
+                            var_type_expr,
                             def_expr,
                         )
                     }
@@ -635,16 +668,37 @@ impl Context {
         }
     }
 
-    fn check_with_var_expr(
+    fn with_var_check_expr(
         &mut self,
-        want_type: WantType,
         var_name: LocalName,
         var_type: VariableType,
+        want_type: WantType,
         expr: &Expr,
     ) -> Result<(), Error> {
         self.with_var(var_name, var_type, |inner_ctx| {
             inner_ctx.check_expr(want_type, expr)
         })
+    }
+
+    fn with_var_infer_expr_type(
+        &mut self,
+        var_name: LocalName,
+        var_type: VariableType,
+        expr: &Expr,
+    ) -> Result<MetaVarTypeExpr, Error> {
+        self.with_var(var_name, var_type, |inner_ctx| {
+            inner_ctx.infer_expr_type(expr)
+        })
+    }
+
+    fn with_var_check_expr_type(
+        &mut self,
+        var_name: LocalName,
+        var_type: VariableType,
+        expr_type: MetaVarTypeExpr,
+        expr: &Expr,
+    ) -> Result<(), Error> {
+        self.with_var_check_expr(var_name, var_type, WantType::Check(expr_type), expr)
     }
 
     fn check_declared_var(
@@ -679,7 +733,7 @@ impl Context {
     ) -> Result<(), Error> {
         match want_type {
             WantType::Infer(inference_id) => {
-                self.resolve_inference_variable(inference_id, have_type_expr)
+                self.resolve_inference_variable(inference_id, &have_type_expr)
             }
             WantType::Check(want_type_expr) => {
                 // Without higher-rank types, this just becomes unify
@@ -693,8 +747,6 @@ impl Context {
         type_expr_a: MetaVarTypeExpr,
         type_expr_b: MetaVarTypeExpr,
     ) -> Result<(), Error> {
-        let pruned_a = self.prune(type_expr_a);
-        let pruned_b = self.prune(type_expr_b);
         Err(Error::Internal(InternalError::NotYetImplemented))
     }
 
@@ -723,6 +775,24 @@ impl Context {
         InferenceId { id: inference_id }
     }
 
+    fn create_unresolved_inference(&mut self) -> UnresolvedInference {
+        let inference_id = self.create_inference_id();
+        UnresolvedInference(inference_id)
+    }
+
+    fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<MetaVarTypeExpr, Error>
+    where
+        F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), Error>,
+    {
+        let inference_id = self.create_inference_id();
+        inner(self, UnresolvedInference(inference_id))?;
+        // Do a little pruning in case this inference existed only to be resolved.
+        match self.inferences[inference_id.id].opt_resolution.clone() {
+            Some(resolution) => Ok(resolution),
+            None => Ok(MetaVarTypeExpr::ext(MetaVar::Inference(inference_id))),
+        }
+    }
+
     fn create_inference_metavar(&mut self) -> MetaVar {
         let inference_id = self.create_inference_id();
         MetaVar::Inference(inference_id)
@@ -733,92 +803,104 @@ impl Context {
         create_type_expr_for_inference_id(inference_id)
     }
 
-    /* Resolve an inference variable by updating its entry in the inferences table. */
+    /* Resolve an inference variable by updating its entry in the inferences table. Note that
+    this eats the unresolved inference thereby ensuring that we only do it once. */
 
     fn resolve_inference_variable(
         &mut self,
-        inference_id: InferenceId,
-        resolution: MetaVarTypeExpr,
+        unresolved_inference: UnresolvedInference,
+        resolution: &MetaVarTypeExpr,
     ) -> Result<(), Error> {
-        self.check_non_resolved(inference_id)?;
-        self.check_acyclic(inference_id, &resolution)?;
-        self.check_for_skolem_escape(
-            self.inferences[inference_id.id].reachable_from_level,
-            &resolution,
-        )?;
-        // We know that the resolution cannot contain any inference variables only
-        // reachable from scope levels inside the current scope level. (See notes
-        // above.) Hence, we only need to update levels if we the level we would
-        // be propagating comes from outside the current scope level.
+        self.with_pruned_type_expr(resolution, |inner_ctx: &mut Self, pruned_type_expr| {
+            match pruned_type_expr {
+                PrunedTypeExpr::Unresolved(unresolved_resolution_inference) => inner_ctx
+                    .do_resolve_inference_with_inference(
+                        unresolved_inference,
+                        unresolved_resolution_inference,
+                    ),
+                PrunedTypeExpr::Resolved(pruned_resolution) => inner_ctx
+                    .do_resolve_inference_with_pruned_type_expr(
+                        unresolved_inference,
+                        pruned_resolution.clone(),
+                    ),
+            }
+        })
+    }
+
+    fn do_resolve_inference_with_pruned_type_expr(
+        &mut self,
+        unresolved_inference: UnresolvedInference,
+        pruned_resolution: MetaVarTypeExpr,
+    ) -> Result<(), Error> {
+        // Grab the inference variable level
+
         let inference_variable_reachable_from_level =
-            self.inferences[inference_id.id].reachable_from_level;
-        if inference_variable_reachable_from_level < self.skolem_level {
-            self.mark_reachable_from_level(inference_variable_reachable_from_level, &resolution);
-        }
-        // This should not have changed while doing the work above but we have left things editable, so
-        // we double-check.
-        self.check_non_resolved(inference_id)?;
-        self.inferences[inference_id.id].opt_resolution = Some(resolution);
-        Ok(())
-    }
+            self.inferences[unresolved_inference.0.id].reachable_from_level;
 
-    fn check_non_resolved(&self, inference_id: InferenceId) -> Result<(), Error> {
-        if self.inferences[inference_id.id].opt_resolution.is_some() {
-            Err(Error::Internal(InternalError::AttemptToReresolve))
-        } else {
-            Ok(())
-        }
-    }
+        // Check that the resolition is acyclic and we don't have a skolem escape problem.
 
-    /* We are about to resolve an inference variable with a type expression. We need to ensure that this
-    does not create a cyclic type expression. */
-
-    fn check_acyclic(
-        &self,
-        target_id: InferenceId,
-        type_expr: &MetaVarTypeExpr,
-    ) -> Result<(), Error> {
-        // We need target_id to be non-resolved because otherwise the pruned iterator will forward
-        // to its resolution.
-        self.check_non_resolved(target_id)?;
-        self.pruned_iter_type_expr(type_expr)
-            .try_for_each(|mv| match mv {
+        self.pruned_iter_type_expr(&pruned_resolution)
+            .try_for_each(|mv: &MetaVar| match mv {
                 MetaVar::Inference(inference_id) => {
-                    if *inference_id == target_id {
+                    if *inference_id == unresolved_inference.0 {
                         Err(Error::Unification(UnificationError::CircularTypeResolution))
                     } else {
                         Ok(())
                     }
                 }
-                _ => Ok(()),
-            })
-    }
-
-    /* We are attempting to resolve an inference variable with a type expression. We need to ensure that
-    doing so does not make any skolem constants visible at scope levels less than the the level for the skolem
-    constant.  */
-
-    fn check_for_skolem_escape(
-        &self,
-        reachable_from_level: ScopeLevel,
-        type_expr: &MetaVarTypeExpr,
-    ) -> Result<(), Error> {
-        self.pruned_iter_type_expr(type_expr)
-            .try_for_each(|mv| match mv {
                 MetaVar::Skolem(SkolemConst { level, .. }) => {
-                    if reachable_from_level < *level {
+                    if inference_variable_reachable_from_level < *level {
                         Err(Error::Unification(UnificationError::SkolemEscape))
                     } else {
                         Ok(())
                     }
                 }
-                _ => Ok(()),
-            })
+            });
+
+        // We know that the resolution cannot contain any inference variables only
+        // reachable from scope levels inside the current scope level. (See notes
+        // above.) Hence, we only need to update levels if we the level we would
+        // be propagating comes from outside the current scope level.
+
+        if inference_variable_reachable_from_level < self.skolem_level {
+            self.mark_reachable_from_level(
+                inference_variable_reachable_from_level,
+                &pruned_resolution,
+            );
+        }
+
+        self.inferences[unresolved_inference.0.id].opt_resolution = Some(pruned_resolution);
+
+        Ok(())
+    }
+
+    fn do_resolve_inference_with_inference(
+        &mut self,
+        inference_a: UnresolvedInference,
+        inference_b: UnresolvedInference,
+    ) -> Result<(), Error> {
+        if inference_a.0 == inference_b.0 {
+            Ok(())
+        } else {
+            let a_reachable_from_level = self.inferences[inference_a.0.id].reachable_from_level;
+            let b_reachable_from_level = self.inferences[inference_b.0.id].reachable_from_level;
+            // Resolve the inference reachable from an inner scope with the inference reachable
+            // from an outer scope so that we will not need to do any updating on reachability.
+            if a_reachable_from_level < b_reachable_from_level {
+                self.inferences[inference_b.0.id].opt_resolution =
+                    Some(MetaVarTypeExpr::Ext(MetaVar::Inference(inference_a.0)))
+            } else {
+                self.inferences[inference_a.0.id].opt_resolution =
+                    Some(MetaVarTypeExpr::Ext(MetaVar::Inference(inference_b.0)))
+            }
+            Ok(())
+        }
     }
 
     /* We are about to resolve an inference variable with a type expression. That will make
     all of the inference variables with the type expression reachable fron the same scope
-    level as the variable we are resolving. */
+    level as the variable we are resolving with the net effect of lowering the reachable_from_level
+    value. */
 
     fn mark_reachable_from_level(&mut self, level: ScopeLevel, type_expr: &MetaVarTypeExpr) {
         for mv in type_expr.iter() {
@@ -838,18 +920,31 @@ impl Context {
         }
     }
 
-    /* Chase down through resolved types. A more sophisticated version
-    could update the path or at least a cached path so that we could
-    move faster in the future. FIXME */
+    /* Trace through an inference links until we either end up at a resolution that isn't just an
+    inference variable or we end up at an unresolved inference variable. Then call the inner function
+    to work with that result. Beware of what one passes out through the result path. Just to keep
+    it from transmitting unresolved inferences, we insist that it support cloning. */
 
-    fn prune(&mut self, t: MetaVarTypeExpr) -> MetaVarTypeExpr {
-        if let TypeExpr::Ext(MetaVar::Inference(inference_id)) = &t {
-            match &self.inferences[inference_id.id].opt_resolution {
-                Some(res) => self.prune(res.clone()),
-                None => t,
+    fn with_pruned_type_expr<X: Clone, F>(
+        &mut self,
+        type_expr: &MetaVarTypeExpr,
+        inner: F,
+    ) -> Result<X, Error>
+    where
+        F: FnOnce(&mut Self, PrunedTypeExpr) -> Result<X, Error>,
+    {
+        match type_expr {
+            TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
+                let opt_resolution = self.inferences[inference_id.id].opt_resolution.clone();
+                match opt_resolution {
+                    Some(resolution) => self.with_pruned_type_expr(&resolution, inner),
+                    None => inner(
+                        self,
+                        PrunedTypeExpr::Unresolved(UnresolvedInference(inference_id.clone())),
+                    ),
+                }
             }
-        } else {
-            t
+            _ => inner(self, PrunedTypeExpr::Resolved(type_expr)),
         }
     }
 
@@ -858,11 +953,13 @@ impl Context {
 
     fn prune_resolved_inferences(&mut self, type_expr: &MetaVarTypeExpr) -> MetaVarTypeExpr {
         type_expr.bind(&mut |mv| match mv {
-            MetaVar::Inference(inference_id) => match self.inferences[inference_id.id].opt_resolution.clone() {
-                Some(resolution) => self.prune(resolution),
-                None => TypeExpr::ext(mv.clone())
+            MetaVar::Inference(inference_id) => {
+                match self.inferences[inference_id.id].opt_resolution.clone() {
+                    Some(resolution) => self.prune_resolved_inferences(&resolution),
+                    None => TypeExpr::ext(mv.clone()),
+                }
             }
-            MetaVar::Skolem(_) => TypeExpr::ext(mv.clone())
+            MetaVar::Skolem(_) => TypeExpr::ext(mv.clone()),
         })
     }
 
@@ -881,69 +978,93 @@ impl Context {
     then we generate an error. */
     fn split_function(
         &mut self,
-        fn_type_expr: MetaVarTypeExpr,
+        fn_type_expr: &MetaVarTypeExpr,
     ) -> Result<(MetaVarTypeExpr, MetaVarTypeExpr), Error> {
-        let pruned = self.prune(fn_type_expr);
-        match pruned {
-            // If we have a function, we can just split it.
-            TypeExpr::Func(ft) => Ok((ft.param.clone(), ft.result.clone())),
-            // If we have an inference variable, it must be unresolved and we
-            // build a resolution.
-            TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
-                let param_type_expr = self.create_inference_variable_type_expr();
-                let result_type_expr = self.create_inference_variable_type_expr();
-                let func_type_expr =
-                    TypeExpr::func(param_type_expr.clone(), result_type_expr.clone());
-                self.resolve_inference_variable(inference_id, func_type_expr)?;
-                Ok((param_type_expr, result_type_expr))
+        self.with_pruned_type_expr(fn_type_expr, |inner_ctx, pruned_type_expr| {
+            // If unresolved, we can just build the structure.
+            match pruned_type_expr {
+                PrunedTypeExpr::Unresolved(unresolved_inference) => {
+                    let param_type_expr = inner_ctx.create_inference_variable_type_expr();
+                    let result_type_expr = inner_ctx.create_inference_variable_type_expr();
+                    let func_type_expr =
+                        TypeExpr::func(param_type_expr.clone(), result_type_expr.clone());
+                    inner_ctx.resolve_inference_variable(unresolved_inference, &func_type_expr)?;
+                    Ok((param_type_expr, result_type_expr))
+                }
+                PrunedTypeExpr::Resolved(resolved_type_expr) => {
+                    match resolved_type_expr {
+                        // If we have a function, we can just split it.
+                        TypeExpr::Func(ft) => Ok((ft.param.clone(), ft.result.clone())),
+                        // If known to not be a function, then report as such.
+                        TypeExpr::Named(_)
+                        | TypeExpr::Apply(_)
+                        | TypeExpr::Unit
+                        | TypeExpr::Tuple(_)
+                        | TypeExpr::Ext(MetaVar::Skolem(_)) => {
+                            Err(Error::NotAFunction(resolved_type_expr.clone()))
+                        }
+                        // PrunedTypeExpr should not return an inference variable. Ideally, we would
+                        // strip that out in the type result for the prune logic but that would
+                        // require excessive conversions.
+                        TypeExpr::Ext(MetaVar::Inference(_)) => Err(Error::Internal(
+                            InternalError::PruneShouldNotReportInferenceVariables,
+                        )),
+                    }
+                }
             }
-            // Otherwise, the type is not a function and never will be.
-            TypeExpr::Named(_)
-            | TypeExpr::Apply(_)
-            | TypeExpr::Unit
-            | TypeExpr::Tuple(_)
-            | TypeExpr::Ext(MetaVar::Skolem(_)) => Err(Error::NotAFunction(pruned)),
-        }
+        })
     }
 
     fn split_tuple(
         &mut self,
         tuple_size: usize,
-        tuple_type_expr: MetaVarTypeExpr,
+        tuple_type_expr: &MetaVarTypeExpr,
     ) -> Result<Rc<[MetaVarTypeExpr]>, Error> {
-        let pruned = self.prune(tuple_type_expr);
-        match pruned {
-            // If we have a tuple, then it either has the right number of elements and we
-            // can run with it or it does not and we trigger an error.
-            TypeExpr::Tuple(elements) => {
-                if elements.len() == tuple_size {
-                    Ok(elements)
-                } else {
-                    Err(Error::TupleSizeMismatch {
-                        want: tuple_size,
-                        have: elements.len(),
-                    })
+        self.with_pruned_type_expr(tuple_type_expr, |inner_ctx, pruned_type_expr| {
+            match pruned_type_expr {
+                // If unresolved, we can just build the structure.
+                PrunedTypeExpr::Unresolved(unresolved_inference) => {
+                    let elements =
+                        std::iter::repeat_with(|| inner_ctx.create_inference_variable_type_expr())
+                            .take(tuple_size)
+                            .collect::<Vec<MetaVarTypeExpr>>();
+                    let elements_rc: Rc<[MetaVarTypeExpr]> = Rc::from(elements);
+                    let new_tuple_type = TypeExpr::tuple_from_rc(elements_rc.clone());
+                    inner_ctx.resolve_inference_variable(unresolved_inference, &new_tuple_type)?;
+                    Ok(elements_rc)
+                }
+                PrunedTypeExpr::Resolved(resolved_type_expr) => {
+                    match resolved_type_expr {
+                        // If we have a tuple, then it either has the right number of elements and we
+                        // can run with it or it does not and we trigger an error.
+                        TypeExpr::Tuple(elements) => {
+                            if elements.len() == tuple_size {
+                                Ok(elements.clone())
+                            } else {
+                                Err(Error::TupleSizeMismatch {
+                                    want: tuple_size,
+                                    have: elements.len(),
+                                })
+                            }
+                        }
+                        // If we get an inference variable, that would represent a bug in
+                        // the pruning logic.
+                        TypeExpr::Ext(MetaVar::Inference(_)) => Err(Error::Internal(
+                            InternalError::PruneShouldNotReportInferenceVariables,
+                        )),
+
+                        // Anything else is not a tuple and never will be.
+                        TypeExpr::Named(_)
+                        | TypeExpr::Apply(_)
+                        | TypeExpr::Unit
+                        | TypeExpr::Func(_)
+                        | TypeExpr::Ext(MetaVar::Skolem(_)) => {
+                            Err(Error::NotATuple(resolved_type_expr.clone()))
+                        }
+                    }
                 }
             }
-            // If we prune down to an instance, then it must be unresolved and we will resolve
-            // it to a tuple built with fresh inference variables.
-            TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
-                let elements =
-                    std::iter::repeat_with(|| self.create_inference_variable_type_expr())
-                        .take(tuple_size)
-                        .collect::<Vec<MetaVarTypeExpr>>();
-                let elements_rc: Rc<[MetaVarTypeExpr]> = Rc::from(elements);
-                let new_tuple_type = TypeExpr::tuple_from_rc(elements_rc.clone());
-                self.resolve_inference_variable(inference_id, new_tuple_type)?;
-                Ok(elements_rc)
-            }
-            // Anything else is not a tuple and never will be.
-            TypeExpr::Named(_)
-            | TypeExpr::Apply(_)
-            | TypeExpr::Unit
-            | TypeExpr::Func(_)
-            | TypeExpr::Ext(MetaVar::Skolem(_)) => Err(Error::NotATuple(pruned)),
-        }
+        })
     }
 }
 

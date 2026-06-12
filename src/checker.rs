@@ -925,6 +925,9 @@ impl Context {
     to work with that result. Beware of what one passes out through the result path. Just to keep
     it from transmitting unresolved inferences, we insist that it support cloning. */
 
+    // FIXME: This creates risks that we will create an extra path to resolving a variable
+    // that is already resolved. 
+
     fn with_pruned_type_expr<X: Clone, F>(
         &mut self,
         type_expr: &MetaVarTypeExpr,

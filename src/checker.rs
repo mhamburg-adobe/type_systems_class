@@ -605,25 +605,17 @@ impl Context {
         have_type_expr: MetaVarTypeExpr,
     ) -> Result<(), Error> {
         match want_type {
-            WantType::Infer(inference_id) => {
-                self.resolve_inference_variable(inference_id, have_type_expr)
+            WantType::Infer(unresolved_inference) => {
+                self.resolve_inference_variable(unresolved_inference, have_type_expr)
             }
             WantType::Check(want_type_expr) => {
                 // Without higher-rank types, this just becomes unify
-                self.unify_types(want_type_expr, have_type_expr)
+                self.unification
+                    .get_mut()
+                    .unify(&want_type_expr, &have_type_expr)
+                    .map_err(Error::Unification)
             }
         }
-    }
-
-    fn unify_types(
-        &mut self,
-        type_expr_a: MetaVarTypeExpr,
-        type_expr_b: MetaVarTypeExpr,
-    ) -> Result<(), Error> {
-        self.unification
-            .get_mut()
-            .unify(&type_expr_a, &type_expr_b)
-            .map_err(Error::Unification)
     }
 
     fn with_var<F, X>(

@@ -3,23 +3,15 @@
 use crate::lambda;
 use crate::syntax::{TypeName, TypeVarName};
 use crate::type_expr::TypeExpr;
+use crate::unification;
 use lambda::Expr;
 use lambda::LocalName;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 pub enum Error {
-    NotAFunction(MetaVarTypeExpr),
-    NotATuple(MetaVarTypeExpr),
-    TupleSizeMismatch { want: usize, have: usize },
     IllegalRecursion(LocalName),
     Internal(InternalError),
-    Unification(UnificationError),
-}
-
-pub enum UnificationError {
-    CircularTypeResolution,
-    SkolemEscape,
+    Unification(unification::Error),
 }
 
 /* The following errors should not happen and should in theory be eligible for
@@ -79,28 +71,20 @@ pub fn check_value_definition(
             } else {
                 ctx.with_var_infer_expr_type(local_name, VariableType::IllegalRecursion, def_expr)?
             };
-            Ok(ctx.generalize_type_instance(&inferred_variable_type_expr))
+            Ok(ctx
+                .unification
+                .get_mut()
+                .generalize_type_instance(&inferred_variable_type_expr))
         }
     }
 }
 
-/* When we are reasoning about types, we use type instance expressions. These
-have no free type variables. They do have instances to be solved for and
-skolem constants representing specific but unknown types. */
+/* When we are reasoning about types, we use type expressions extended
+with inference variables and skolem constants. Inference variables
+represent types to be solved for. Skolem constants represent specific
+but unknown types. These have no (free) type variables. */
 
-type MetaVarTypeExpr = TypeExpr<MetaVar>;
-
-#[derive(Clone)]
-enum MetaVar {
-    Inference(InferenceId),
-    Skolem(SkolemConst),
-}
-
-impl MetaVarTypeExpr {
-    fn meta_var(mv: MetaVar) -> Self {
-        TypeExpr::ext(mv)
-    }
-}
+use unification::{MetaVar, MetaVarTypeExpr, UnresolvedInference};
 
 /* Declarations can also include type variables to be filled in when
 checking or instantiating the declaration. */
@@ -136,34 +120,11 @@ impl WantType {
     fn to_type_expr(self) -> MetaVarTypeExpr {
         match self {
             WantType::Infer(unresolved_inference) => {
-                unresolved_inference.to_inference_variable_type_expr()
+                unresolved_inference.convert_to_inference_variable_type_expr()
             }
             WantType::Check(type_expr) => type_expr,
         }
     }
-}
-
-/* Inference variables are identified by an index into the inference entry vector in
-the context. */
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct InferenceId {
-    id: usize,
-}
-
-impl std::hash::Hash for InferenceId {
-    fn hash<H>(&self, state: &mut H)
-    where
-        H: std::hash::Hasher,
-    {
-        self.id.hash(state)
-    }
-}
-
-/* Turn an inference id into a MetaVarTypeExpr. */
-
-fn create_type_expr_for_inference_id(inference_id: InferenceId) -> MetaVarTypeExpr {
-    MetaVarTypeExpr::ext(MetaVar::Inference(inference_id))
 }
 
 /* We need booleans when checking if/then/else expressions. */
@@ -183,89 +144,40 @@ enum VariableType {
     IllegalRecursion,
 }
 
-/* We track scope levels when reasoning. This is primarily used to detect skolem
-escape. It could be used to do generalization at let statements. For inference
-variables, we want to know what scope level they are reachable from. When a
-variables is no longer reachable from the current scope or higher (i.e., lower level
-number), then we know that there is no way to update it. Note that whole we
-start out identifying reachability with the current level when creating variables,
-as soon as we resolve a variable X any variables in its resolution are reachable
-from X and hence reachable from the same level as X (or higher if it was already
-reachable from higher). Skolem constants are only meaningful within the scope
-where they were created and any scopes nested within that scope. To detect cases
-where this would fail, skolem constants are tagged with the scope level at which they
-were created and we need to make sure that they do not become reachable via inference
-variables from an outer scope.
+/*
+    UnsafeCell and Related Code
 
-One consequence of this logic is that any inference variables that remain reachable
-will have a reachable_from_level values that are less than or equal to the current
-scope level.
+    We want to put a unification context inside the checker context. In fact, at one time, they
+    were one and the same but that intermixed a lot of other code. Keeping them separate allows
+    the unification logic and related type structures to be kept to a much smaller, cleaner
+    piece of code.
 
-This is also why we hide the inference variable used on the infer path within the
-infer logic. This keeps the variable from escaping the inference except through
-being used to resolve a variable in an outer scope which will result in its
-reachable_from_level value being adjusted.
+    The problem is that we have scoped operations like increasing the scope depth in the unification
+    context. The cleanest way to manage that logic is to pass a closure to be executed between
+    the setup and teardown logic. In fact, you can see this happening in unification::Context::with_nested_scope
+    and unification::Context::with_unresolved_inference. But then we want to execute logic that
+    references the entire mutable checker context and not just the unification context. At this,
+    the borrow checker throws a hissy fit.
 
+    The solution is to use a little bit of unsafe code. UnsafeCell sets the unification context
+    embedding for use in this way and when we do use it, we bypass the borrow checker when we
+    pass down to the scope logic for the unification context. This works because we the callback
+    is giving us back the mutable unification context thereby essentially making the entire
+    checker context available while we are executing the actual callback.
 */
 
-type ScopeLevel = u32;
-
-/* Skolems get assigned ids */
-
-type SkolemId = u32;
-
-/* Inference variables lead to inference entries which track the resolution if any
-as well as the level from which they can be reached. */
-
-struct InferenceEntry {
-    reachable_from_level: ScopeLevel,
-    opt_resolution: Option<MetaVarTypeExpr>,
-}
-
-/* Skolem constants are made unique by an id counter. We also track the level in the skolem
-scope stack at which they are created so that we can detect skolem escapes.  */
-
-#[derive(Clone)]
-struct SkolemConst {
-    level: ScopeLevel,
-    id: u32,
-    type_var_name: TypeVarName,
-}
-
-/* When we get the status for an inference variable, it can either be an unresolved inference id
-or a resolved type. */
-
-struct UnresolvedInference(InferenceId);
-
-impl UnresolvedInference {
-    /* Consume the unresolved inference and turn it into a type expression to
-    be resolved later. */
-    fn to_inference_variable_type_expr(self) -> MetaVarTypeExpr {
-        MetaVarTypeExpr::ext(MetaVar::Inference(self.0))
-    }
-}
-
-enum PrunedTypeExpr<'a> {
-    Unresolved(UnresolvedInference),
-    Resolved(&'a MetaVarTypeExpr),
-}
-
 struct Context {
+    unification: std::cell::UnsafeCell<unification::Context>,
     vars: Vec<(LocalName, VariableType)>,
     type_vars: Vec<(TypeVarName, MetaVar)>,
-    inferences: Vec<InferenceEntry>,
-    skolem_level: ScopeLevel,
-    next_skolem_id: SkolemId,
 }
 
 impl Context {
     fn new() -> Self {
         Self {
+            unification: unification::Context::new().into(),
             vars: Vec::with_capacity(16),
             type_vars: Vec::with_capacity(16),
-            inferences: Vec::with_capacity(16),
-            skolem_level: 0,
-            next_skolem_id: 0,
         }
     }
 
@@ -281,20 +193,6 @@ impl Context {
             .find(|(name, _)| name == type_var_name)
             .map(|(_, replacement)| replacement)
             .cloned()
-    }
-
-    /* Create a skolem. This wraps the skolem in an InstanceExtension, but we do not
-    know what the actual type expr type is because we do not know whether type variables
-    are allowed. */
-
-    fn create_skolem(&mut self, type_var_name: TypeVarName) -> MetaVar {
-        let sk = MetaVar::Skolem(SkolemConst {
-            level: self.skolem_level,
-            id: self.next_skolem_id,
-            type_var_name,
-        });
-        self.next_skolem_id += 1;
-        sk
     }
 
     /* We can also instantiate type declaration. This will ignore the contents of the type
@@ -313,33 +211,6 @@ impl Context {
     as it assumes all type inference variable binding is complete. It will generate type
     variables for any unresolved inference variables since these can apparently be
     instantiates with any typ4. */
-
-    fn generalize_type_instance(&mut self, instance_type: &MetaVarTypeExpr) -> lambda::TypeDecl {
-        let pruned = self.prune_resolved_inferences(instance_type);
-        let mut synthetic_variables: HashMap<InferenceId, lambda::TypeDeclExpr> = HashMap::new();
-        let mut synthetic_counter = 0;
-        let type_decl_expr = pruned.bind(&mut |mv| match mv {
-            MetaVar::Inference(inference_id) => {
-                if let Some(existing_synthetic) = synthetic_variables.get(inference_id) {
-                    existing_synthetic.clone()
-                } else {
-                    synthetic_counter = synthetic_counter + 1;
-                    let synthetic_name = TypeVarName::new(&format!("_{}", synthetic_counter));
-                    let decl_expr = lambda::TypeDeclExpr::type_var(synthetic_name);
-                    synthetic_variables.insert(inference_id.clone(), decl_expr.clone());
-                    decl_expr
-                }
-            }
-            MetaVar::Skolem(SkolemConst {
-                id, type_var_name, ..
-            }) => {
-                let sk_type_var_name =
-                    TypeVarName::new(&format!("sk_{}_{}", id, type_var_name.get_text()));
-                lambda::TypeDeclExpr::type_var(sk_type_var_name)
-            }
-        });
-        lambda::TypeDecl { type_decl_expr }
-    }
 
     /* We can convert a global lambda::TypeDecl by just bringing the type variables over. */
 
@@ -378,33 +249,35 @@ impl Context {
     {
         // Remember the type vars stack height and skolem scope so we can reset them
         let old_type_vars_height = self.type_vars.len();
-        let old_skolem_level = self.skolem_level;
-        // Increment the skolem scope level.
-        self.skolem_level += 1;
-        // Generate a skolemized version of the declared type expression generating new
-        // skolems for each type variable we encounter, pushing the new skolems onto the
-        // type vars stack, and only generating instances once.
-        let skolemized_type_expr: MetaVarTypeExpr = decl_type_expr.map(&mut |ex| match ex {
-            DeclExtension::MetaVar(mv) => mv.clone(),
-            DeclExtension::TypeVar(type_var_name) => {
-                let option_rep = self.find_type_var_rep(old_type_vars_height, type_var_name);
-                match option_rep {
-                    Some(rep_type_instance) => rep_type_instance.clone(),
-                    None => {
-                        let sk = self.create_skolem(type_var_name.clone());
-                        self.type_vars.push((type_var_name.clone(), sk.clone()));
-                        sk
+        // See notes about unsafe logic and scoped operations
+        let unification_context = unsafe { &mut *self.unification.get() };
+        unification_context.with_nested_scope(|_| {
+            // Generate a skolemized version of the declared type expression generating new
+            // skolems for each type variable we encounter, pushing the new skolems onto the
+            // type vars stack, and only generating instances once.
+            let skolemized_type_expr: MetaVarTypeExpr = decl_type_expr.map(&mut |ex| match ex {
+                DeclExtension::MetaVar(mv) => mv.clone(),
+                DeclExtension::TypeVar(type_var_name) => {
+                    let option_rep = self.find_type_var_rep(old_type_vars_height, type_var_name);
+                    match option_rep {
+                        Some(rep_type_instance) => rep_type_instance.clone(),
+                        None => {
+                            let sk = self
+                                .unification
+                                .get_mut()
+                                .create_skolem(type_var_name.clone());
+                            self.type_vars.push((type_var_name.clone(), sk.clone()));
+                            sk
+                        }
                     }
                 }
-            }
-        });
-        // Run inner.
-        let rx = inner(self, skolemized_type_expr);
-        // Reset the type vars state.
-        self.type_vars.truncate(old_type_vars_height);
-        self.skolem_level = old_skolem_level;
-        // Return the results from inner.
-        rx
+            });
+            // Run inner.
+            let rx = inner(self, skolemized_type_expr);
+            // Reset the type vars state.
+            self.type_vars.truncate(old_type_vars_height);
+            rx
+        })
     }
 
     /* When we reference a variable referenced within a lexical type declaration expression, we
@@ -530,7 +403,7 @@ impl Context {
                     .collect::<Result<Vec<MetaVarTypeExpr>, Error>>()?;
                 self.resolve_inference_variable(
                     unresolved_inference,
-                    &MetaVarTypeExpr::Tuple(inferred_element_type_exprs.into()),
+                    MetaVarTypeExpr::Tuple(inferred_element_type_exprs.into()),
                 )
             }
             WantType::Check(want_type_expr) => {
@@ -564,7 +437,7 @@ impl Context {
                 )?;
                 self.resolve_inference_variable(
                     unresolved_inference,
-                    &TypeExpr::func(param_type_expr, result_type_expr),
+                    TypeExpr::func(param_type_expr, result_type_expr),
                 )
             }
             WantType::Check(want_type_expr) => {
@@ -733,7 +606,7 @@ impl Context {
     ) -> Result<(), Error> {
         match want_type {
             WantType::Infer(inference_id) => {
-                self.resolve_inference_variable(inference_id, &have_type_expr)
+                self.resolve_inference_variable(inference_id, have_type_expr)
             }
             WantType::Check(want_type_expr) => {
                 // Without higher-rank types, this just becomes unify
@@ -747,7 +620,10 @@ impl Context {
         type_expr_a: MetaVarTypeExpr,
         type_expr_b: MetaVarTypeExpr,
     ) -> Result<(), Error> {
-        Err(Error::Internal(InternalError::NotYetImplemented))
+        self.unification
+            .get_mut()
+            .unify(&type_expr_a, &type_expr_b)
+            .map_err(Error::Unification)
     }
 
     fn with_var<F, X>(
@@ -766,214 +642,36 @@ impl Context {
         rx
     }
 
-    fn create_inference_id(&mut self) -> InferenceId {
-        let inference_id = self.inferences.len();
-        self.inferences.push(InferenceEntry {
-            reachable_from_level: self.skolem_level,
-            opt_resolution: None,
-        });
-        InferenceId { id: inference_id }
-    }
-
-    fn create_unresolved_inference(&mut self) -> UnresolvedInference {
-        let inference_id = self.create_inference_id();
-        UnresolvedInference(inference_id)
-    }
-
     fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<MetaVarTypeExpr, Error>
     where
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), Error>,
     {
-        let inference_id = self.create_inference_id();
-        inner(self, UnresolvedInference(inference_id))?;
-        // Do a little pruning in case this inference existed only to be resolved.
-        match self.inferences[inference_id.id].opt_resolution.clone() {
-            Some(resolution) => Ok(resolution),
-            None => Ok(MetaVarTypeExpr::ext(MetaVar::Inference(inference_id))),
-        }
+        // See notes above about our use of unsafe when using scoped operations for the
+        // unification context.
+        let unification_context = unsafe { &mut *self.unification.get() };
+        unification_context
+            .with_unresolved_inference(|_, unresolved_inference| inner(self, unresolved_inference))
     }
 
     fn create_inference_metavar(&mut self) -> MetaVar {
-        let inference_id = self.create_inference_id();
-        MetaVar::Inference(inference_id)
+        self.unification.get_mut().create_inference_meta_var()
     }
 
     fn create_inference_variable_type_expr(&mut self) -> MetaVarTypeExpr {
-        let inference_id = self.create_inference_id();
-        create_type_expr_for_inference_id(inference_id)
+        self.unification.get_mut().create_inference_type_expr()
     }
 
-    /* Resolve an inference variable by updating its entry in the inferences table. Note that
-    this eats the unresolved inference thereby ensuring that we only do it once. */
+    /* Resolve an unresolved inference variable thereby eating the unresolved inference. */
 
     fn resolve_inference_variable(
         &mut self,
         unresolved_inference: UnresolvedInference,
-        resolution: &MetaVarTypeExpr,
+        resolution: MetaVarTypeExpr,
     ) -> Result<(), Error> {
-        self.with_pruned_type_expr(resolution, |inner_ctx: &mut Self, pruned_type_expr| {
-            match pruned_type_expr {
-                PrunedTypeExpr::Unresolved(unresolved_resolution_inference) => inner_ctx
-                    .do_resolve_inference_with_inference(
-                        unresolved_inference,
-                        unresolved_resolution_inference,
-                    ),
-                PrunedTypeExpr::Resolved(pruned_resolution) => inner_ctx
-                    .do_resolve_inference_with_pruned_type_expr(
-                        unresolved_inference,
-                        pruned_resolution.clone(),
-                    ),
-            }
-        })
-    }
-
-    fn do_resolve_inference_with_pruned_type_expr(
-        &mut self,
-        unresolved_inference: UnresolvedInference,
-        pruned_resolution: MetaVarTypeExpr,
-    ) -> Result<(), Error> {
-        // Grab the inference variable level
-
-        let inference_variable_reachable_from_level =
-            self.inferences[unresolved_inference.0.id].reachable_from_level;
-
-        // Check that the resolition is acyclic and we don't have a skolem escape problem.
-
-        self.pruned_iter_type_expr(&pruned_resolution)
-            .try_for_each(|mv: &MetaVar| match mv {
-                MetaVar::Inference(inference_id) => {
-                    if *inference_id == unresolved_inference.0 {
-                        Err(Error::Unification(UnificationError::CircularTypeResolution))
-                    } else {
-                        Ok(())
-                    }
-                }
-                MetaVar::Skolem(SkolemConst { level, .. }) => {
-                    if inference_variable_reachable_from_level < *level {
-                        Err(Error::Unification(UnificationError::SkolemEscape))
-                    } else {
-                        Ok(())
-                    }
-                }
-            })?;
-
-        // We know that the resolution cannot contain any inference variables only
-        // reachable from scope levels inside the current scope level. (See notes
-        // above.) Hence, we only need to update levels if we the level we would
-        // be propagating comes from outside the current scope level.
-
-        if inference_variable_reachable_from_level < self.skolem_level {
-            self.mark_reachable_from_level(
-                inference_variable_reachable_from_level,
-                &pruned_resolution,
-            );
-        }
-
-        self.inferences[unresolved_inference.0.id].opt_resolution = Some(pruned_resolution);
-
-        Ok(())
-    }
-
-    fn do_resolve_inference_with_inference(
-        &mut self,
-        inference_a: UnresolvedInference,
-        inference_b: UnresolvedInference,
-    ) -> Result<(), Error> {
-        if inference_a.0 == inference_b.0 {
-            Ok(())
-        } else {
-            let a_reachable_from_level = self.inferences[inference_a.0.id].reachable_from_level;
-            let b_reachable_from_level = self.inferences[inference_b.0.id].reachable_from_level;
-            // Resolve the inference reachable from an inner scope with the inference reachable
-            // from an outer scope so that we will not need to do any updating on reachability.
-            if a_reachable_from_level < b_reachable_from_level {
-                self.inferences[inference_b.0.id].opt_resolution =
-                    Some(MetaVarTypeExpr::Ext(MetaVar::Inference(inference_a.0)))
-            } else {
-                self.inferences[inference_a.0.id].opt_resolution =
-                    Some(MetaVarTypeExpr::Ext(MetaVar::Inference(inference_b.0)))
-            }
-            Ok(())
-        }
-    }
-
-    /* We are about to resolve an inference variable with a type expression. That will make
-    all of the inference variables with the type expression reachable fron the same scope
-    level as the variable we are resolving with the net effect of lowering the reachable_from_level
-    value. */
-
-    fn mark_reachable_from_level(&mut self, level: ScopeLevel, type_expr: &MetaVarTypeExpr) {
-        for mv in type_expr.iter() {
-            if let MetaVar::Inference(inference_id) = mv
-                && level < self.inferences[inference_id.id].reachable_from_level
-            {
-                /* When we lower the reachability value for an inference, we need to
-                lower it for all inference variables reachable from that inference. We
-                do this first to make sure we never have a case where parents are shown
-                as more reachable than their children. */
-                if let Some(resolution) = self.inferences[inference_id.id].opt_resolution.clone() {
-                    self.mark_reachable_from_level(level, &resolution);
-                }
-                /* Now we can adjust the parent. */
-                self.inferences[inference_id.id].reachable_from_level = level;
-            }
-        }
-    }
-
-    /* Trace through an inference links until we either end up at a resolution that isn't just an
-    inference variable or we end up at an unresolved inference variable. Then call the inner function
-    to work with that result. Beware of what one passes out through the result path. Just to keep
-    it from transmitting unresolved inferences, we insist that it support cloning. */
-
-    // FIXME: This creates risks that we will create an extra path to resolving a variable
-    // that is already resolved. 
-
-    fn with_pruned_type_expr<X: Clone, F>(
-        &mut self,
-        type_expr: &MetaVarTypeExpr,
-        inner: F,
-    ) -> Result<X, Error>
-    where
-        F: FnOnce(&mut Self, PrunedTypeExpr) -> Result<X, Error>,
-    {
-        match type_expr {
-            TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
-                let opt_resolution = self.inferences[inference_id.id].opt_resolution.clone();
-                match opt_resolution {
-                    Some(resolution) => self.with_pruned_type_expr(&resolution, inner),
-                    None => inner(
-                        self,
-                        PrunedTypeExpr::Unresolved(UnresolvedInference(inference_id.clone())),
-                    ),
-                }
-            }
-            _ => inner(self, PrunedTypeExpr::Resolved(type_expr)),
-        }
-    }
-
-    /* Compact out all of the resolutions in a type expression so that inference
-    variables only appear at the leaves. */
-
-    fn prune_resolved_inferences(&mut self, type_expr: &MetaVarTypeExpr) -> MetaVarTypeExpr {
-        type_expr.bind(&mut |mv| match mv {
-            MetaVar::Inference(inference_id) => {
-                match self.inferences[inference_id.id].opt_resolution.clone() {
-                    Some(resolution) => self.prune_resolved_inferences(&resolution),
-                    None => TypeExpr::ext(mv.clone()),
-                }
-            }
-            MetaVar::Skolem(_) => TypeExpr::ext(mv.clone()),
-        })
-    }
-
-    /* Iterate a type expression following resolved inference variables as we go
-    and reporting type extensions. */
-
-    fn pruned_iter_type_expr<'a>(&'a self, type_expr: &'a MetaVarTypeExpr) -> PrunedIter<'a> {
-        PrunedIter {
-            ctx: self,
-            stack: vec![type_expr],
-        }
+        self.unification
+            .get_mut()
+            .resolve_inference(unresolved_inference, resolution)
+            .map_err(Error::Unification)
     }
 
     /* Split a type instance expression into a parameter and a result type instance.
@@ -983,39 +681,10 @@ impl Context {
         &mut self,
         fn_type_expr: &MetaVarTypeExpr,
     ) -> Result<(MetaVarTypeExpr, MetaVarTypeExpr), Error> {
-        self.with_pruned_type_expr(fn_type_expr, |inner_ctx, pruned_type_expr| {
-            // If unresolved, we can just build the structure.
-            match pruned_type_expr {
-                PrunedTypeExpr::Unresolved(unresolved_inference) => {
-                    let param_type_expr = inner_ctx.create_inference_variable_type_expr();
-                    let result_type_expr = inner_ctx.create_inference_variable_type_expr();
-                    let func_type_expr =
-                        TypeExpr::func(param_type_expr.clone(), result_type_expr.clone());
-                    inner_ctx.resolve_inference_variable(unresolved_inference, &func_type_expr)?;
-                    Ok((param_type_expr, result_type_expr))
-                }
-                PrunedTypeExpr::Resolved(resolved_type_expr) => {
-                    match resolved_type_expr {
-                        // If we have a function, we can just split it.
-                        TypeExpr::Func(ft) => Ok((ft.param.clone(), ft.result.clone())),
-                        // If known to not be a function, then report as such.
-                        TypeExpr::Named(_)
-                        | TypeExpr::Apply(_)
-                        | TypeExpr::Unit
-                        | TypeExpr::Tuple(_)
-                        | TypeExpr::Ext(MetaVar::Skolem(_)) => {
-                            Err(Error::NotAFunction(resolved_type_expr.clone()))
-                        }
-                        // PrunedTypeExpr should not return an inference variable. Ideally, we would
-                        // strip that out in the type result for the prune logic but that would
-                        // require excessive conversions.
-                        TypeExpr::Ext(MetaVar::Inference(_)) => Err(Error::Internal(
-                            InternalError::PruneShouldNotReportInferenceVariables,
-                        )),
-                    }
-                }
-            }
-        })
+        self.unification
+            .get_mut()
+            .split_function(fn_type_expr)
+            .map_err(Error::Unification)
     }
 
     fn split_tuple(
@@ -1023,51 +692,10 @@ impl Context {
         tuple_size: usize,
         tuple_type_expr: &MetaVarTypeExpr,
     ) -> Result<Rc<[MetaVarTypeExpr]>, Error> {
-        self.with_pruned_type_expr(tuple_type_expr, |inner_ctx, pruned_type_expr| {
-            match pruned_type_expr {
-                // If unresolved, we can just build the structure.
-                PrunedTypeExpr::Unresolved(unresolved_inference) => {
-                    let elements =
-                        std::iter::repeat_with(|| inner_ctx.create_inference_variable_type_expr())
-                            .take(tuple_size)
-                            .collect::<Vec<MetaVarTypeExpr>>();
-                    let elements_rc: Rc<[MetaVarTypeExpr]> = Rc::from(elements);
-                    let new_tuple_type = TypeExpr::tuple_from_rc(elements_rc.clone());
-                    inner_ctx.resolve_inference_variable(unresolved_inference, &new_tuple_type)?;
-                    Ok(elements_rc)
-                }
-                PrunedTypeExpr::Resolved(resolved_type_expr) => {
-                    match resolved_type_expr {
-                        // If we have a tuple, then it either has the right number of elements and we
-                        // can run with it or it does not and we trigger an error.
-                        TypeExpr::Tuple(elements) => {
-                            if elements.len() == tuple_size {
-                                Ok(elements.clone())
-                            } else {
-                                Err(Error::TupleSizeMismatch {
-                                    want: tuple_size,
-                                    have: elements.len(),
-                                })
-                            }
-                        }
-                        // If we get an inference variable, that would represent a bug in
-                        // the pruning logic.
-                        TypeExpr::Ext(MetaVar::Inference(_)) => Err(Error::Internal(
-                            InternalError::PruneShouldNotReportInferenceVariables,
-                        )),
-
-                        // Anything else is not a tuple and never will be.
-                        TypeExpr::Named(_)
-                        | TypeExpr::Apply(_)
-                        | TypeExpr::Unit
-                        | TypeExpr::Func(_)
-                        | TypeExpr::Ext(MetaVar::Skolem(_)) => {
-                            Err(Error::NotATuple(resolved_type_expr.clone()))
-                        }
-                    }
-                }
-            }
-        })
+        self.unification
+            .get_mut()
+            .split_tuple(tuple_size, tuple_type_expr)
+            .map_err(Error::Unification)
     }
 }
 
@@ -1086,49 +714,5 @@ fn allow_recursion(expr: &Expr) -> bool {
         E::Local(..) => false,
         E::Global(..) => false,
         E::Unit => false,
-    }
-}
-
-/* The following iterator is very similar to the iterator for TypeExpr but it is designed to
-follow inference resolutions and continue iterating. */
-struct PrunedIter<'a> {
-    ctx: &'a Context,
-    stack: Vec<&'a MetaVarTypeExpr>,
-}
-
-impl<'a> std::iter::Iterator for PrunedIter<'a> {
-    type Item = &'a MetaVar;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while let Some(top_expr) = self.stack.pop() {
-            use TypeExpr as TE;
-            match top_expr {
-                TE::Ext(x) => {
-                    if let MetaVar::Inference(inference_id) = x {
-                        match &self.ctx.inferences[inference_id.id].opt_resolution {
-                            Some(res) => self.stack.push(res),
-                            None => return Some(x),
-                        }
-                    }
-                }
-                TE::Unit => (),
-                TE::Named(_) => (),
-                TE::Func(func_expr) => {
-                    self.stack.push(&func_expr.result);
-                    self.stack.push(&func_expr.param);
-                }
-                TE::Apply(apply_expr) => {
-                    self.stack.push(&apply_expr.arg);
-                    self.stack.push(&apply_expr.constructor);
-                }
-                TE::Tuple(elements) => {
-                    for element in elements.iter().rev() {
-                        self.stack.push(element)
-                    }
-                }
-            }
-        }
-
-        None
     }
 }

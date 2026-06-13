@@ -1,0 +1,437 @@
+use crate::lambda;
+use crate::syntax::TypeVarName;
+use crate::type_expr::TypeExpr;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/* Errors reflect problems during unification and similar operations. */
+
+pub enum Error {
+    CyclicResolution,
+    SkolemEscape(usize, TypeVarName),
+    NotYetImplemented,
+}
+
+// FIXME: Update and revise
+
+/* We track scope levels when reasoning. This is primarily used to detect skolem
+escape. It could be used to do generalization at let statements. For inference
+variables, we want to know what scope level they are reachable from. When a
+variables is no longer reachable from the current scope or higher (i.e., lower level
+number), then we know that there is no way to update it. Note that whole we
+start out identifying reachability with the current level when creating variables,
+as soon as we resolve a variable X any variables in its resolution are reachable
+from X and hence reachable from the same level as X (or higher if it was already
+reachable from higher). Skolem constants are only meaningful within the scope
+where they were created and any scopes nested within that scope. To detect cases
+where this would fail, skolem constants are tagged with the scope level at which they
+were created and we need to make sure that they do not become reachable via inference
+variables from an outer scope.
+
+One consequence of this logic is that any inference variables that remain reachable
+will have a reachable_from_level values that are less than or equal to the current
+scope level.
+
+This is also why we hide the inference variable used on the infer path within the
+infer logic. This keeps the variable from escaping the inference except through
+being used to resolve a variable in an outer scope which will result in its
+reachable_from_level value being adjusted.
+
+*/
+
+pub type ScopeDepth = u32;
+
+/* When we are reasoning about types, we use type expressions extended
+with inference variables and skolem constants. Inference variables
+represent types to be solved for. Skolem constants represent specific
+but unknown types. These have no (free) type variables. */
+pub type MetaVarTypeExpr = TypeExpr<MetaVar>;
+
+#[derive(Clone)]
+pub enum MetaVar {
+    Inference(InferenceId),
+    Skolem(SkolemId),
+}
+
+impl MetaVarTypeExpr {
+    pub fn meta_var(mv: MetaVar) -> Self {
+        TypeExpr::ext(mv)
+    }
+}
+/* Inference variables are identified by an index into the inference entry vector in
+the context. */
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct InferenceId {
+    id: usize,
+}
+
+impl std::hash::Hash for InferenceId {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: std::hash::Hasher,
+    {
+        self.id.hash(state)
+    }
+}
+
+/* Skolem constants are stored in an array of entries and addressed by index.
+We also track the level in the skolem scope stack at which they are created so
+that we can detect skolem escapes.  */
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SkolemId {
+    id: usize,
+}
+
+struct SkolemEntry {
+    depth: ScopeDepth,
+    type_var_name: TypeVarName,
+}
+
+/* We store the information about inference variables in an array inference entries in the
+unification context. */
+struct InferenceEntry {
+    reachable_from_depth: ScopeDepth,
+    opt_resolution: Option<MetaVarTypeExpr>,
+}
+
+/* We use a non-cloneable/copyable type to linearize inference resolution. */
+
+pub struct UnresolvedInference {
+    inference_id: InferenceId,
+}
+
+impl UnresolvedInference {
+    pub fn convert_to_inference_variable_type_expr(self) -> MetaVarTypeExpr {
+        MetaVarTypeExpr::meta_var(MetaVar::Inference(self.inference_id))
+    }
+}
+
+pub struct Context {
+    current_scope_depth: ScopeDepth,
+    inferences: Vec<InferenceEntry>,
+    skolems: Vec<SkolemEntry>,
+}
+
+impl Context {
+    pub fn new() -> Self {
+        Self {
+            current_scope_depth: 0,
+            skolems: Vec::new(),
+            inferences: Vec::with_capacity(16),
+        }
+    }
+}
+
+/* Scope depth: Note that when we nest scope, we disallow passing information back out. It has
+to pass through the inference variables. */
+
+impl Context {
+    pub fn with_nested_scope<E, F>(&mut self, inner: F) -> Result<(), E>
+    where
+        F: FnOnce(&mut Self) -> Result<(), E>,
+    {
+        let old_scope_depth = self.current_scope_depth;
+        self.current_scope_depth += 1;
+        let r = inner(self);
+        self.current_scope_depth = old_scope_depth;
+        r
+    }
+}
+
+/* Skolems */
+
+impl Context {
+    pub fn create_skolem(&mut self, type_var_name: TypeVarName) -> MetaVar {
+        let skolem_id = SkolemId {
+            id: self.skolems.len(),
+        };
+        self.skolems.push(SkolemEntry {
+            depth: self.current_scope_depth,
+            type_var_name,
+        });
+        MetaVar::Skolem(skolem_id)
+    }
+}
+
+/* Inference variables */
+
+impl Context {
+    fn create_inference_id(&mut self) -> InferenceId {
+        let inference_id = InferenceId {
+            id: self.inferences.len(),
+        };
+        self.inferences.push(InferenceEntry {
+            reachable_from_depth: self.current_scope_depth,
+            opt_resolution: None,
+        });
+        inference_id
+    }
+
+    pub fn create_inference_meta_var(&mut self) -> MetaVar {
+        MetaVar::Inference(self.create_inference_id())
+    }
+
+    pub fn create_inference_type_expr(&mut self) -> MetaVarTypeExpr {
+        MetaVarTypeExpr::meta_var(self.create_inference_meta_var())
+    }
+
+    pub fn with_unresolved_inference<E, F>(&mut self, inner: F) -> Result<MetaVarTypeExpr, E>
+    where
+        F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), E>,
+    {
+        let inference_id = self.create_inference_id();
+        inner(self, UnresolvedInference { inference_id })?;
+        // Do a little pruning in case this inference existed only to be resolved.
+        match self.inferences[inference_id.id].opt_resolution.clone() {
+            Some(resolution) => Ok(resolution),
+            None => Ok(MetaVarTypeExpr::ext(MetaVar::Inference(inference_id))),
+        }
+    }
+
+    /* Resolve an inference. */
+    pub fn resolve_inference(
+        &mut self,
+        unresolved_inference: UnresolvedInference,
+        resolution: MetaVarTypeExpr,
+    ) -> Result<(), Error> {
+        if let TypeExpr::Ext(MetaVar::Inference(resolution_inference_id)) = resolution {
+            match self.inferences[resolution_inference_id.id]
+                .opt_resolution
+                .clone()
+            {
+                Some(inner_resolution) => {
+                    // Recurse with the inner resolution.
+                    return self.resolve_inference(unresolved_inference, inner_resolution);
+                }
+                None => {
+                    // Equal id's require no work otherwise we resolve the deeper inference with the shallower inference.
+                    if unresolved_inference.inference_id.id != resolution_inference_id.id {
+                        let inference_depth = self.inferences[unresolved_inference.inference_id.id]
+                            .reachable_from_depth;
+                        let resolution_inference_depth =
+                            self.inferences[resolution_inference_id.id].reachable_from_depth;
+                        if resolution_inference_depth <= inference_depth {
+                            self.inferences[unresolved_inference.inference_id.id].opt_resolution =
+                                Some(resolution);
+                        } else {
+                            // We checked above that we are in the None case for the resolution
+                            self.inferences[resolution_inference_id.id].opt_resolution = Some(
+                                unresolved_inference.convert_to_inference_variable_type_expr(),
+                            );
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+        }
+
+        /* Make sure we do not have cycles or skolem escapes. We actually know that we don't have
+        cycles because the id has never been realized as a meta var. But we check anyway because
+        we may want to use this for other cases. */
+
+        let inference_depth =
+            self.inferences[unresolved_inference.inference_id.id].reachable_from_depth;
+
+        self.pruned_iter_type_expr(&resolution)
+            .try_for_each(|mv| match mv {
+                MetaVar::Inference(leaf_inference_id) => {
+                    if *leaf_inference_id == unresolved_inference.inference_id {
+                        Err(Error::CyclicResolution)
+                    } else {
+                        Ok(())
+                    }
+                }
+                MetaVar::Skolem(leaf_skolem_id) => {
+                    if inference_depth < self.skolems[leaf_skolem_id.id].depth {
+                        Err(Error::SkolemEscape(
+                            leaf_skolem_id.id,
+                            self.skolems[leaf_skolem_id.id].type_var_name.clone(),
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                }
+            })?;
+
+        /* Tests pass. Lower the depth on the resolution if appropriate and do the resolution.
+        Because we can access the resolution, we know it has to be reachable from a depth of
+        at most the current depth because otherwise it would belong to the world below. Hence,
+        we only need to adjust the depth if the target inference has a depth less than the
+        current depth. */
+
+        if inference_depth < self.current_scope_depth {
+            self.reduce_reachable_from_depth_for_type_expr(inference_depth, &resolution);
+        };
+
+        self.inferences[unresolved_inference.inference_id.id].opt_resolution =
+            Some(resolution.clone());
+
+        Ok(())
+    }
+
+    fn reduce_reachable_from_depth_for_type_expr(
+        &mut self,
+        new_depth: ScopeDepth,
+        type_expr: &MetaVarTypeExpr,
+    ) {
+        type_expr.iter().for_each(|mv| match mv {
+            MetaVar::Inference(inference_id) => {
+                if new_depth < self.inferences[inference_id.id].reachable_from_depth {
+                    if let Some(resolution) =
+                        self.inferences[inference_id.id].opt_resolution.clone()
+                    {
+                        self.reduce_reachable_from_depth_for_type_expr(new_depth, &resolution)
+                    }
+                    self.inferences[inference_id.id].reachable_from_depth = new_depth;
+                }
+            }
+            MetaVar::Skolem(_) => (),
+        })
+    }
+
+    /* Compact out all of the resolutions in a type expression so that inference
+    variables only appear at the leaves. */
+
+    fn prune_resolved_inferences(&mut self, type_expr: &MetaVarTypeExpr) -> MetaVarTypeExpr {
+        type_expr.bind(&mut |mv| match mv {
+            MetaVar::Inference(inference_id) => {
+                match self.inferences[inference_id.id].opt_resolution.clone() {
+                    Some(resolution) => self.prune_resolved_inferences(&resolution),
+                    None => TypeExpr::ext(mv.clone()),
+                }
+            }
+            MetaVar::Skolem(_) => TypeExpr::ext(mv.clone()),
+        })
+    }
+}
+
+/* Iterate a type expression following resolved inference variables as we go
+and reporting type extensions. */
+
+impl Context {
+    fn pruned_iter_type_expr<'a>(&'a self, type_expr: &'a MetaVarTypeExpr) -> PrunedIter<'a> {
+        PrunedIter {
+            ctx: self,
+            stack: vec![type_expr],
+        }
+    }
+}
+
+struct PrunedIter<'a> {
+    ctx: &'a Context,
+    stack: Vec<&'a MetaVarTypeExpr>,
+}
+
+impl<'a> std::iter::Iterator for PrunedIter<'a> {
+    type Item = &'a MetaVar;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(top_expr) = self.stack.pop() {
+            use TypeExpr as TE;
+            match top_expr {
+                TE::Ext(x) => {
+                    if let MetaVar::Inference(inference_id) = x {
+                        match &self.ctx.inferences[inference_id.id].opt_resolution {
+                            Some(res) => self.stack.push(res),
+                            None => return Some(x),
+                        }
+                    }
+                }
+                TE::Unit => (),
+                TE::Named(_) => (),
+                TE::Func(func_expr) => {
+                    self.stack.push(&func_expr.result);
+                    self.stack.push(&func_expr.param);
+                }
+                TE::Apply(apply_expr) => {
+                    self.stack.push(&apply_expr.arg);
+                    self.stack.push(&apply_expr.constructor);
+                }
+                TE::Tuple(elements) => {
+                    for element in elements.iter().rev() {
+                        self.stack.push(element)
+                    }
+                }
+            }
+        }
+
+        None
+    }
+}
+
+/* Unification */
+
+impl Context {
+    pub fn unify(
+        &mut self,
+        type_expr_a: &MetaVarTypeExpr,
+        type_expr_b: &MetaVarTypeExpr,
+    ) -> Result<(), Error> {
+        Err(Error::NotYetImplemented)
+    }
+}
+
+/* Generalization */
+
+impl Context {
+    pub fn generalize_type_instance(
+        &mut self,
+        instance_type: &MetaVarTypeExpr,
+    ) -> lambda::TypeDecl {
+        let pruned = self.prune_resolved_inferences(instance_type);
+        let mut synthetic_variables: HashMap<InferenceId, lambda::TypeDeclExpr> = HashMap::new();
+        let mut synthetic_counter = 0;
+        let type_decl_expr = pruned.bind(&mut |mv| match &mv {
+            MetaVar::Inference(inference_id) => {
+                if let Some(existing_synthetic) = synthetic_variables.get(inference_id) {
+                    existing_synthetic.clone()
+                } else {
+                    synthetic_counter += 1;
+                    let synthetic_name = TypeVarName::new(&format!("_{}", synthetic_counter));
+                    let decl_expr = lambda::TypeDeclExpr::type_var(synthetic_name);
+                    synthetic_variables.insert(*inference_id, decl_expr.clone());
+                    decl_expr
+                }
+            }
+            MetaVar::Skolem(skolem_id) => {
+                let type_var_name_text = &self.skolems[skolem_id.id].type_var_name.get_text();
+                let sk_type_var_name =
+                    TypeVarName::new(&format!("_sk_{}_{}", skolem_id.id, type_var_name_text));
+                lambda::TypeDeclExpr::type_var(sk_type_var_name)
+            }
+        });
+        lambda::TypeDecl { type_decl_expr }
+    }
+}
+
+/* Type splitting: FIXME: These could be smarter about the happy case and generate better errors
+about the unhappy case. */
+
+impl Context {
+    pub fn split_function(
+        &mut self,
+        fn_type_expr: &MetaVarTypeExpr,
+    ) -> Result<(MetaVarTypeExpr, MetaVarTypeExpr), Error> {
+        let param_type_expr = self.create_inference_type_expr();
+        let result_type_expr = self.create_inference_type_expr();
+        let func_type_expr = TypeExpr::func(param_type_expr.clone(), result_type_expr.clone());
+        self.unify(fn_type_expr, &func_type_expr)?;
+        Ok((param_type_expr, result_type_expr))
+    }
+
+    pub fn split_tuple(
+        &mut self,
+        tuple_size: usize,
+        tuple_type_expr: &MetaVarTypeExpr,
+    ) -> Result<Rc<[MetaVarTypeExpr]>, Error> {
+        let elements = std::iter::repeat_with(|| self.create_inference_type_expr())
+            .take(tuple_size)
+            .collect::<Vec<MetaVarTypeExpr>>();
+        let elements_rc: Rc<[MetaVarTypeExpr]> = Rc::from(elements);
+        let new_tuple_type = TypeExpr::tuple_from_rc(elements_rc.clone());
+        self.unify(tuple_type_expr, &new_tuple_type)?;
+        Ok(elements_rc)
+    }
+}

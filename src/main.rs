@@ -6,7 +6,7 @@ mod never;
 mod syntax;
 mod tokenizer;
 mod type_expr;
-mod unification;
+mod type_logic;
 
 use crate::lambda::TypeDecl;
 use std::collections::HashMap;

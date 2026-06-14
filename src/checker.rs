@@ -3,7 +3,7 @@
 use crate::lambda;
 use crate::syntax::{TypeName, TypeVarName};
 use crate::type_expr::TypeExpr;
-use crate::unification;
+use crate::type_logic;
 use lambda::Expr;
 use lambda::LocalName;
 use std::rc::Rc;
@@ -14,7 +14,7 @@ externally, we could write a function to flip unification::Error<ErrorExt> into 
 puts these errors on top and puts the unification errors inside a selector -- presumably as
 unification::Error<Never>.  */
 
-pub type Error = unification::Error<ErrorExt>;
+pub type Error = type_logic::Error<ErrorExt>;
 pub enum ErrorExt {
     IllegalRecursion(LocalName),
     Internal(InternalError),
@@ -90,7 +90,7 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-use unification::{MetaVar, MetaVarTypeExpr, UnresolvedInference};
+use type_logic::{MetaVar, MetaVarTypeExpr, UnresolvedInference};
 
 /* Declarations can also include type variables to be filled in when
 checking or instantiating the declaration. */
@@ -173,7 +173,7 @@ enum VariableType {
 */
 
 struct Context {
-    unification: std::cell::UnsafeCell<unification::Context>,
+    unification: std::cell::UnsafeCell<type_logic::Context>,
     vars: Vec<(LocalName, VariableType)>,
     type_vars: Vec<(TypeVarName, MetaVar)>,
 }
@@ -181,7 +181,7 @@ struct Context {
 impl Context {
     fn new() -> Self {
         Self {
-            unification: unification::Context::new().into(),
+            unification: type_logic::Context::new().into(),
             vars: Vec::with_capacity(16),
             type_vars: Vec::with_capacity(16),
         }

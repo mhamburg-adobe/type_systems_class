@@ -424,12 +424,13 @@ impl Context {
 about the unhappy case. */
 
 impl Context {
-    pub fn with_split_function<E,F>(
+    pub fn with_split_function<E, F>(
         &mut self,
         fn_type_expr: &MetaVarTypeExpr,
-        inner: F
+        inner: F,
     ) -> Result<(), Error<E>>
-    where F : FnOnce(&mut Self,MetaVarTypeExpr, MetaVarTypeExpr) -> Result<(), Error<E>>
+    where
+        F: FnOnce(&mut Self, MetaVarTypeExpr, MetaVarTypeExpr) -> Result<(), Error<E>>,
     {
         let param_type_expr = self.create_inference_type_expr();
         let result_type_expr = self.create_inference_type_expr();
@@ -438,13 +439,14 @@ impl Context {
         inner(self, param_type_expr, result_type_expr)
     }
 
-    pub fn with_split_tuple<E,F>(
+    pub fn with_split_tuple<E, F>(
         &mut self,
         tuple_size: usize,
         tuple_type_expr: &MetaVarTypeExpr,
-        inner: F
+        inner: F,
     ) -> Result<(), Error<E>>
-    where F : FnOnce(&mut Self, Rc<[MetaVarTypeExpr]>) -> Result<(), Error<E>>
+    where
+        F: FnOnce(&mut Self, Rc<[MetaVarTypeExpr]>) -> Result<(), Error<E>>,
     {
         let elements = std::iter::repeat_with(|| self.create_inference_type_expr())
             .take(tuple_size)

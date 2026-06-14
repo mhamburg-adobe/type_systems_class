@@ -693,12 +693,9 @@ impl Context {
     where
         F: FnOnce(&mut Self, MetaVarTypeExpr, MetaVarTypeExpr) -> Result<(), Error>,
     {
-        let (param_type_expr, result_type_expr) = self
-            .type_logic_context
-            .get_mut()
-            .split_function(&fn_type_expr)?;
-
-        inner(self, param_type_expr, result_type_expr)
+        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
+        type_logic_context.with_split_function(fn_type_expr, |_, param_type_expr, result_type_expr|
+                inner(self, param_type_expr, result_type_expr))
     }
 
     fn with_split_tuple<F>(

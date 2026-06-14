@@ -424,15 +424,18 @@ impl Context {
 about the unhappy case. */
 
 impl Context {
-    pub fn split_function<E>(
+    pub fn with_split_function<E,F>(
         &mut self,
         fn_type_expr: &MetaVarTypeExpr,
-    ) -> Result<(MetaVarTypeExpr, MetaVarTypeExpr), Error<E>> {
+        inner: F
+    ) -> Result<(), Error<E>>
+    where F : FnOnce(&mut Self,MetaVarTypeExpr, MetaVarTypeExpr) -> Result<(), Error<E>>
+    {
         let param_type_expr = self.create_inference_type_expr();
         let result_type_expr = self.create_inference_type_expr();
         let split_type_expr = TypeExpr::func(param_type_expr.clone(), result_type_expr.clone());
         self.unify(fn_type_expr, &split_type_expr)?;
-        Ok((param_type_expr, result_type_expr))
+        inner(self, param_type_expr, result_type_expr)
     }
 
     pub fn split_tuple<E>(

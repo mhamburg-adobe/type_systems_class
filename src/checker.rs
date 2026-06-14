@@ -25,11 +25,7 @@ handling with panics. That said, this code has been written to clean up and
 we can just fail to complete the computation and report the error. With more
 testing experience, it may be worthwhile to convert these into panics. */
 pub enum InternalError {
-    NotYetImplemented,
     VariableNotFound(LocalName),
-    NoReplacementForTypeVariable(TypeVarName),
-    AttemptToReresolve,
-    PruneShouldNotReportInferenceVariables,
 }
 
 /* The primary entry point checks a value definition. */

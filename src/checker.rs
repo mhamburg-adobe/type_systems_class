@@ -448,12 +448,13 @@ impl Context {
             }
             WantType::Check(want_type_expr) => {
                 // We split the want type as a function and then check its logic.
-                let (param_type_expr, result_type_expr) = self.split_function(&want_type_expr)?;
-                self.with_var_check_expr_type(
+                self.with_split_function(&want_type_expr, |inner_ctx,param_type_expr, result_type_expr|
+                inner_ctx.with_var_check_expr_type(
                     param_name.clone(),
                     VariableType::Instance(param_type_expr),
                     result_type_expr,
                     body_expr,
+                )
                 )
             }
         }
@@ -671,15 +672,18 @@ impl Context {
     /* Split a type instance expression into a parameter and a result type instance.
     If the input type instance is not a function or an unresolved inference variable,
     then we generate an error. */
-    // FIXME: This should become with_split_function so that we don't have a problem with
-    // receiving skolems from quantification.
-    fn split_function(
+    fn with_split_function<F>(
         &mut self,
         fn_type_expr: &MetaVarTypeExpr,
-    ) -> Result<(MetaVarTypeExpr, MetaVarTypeExpr), Error> {
-        self.type_logic_context
+        inner: F
+    ) -> Result<(), Error>
+    where F: FnOnce(&mut Self, MetaVarTypeExpr, MetaVarTypeExpr) -> Result<(), Error>
+     {
+        let (param_type_expr, result_type_expr) = self.type_logic_context
             .get_mut()
-            .split_function(fn_type_expr)
+            .split_function(&fn_type_expr)?;
+
+        inner(self, param_type_expr, result_type_expr)
     }
 
     fn split_tuple(

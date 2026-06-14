@@ -430,8 +430,8 @@ impl Context {
     ) -> Result<(MetaVarTypeExpr, MetaVarTypeExpr), Error<E>> {
         let param_type_expr = self.create_inference_type_expr();
         let result_type_expr = self.create_inference_type_expr();
-        let func_type_expr = TypeExpr::func(param_type_expr.clone(), result_type_expr.clone());
-        self.unify(fn_type_expr, &func_type_expr)?;
+        let split_type_expr = TypeExpr::func(param_type_expr.clone(), result_type_expr.clone());
+        self.unify(fn_type_expr, &split_type_expr)?;
         Ok((param_type_expr, result_type_expr))
     }
 

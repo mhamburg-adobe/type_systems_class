@@ -413,16 +413,17 @@ impl Context {
                 )
             }
             WantType::Check(want_type_expr) => {
-                let element_type_exprs = self.split_tuple(element_exprs.len(), &want_type_expr)?;
+                self.with_split_tuple(element_exprs.len(), &want_type_expr,
+                |inner_ctx, element_type_exprs | {
                 // Check each element. split_tuple should have ensured that the counts match.
                 assert!(element_exprs.len() == element_type_exprs.len());
                 for (expr, type_expr) in element_exprs.iter().zip(element_type_exprs.iter()) {
                     // We need to clone because we may not own the slice inside element_type_exprs.
-                    self.check_expr(WantType::Check(type_expr.clone()), expr)?;
+                    inner_ctx.check_expr(WantType::Check(type_expr.clone()), expr)?;
                 }
                 // If successful, report it
                 Ok(())
-            }
+            })}
         }
     }
 
@@ -686,16 +687,21 @@ impl Context {
         inner(self, param_type_expr, result_type_expr)
     }
 
-    fn split_tuple(
+    fn with_split_tuple<F>(
         &mut self,
         tuple_size: usize,
         tuple_type_expr: &MetaVarTypeExpr,
-    ) -> Result<Rc<[MetaVarTypeExpr]>, Error> {
+        inner: F
+    ) -> Result<(), Error>
+    where F : FnOnce(&mut Self, Rc<[MetaVarTypeExpr]>) -> Result<(),Error> 
+    {
         // FIXME: This should become with_split_tuple so that we don't have a problem with
         // receiving skolems from quantification.
+        let elements =
         self.type_logic_context
             .get_mut()
-            .split_tuple(tuple_size, tuple_type_expr)
+            .split_tuple(tuple_size, tuple_type_expr)?;
+        inner( self, elements )
     }
 }
 

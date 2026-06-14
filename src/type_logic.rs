@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 /* Errors reflect problems during unification and similar operations. We also provide a hook for
-extending with other errors. This supports nested use of the unification logic. */
+extending with other errors. This supports nested use of the type logic context. */
 
 pub enum Error<E> {
     CyclicResolution,
@@ -91,8 +91,7 @@ struct SkolemEntry {
     type_var_name: TypeVarName,
 }
 
-/* We store the information about inference variables in an array inference entries in the
-unification context. */
+/* We store the information about inference variables in an array inference entries in the context. */
 struct InferenceEntry {
     reachable_from_depth: ScopeDepth,
     opt_resolution: Option<MetaVarTypeExpr>,

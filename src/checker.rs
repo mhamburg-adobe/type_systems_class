@@ -10,9 +10,9 @@ use std::rc::Rc;
 
 /* We set up our error type based on an extension of the type logic. This way we can call into scoped logic
 in the latter and pass back error messages from either that module or this one. If we want to hide this
-externally, we could write a function to flip unification::Error<ErrorExt> into an error type that
-puts these errors on top and puts the unification errors inside a selector -- presumably as
-unification::Error<Never>.  */
+externally, we could write a function to flip type_logic::Error<ErrorExt> into an error type that
+puts these errors on top and puts the type_logic errors inside a selector -- presumably as
+type_logic::Error<Never>.  */
 
 pub type Error = type_logic::Error<ErrorExt>;
 pub enum ErrorExt {
@@ -78,7 +78,7 @@ pub fn check_value_definition(
                 ctx.with_var_infer_expr_type(local_name, VariableType::IllegalRecursion, def_expr)?
             };
             Ok(ctx
-                .unification
+                .type_logic_context
                 .get_mut()
                 .generalize_type_instance(&inferred_variable_type_expr))
         }
@@ -153,27 +153,27 @@ enum VariableType {
 /*
     UnsafeCell and Related Code
 
-    We want to put a unification context inside the checker context. In fact, at one time, they
+    We want to put a type logic context inside the checker context. In fact, at one time, they
     were one and the same but that intermixed a lot of other code. Keeping them separate allows
-    the unification logic and related type structures to be kept to a much smaller, cleaner
+    the type logic and related type structures to be kept to a much smaller, cleaner
     piece of code.
 
-    The problem is that we have scoped operations like increasing the scope depth in the unification
+    The problem is that we have scoped operations like increasing the scope depth in the type logic
     context. The cleanest way to manage that logic is to pass a closure to be executed between
-    the setup and teardown logic. In fact, you can see this happening in unification::Context::with_nested_scope
-    and unification::Context::with_unresolved_inference. But then we want to execute logic that
-    references the entire mutable checker context and not just the unification context. At this,
+    the setup and teardown logic. In fact, you can see this happening in type_logic::Context::with_nested_scope
+    and type_logic::Context::with_unresolved_inference. But then we want to execute logic that
+    references the entire mutable checker context and not just the type logic context. At this,
     the borrow checker throws a hissy fit.
 
-    The solution is to use a little bit of unsafe code. UnsafeCell sets the unification context
+    The solution is to use a little bit of unsafe code. UnsafeCell sets the type logic context
     embedding for use in this way and when we do use it, we bypass the borrow checker when we
-    pass down to the scope logic for the unification context. This works because we the callback
-    is giving us back the mutable unification context thereby essentially making the entire
+    pass down to the scope logic for the type logic context. This works because we the callback
+    is giving us back the mutable type logic context thereby essentially making the entire
     checker context available while we are executing the actual callback.
 */
 
 struct Context {
-    unification: std::cell::UnsafeCell<type_logic::Context>,
+    type_logic_context: std::cell::UnsafeCell<type_logic::Context>,
     vars: Vec<(LocalName, VariableType)>,
     type_vars: Vec<(TypeVarName, MetaVar)>,
 }
@@ -181,7 +181,7 @@ struct Context {
 impl Context {
     fn new() -> Self {
         Self {
-            unification: type_logic::Context::new().into(),
+            type_logic_context: type_logic::Context::new().into(),
             vars: Vec::with_capacity(16),
             type_vars: Vec::with_capacity(16),
         }
@@ -256,8 +256,8 @@ impl Context {
         // Remember the type vars stack height and skolem scope so we can reset them
         let old_type_vars_height = self.type_vars.len();
         // See notes about unsafe logic and scoped operations
-        let unification_context = unsafe { &mut *self.unification.get() };
-        unification_context.with_nested_scope(|_| {
+        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
+        type_logic_context.with_nested_scope(|_| {
             // Generate a skolemized version of the declared type expression generating new
             // skolems for each type variable we encounter, pushing the new skolems onto the
             // type vars stack, and only generating instances once.
@@ -269,7 +269,7 @@ impl Context {
                         Some(rep_type_instance) => rep_type_instance.clone(),
                         None => {
                             let sk = self
-                                .unification
+                                .type_logic_context
                                 .get_mut()
                                 .create_skolem(type_var_name.clone());
                             self.type_vars.push((type_var_name.clone(), sk.clone()));
@@ -615,7 +615,7 @@ impl Context {
                 self.resolve_inference_variable(unresolved_inference, have_type_expr)
             }
             WantType::Check(want_type_expr) => self
-                .unification
+                .type_logic_context
                 .get_mut()
                 .check_want_have(want_type_expr, have_type_expr)
         }
@@ -642,18 +642,18 @@ impl Context {
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), Error>,
     {
         // See notes above about our use of unsafe when using scoped operations for the
-        // unification context.
-        let unification_context = unsafe { &mut *self.unification.get() };
-        unification_context
+        // type logic context.
+        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
+        type_logic_context
             .with_unresolved_inference(|_, unresolved_inference| inner(self, unresolved_inference))
     }
 
     fn create_inference_metavar(&mut self) -> MetaVar {
-        self.unification.get_mut().create_inference_meta_var()
+        self.type_logic_context.get_mut().create_inference_meta_var()
     }
 
     fn create_inference_variable_type_expr(&mut self) -> MetaVarTypeExpr {
-        self.unification.get_mut().create_inference_type_expr()
+        self.type_logic_context.get_mut().create_inference_type_expr()
     }
 
     /* Resolve an unresolved inference variable thereby eating the unresolved inference. */
@@ -663,7 +663,7 @@ impl Context {
         unresolved_inference: UnresolvedInference,
         resolution: MetaVarTypeExpr,
     ) -> Result<(), Error> {
-        self.unification
+        self.type_logic_context
             .get_mut()
             .resolve_inference(unresolved_inference, resolution)
     }
@@ -677,7 +677,7 @@ impl Context {
         &mut self,
         fn_type_expr: &MetaVarTypeExpr,
     ) -> Result<(MetaVarTypeExpr, MetaVarTypeExpr), Error> {
-        self.unification
+        self.type_logic_context
             .get_mut()
             .split_function(fn_type_expr)
     }
@@ -689,7 +689,7 @@ impl Context {
     ) -> Result<Rc<[MetaVarTypeExpr]>, Error> {
         // FIXME: This should become with_split_tuple so that we don't have a problem with
         // receiving skolems from quantification.
-        self.unification
+        self.type_logic_context
             .get_mut()
             .split_tuple(tuple_size, tuple_type_expr)
     }

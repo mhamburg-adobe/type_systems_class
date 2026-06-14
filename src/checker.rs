@@ -117,7 +117,7 @@ This consumes the want type because we may need to consume an unresolved
 inference. */
 
 impl WantType {
-    fn to_type_expr(self) -> MetaVarTypeExpr {
+    fn convert_to_type_expr(self) -> MetaVarTypeExpr {
         match self {
             WantType::Infer(unresolved_inference) => {
                 unresolved_inference.convert_to_inference_variable_type_expr()
@@ -370,13 +370,13 @@ impl Context {
             E::Tuple(element_exprs) => self.check_tuple(want_type, element_exprs),
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
-                let result_type_expr = want_type.to_type_expr();
+                let result_type_expr = want_type.convert_to_type_expr();
                 self.check_expr_type(result_type_expr.clone(), &if_expr.consequent_expr)?;
                 self.check_expr_type(result_type_expr, &if_expr.alternative_expr)
             }
             E::Apply(apply_expr) => {
                 let param_type_expr = self.create_inference_variable_type_expr();
-                let result_type_expr = want_type.to_type_expr();
+                let result_type_expr = want_type.convert_to_type_expr();
                 let fn_type_expr = TypeExpr::func(param_type_expr.clone(), result_type_expr);
                 self.check_expr_type(fn_type_expr, &apply_expr.fn_expr)?;
                 self.check_expr_type(param_type_expr, &apply_expr.arg_expr)

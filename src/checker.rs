@@ -8,10 +8,10 @@ use lambda::Expr;
 use lambda::LocalName;
 use std::rc::Rc;
 
-pub enum Error {
+pub type Error = unification::Error<ErrorExt>;
+pub enum ErrorExt {
     IllegalRecursion(LocalName),
     Internal(InternalError),
-    Unification(unification::Error),
 }
 
 /* The following errors should not happen and should in theory be eligible for
@@ -324,15 +324,15 @@ impl Context {
             .map(|(_, lv_type)| lv_type)
             .cloned();
         match opt_var_type {
-            None => Err(Error::Internal(InternalError::VariableNotFound(
-                local_name.clone(),
+            None => Err(Error::Ext(ErrorExt::Internal(InternalError::VariableNotFound(
+                local_name.clone()),
             ))),
             Some(VariableType::Instance(instance)) => Ok(instance),
             Some(VariableType::Declaration(decl_type_expr)) => {
                 Ok(self.instantiate_decl_type_expr(&decl_type_expr))
             }
             Some(VariableType::IllegalRecursion) => {
-                Err(Error::IllegalRecursion(local_name.clone()))
+                Err(Error::Ext(ErrorExt::IllegalRecursion(local_name.clone())))
             }
         }
     }
@@ -612,7 +612,6 @@ impl Context {
                 .unification
                 .get_mut()
                 .check_want_have(want_type_expr, have_type_expr)
-                .map_err(Error::Unification),
         }
     }
 
@@ -661,7 +660,6 @@ impl Context {
         self.unification
             .get_mut()
             .resolve_inference(unresolved_inference, resolution)
-            .map_err(Error::Unification)
     }
 
     /* Split a type instance expression into a parameter and a result type instance.
@@ -676,7 +674,6 @@ impl Context {
         self.unification
             .get_mut()
             .split_function(fn_type_expr)
-            .map_err(Error::Unification)
     }
 
     fn split_tuple(
@@ -689,7 +686,6 @@ impl Context {
         self.unification
             .get_mut()
             .split_tuple(tuple_size, tuple_type_expr)
-            .map_err(Error::Unification)
     }
 }
 

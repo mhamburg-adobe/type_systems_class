@@ -4,12 +4,14 @@ use crate::type_expr::TypeExpr;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/* Errors reflect problems during unification and similar operations. */
+/* Errors reflect problems during unification and similar operations. We also provide a hook for
+extending with other errors. This supports nested use of the unification logic. */
 
-pub enum Error {
+pub enum Error<E> {
     CyclicResolution,
     SkolemEscape(usize, TypeVarName),
     NotYetImplemented,
+    Ext(E)
 }
 
 // FIXME: Update and revise
@@ -191,11 +193,11 @@ impl Context {
     }
 
     /* Resolve an inference. */
-    pub fn resolve_inference(
+    pub fn resolve_inference<E>(
         &mut self,
         unresolved_inference: UnresolvedInference,
         resolution: MetaVarTypeExpr,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Error<E>> {
         if let TypeExpr::Ext(MetaVar::Inference(resolution_inference_id)) = resolution {
             match self.inferences[resolution_inference_id.id]
                 .opt_resolution
@@ -364,11 +366,11 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
 /* Unification */
 
 impl Context {
-    fn unify(
+    fn unify<E>(
         &mut self,
         type_expr_a: &MetaVarTypeExpr,
         type_expr_b: &MetaVarTypeExpr,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Error<E>> {
         Err(Error::NotYetImplemented)
     }
 }
@@ -409,11 +411,11 @@ impl Context {
 /* Type checking */
 
 impl Context {
-    pub fn check_want_have(
+    pub fn check_want_have<E>(
         &mut self,
         want_type_expr: MetaVarTypeExpr,
         have_type_expr: MetaVarTypeExpr,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Error<E>> {
         // Without higher-rank types, this just becomes unify
         self.unify(&want_type_expr, &have_type_expr)
     }
@@ -423,10 +425,10 @@ impl Context {
 about the unhappy case. */
 
 impl Context {
-    pub fn split_function(
+    pub fn split_function<E>(
         &mut self,
         fn_type_expr: &MetaVarTypeExpr,
-    ) -> Result<(MetaVarTypeExpr, MetaVarTypeExpr), Error> {
+    ) -> Result<(MetaVarTypeExpr, MetaVarTypeExpr), Error<E>> {
         let param_type_expr = self.create_inference_type_expr();
         let result_type_expr = self.create_inference_type_expr();
         let func_type_expr = TypeExpr::func(param_type_expr.clone(), result_type_expr.clone());
@@ -434,11 +436,11 @@ impl Context {
         Ok((param_type_expr, result_type_expr))
     }
 
-    pub fn split_tuple(
+    pub fn split_tuple<E>(
         &mut self,
         tuple_size: usize,
         tuple_type_expr: &MetaVarTypeExpr,
-    ) -> Result<Rc<[MetaVarTypeExpr]>, Error> {
+    ) -> Result<Rc<[MetaVarTypeExpr]>, Error<E>> {
         let elements = std::iter::repeat_with(|| self.create_inference_type_expr())
             .take(tuple_size)
             .collect::<Vec<MetaVarTypeExpr>>();

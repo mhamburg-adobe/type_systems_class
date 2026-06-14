@@ -11,7 +11,7 @@ pub enum Error<E> {
     CyclicResolution,
     SkolemEscape(usize, TypeVarName),
     NotYetImplemented,
-    Ext(E)
+    Ext(E),
 }
 
 // FIXME: Update and revise

@@ -330,8 +330,8 @@ impl Context {
             .map(|(_, lv_type)| lv_type)
             .cloned();
         match opt_var_type {
-            None => Err(Error::Ext(ErrorExt::Internal(InternalError::VariableNotFound(
-                local_name.clone()),
+            None => Err(Error::Ext(ErrorExt::Internal(
+                InternalError::VariableNotFound(local_name.clone()),
             ))),
             Some(VariableType::Instance(instance)) => Ok(instance),
             Some(VariableType::Declaration(decl_type_expr)) => {
@@ -413,17 +413,22 @@ impl Context {
                 )
             }
             WantType::Check(want_type_expr) => {
-                self.with_split_tuple(element_exprs.len(), &want_type_expr,
-                |inner_ctx, element_type_exprs | {
-                // Check each element. split_tuple should have ensured that the counts match.
-                assert!(element_exprs.len() == element_type_exprs.len());
-                for (expr, type_expr) in element_exprs.iter().zip(element_type_exprs.iter()) {
-                    // We need to clone because we may not own the slice inside element_type_exprs.
-                    inner_ctx.check_expr(WantType::Check(type_expr.clone()), expr)?;
-                }
-                // If successful, report it
-                Ok(())
-            })}
+                self.with_split_tuple(
+                    element_exprs.len(),
+                    &want_type_expr,
+                    |inner_ctx, element_type_exprs| {
+                        // Check each element. split_tuple should have ensured that the counts match.
+                        assert!(element_exprs.len() == element_type_exprs.len());
+                        for (expr, type_expr) in element_exprs.iter().zip(element_type_exprs.iter())
+                        {
+                            // We need to clone because we may not own the slice inside element_type_exprs.
+                            inner_ctx.check_expr(WantType::Check(type_expr.clone()), expr)?;
+                        }
+                        // If successful, report it
+                        Ok(())
+                    },
+                )
+            }
         }
     }
 
@@ -449,13 +454,16 @@ impl Context {
             }
             WantType::Check(want_type_expr) => {
                 // We split the want type as a function and then check its logic.
-                self.with_split_function(&want_type_expr, |inner_ctx,param_type_expr, result_type_expr|
-                inner_ctx.with_var_check_expr_type(
-                    param_name.clone(),
-                    VariableType::Instance(param_type_expr),
-                    result_type_expr,
-                    body_expr,
-                )
+                self.with_split_function(
+                    &want_type_expr,
+                    |inner_ctx, param_type_expr, result_type_expr| {
+                        inner_ctx.with_var_check_expr_type(
+                            param_name.clone(),
+                            VariableType::Instance(param_type_expr),
+                            result_type_expr,
+                            body_expr,
+                        )
+                    },
                 )
             }
         }
@@ -619,7 +627,7 @@ impl Context {
             WantType::Check(want_type_expr) => self
                 .type_logic_context
                 .get_mut()
-                .check_want_have(want_type_expr, have_type_expr)
+                .check_want_have(want_type_expr, have_type_expr),
         }
     }
 
@@ -651,11 +659,15 @@ impl Context {
     }
 
     fn create_inference_metavar(&mut self) -> MetaVar {
-        self.type_logic_context.get_mut().create_inference_meta_var()
+        self.type_logic_context
+            .get_mut()
+            .create_inference_meta_var()
     }
 
     fn create_inference_variable_type_expr(&mut self) -> MetaVarTypeExpr {
-        self.type_logic_context.get_mut().create_inference_type_expr()
+        self.type_logic_context
+            .get_mut()
+            .create_inference_type_expr()
     }
 
     /* Resolve an unresolved inference variable thereby eating the unresolved inference. */
@@ -676,11 +688,13 @@ impl Context {
     fn with_split_function<F>(
         &mut self,
         fn_type_expr: &MetaVarTypeExpr,
-        inner: F
+        inner: F,
     ) -> Result<(), Error>
-    where F: FnOnce(&mut Self, MetaVarTypeExpr, MetaVarTypeExpr) -> Result<(), Error>
-     {
-        let (param_type_expr, result_type_expr) = self.type_logic_context
+    where
+        F: FnOnce(&mut Self, MetaVarTypeExpr, MetaVarTypeExpr) -> Result<(), Error>,
+    {
+        let (param_type_expr, result_type_expr) = self
+            .type_logic_context
             .get_mut()
             .split_function(&fn_type_expr)?;
 
@@ -691,17 +705,18 @@ impl Context {
         &mut self,
         tuple_size: usize,
         tuple_type_expr: &MetaVarTypeExpr,
-        inner: F
+        inner: F,
     ) -> Result<(), Error>
-    where F : FnOnce(&mut Self, Rc<[MetaVarTypeExpr]>) -> Result<(),Error> 
+    where
+        F: FnOnce(&mut Self, Rc<[MetaVarTypeExpr]>) -> Result<(), Error>,
     {
         // FIXME: This should become with_split_tuple so that we don't have a problem with
         // receiving skolems from quantification.
-        let elements =
-        self.type_logic_context
+        let elements = self
+            .type_logic_context
             .get_mut()
             .split_tuple(tuple_size, tuple_type_expr)?;
-        inner( self, elements )
+        inner(self, elements)
     }
 }
 

@@ -667,6 +667,8 @@ impl Context {
     /* Split a type instance expression into a parameter and a result type instance.
     If the input type instance is not a function or an unresolved inference variable,
     then we generate an error. */
+    // FIXME: This should become with_split_function so that we don't have a problem with
+    // receiving skolems from quantification.
     fn split_function(
         &mut self,
         fn_type_expr: &MetaVarTypeExpr,
@@ -682,6 +684,8 @@ impl Context {
         tuple_size: usize,
         tuple_type_expr: &MetaVarTypeExpr,
     ) -> Result<Rc<[MetaVarTypeExpr]>, Error> {
+        // FIXME: This should become with_split_tuple so that we don't have a problem with
+        // receiving skolems from quantification.
         self.unification
             .get_mut()
             .split_tuple(tuple_size, tuple_type_expr)

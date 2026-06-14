@@ -608,13 +608,11 @@ impl Context {
             WantType::Infer(unresolved_inference) => {
                 self.resolve_inference_variable(unresolved_inference, have_type_expr)
             }
-            WantType::Check(want_type_expr) => {
-                // Without higher-rank types, this just becomes unify
-                self.unification
-                    .get_mut()
-                    .unify(&want_type_expr, &have_type_expr)
-                    .map_err(Error::Unification)
-            }
+            WantType::Check(want_type_expr) => self
+                .unification
+                .get_mut()
+                .check_want_have(want_type_expr, have_type_expr)
+                .map_err(Error::Unification),
         }
     }
 

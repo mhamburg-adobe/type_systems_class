@@ -364,7 +364,7 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
 /* Unification */
 
 impl Context {
-    pub fn unify(
+    fn unify(
         &mut self,
         type_expr_a: &MetaVarTypeExpr,
         type_expr_b: &MetaVarTypeExpr,
@@ -403,6 +403,19 @@ impl Context {
             }
         });
         lambda::TypeDecl { type_decl_expr }
+    }
+}
+
+/* Type checking */
+
+impl Context {
+    pub fn check_want_have(
+        &mut self,
+        want_type_expr: MetaVarTypeExpr,
+        have_type_expr: MetaVarTypeExpr,
+    ) -> Result<(), Error> {
+        // Without higher-rank types, this just becomes unify
+        self.unify(&want_type_expr, &have_type_expr)
     }
 }
 

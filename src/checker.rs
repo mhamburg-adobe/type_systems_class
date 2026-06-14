@@ -8,6 +8,12 @@ use lambda::Expr;
 use lambda::LocalName;
 use std::rc::Rc;
 
+/* We set up our error type based on an extension of the type logic. This way we can call into scoped logic
+in the latter and pass back error messages from either that module or this one. If we want to hide this
+externally, we could write a function to flip unification::Error<ErrorExt> into an error type that
+puts these errors on top and puts the unification errors inside a selector -- presumably as
+unification::Error<Never>.  */
+
 pub type Error = unification::Error<ErrorExt>;
 pub enum ErrorExt {
     IllegalRecursion(LocalName),

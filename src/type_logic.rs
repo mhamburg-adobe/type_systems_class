@@ -438,17 +438,20 @@ impl Context {
         inner(self, param_type_expr, result_type_expr)
     }
 
-    pub fn split_tuple<E>(
+    pub fn with_split_tuple<E,F>(
         &mut self,
         tuple_size: usize,
         tuple_type_expr: &MetaVarTypeExpr,
-    ) -> Result<Rc<[MetaVarTypeExpr]>, Error<E>> {
+        inner: F
+    ) -> Result<(), Error<E>>
+    where F : FnOnce(&mut Self, Rc<[MetaVarTypeExpr]>) -> Result<(), Error<E>>
+    {
         let elements = std::iter::repeat_with(|| self.create_inference_type_expr())
             .take(tuple_size)
             .collect::<Vec<MetaVarTypeExpr>>();
         let elements_rc: Rc<[MetaVarTypeExpr]> = Rc::from(elements);
         let new_tuple_type = TypeExpr::tuple_from_rc(elements_rc.clone());
         self.unify(tuple_type_expr, &new_tuple_type)?;
-        Ok(elements_rc)
+        inner(self, elements_rc)
     }
 }

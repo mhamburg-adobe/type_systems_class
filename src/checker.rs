@@ -707,13 +707,9 @@ impl Context {
     where
         F: FnOnce(&mut Self, Rc<[MetaVarTypeExpr]>) -> Result<(), Error>,
     {
-        // FIXME: This should become with_split_tuple so that we don't have a problem with
-        // receiving skolems from quantification.
-        let elements = self
-            .type_logic_context
-            .get_mut()
-            .split_tuple(tuple_size, tuple_type_expr)?;
-        inner(self, elements)
+        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
+        type_logic_context.with_split_tuple(tuple_size, tuple_type_expr,
+        |_,elements| inner(self, elements))
     }
 }
 

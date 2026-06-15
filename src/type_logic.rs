@@ -48,7 +48,7 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-pub type MetaVarTypeExpr = TypeExpr<MetaVar>;
+pub type TypeInstance = TypeExpr<MetaVar>;
 
 #[derive(Clone)]
 pub enum MetaVar {
@@ -56,9 +56,9 @@ pub enum MetaVar {
     Skolem(SkolemId),
 }
 
-impl MetaVarTypeExpr {
+impl TypeInstance {
     pub fn meta_var(mv: MetaVar) -> Self {
-        TypeExpr::ext(mv)
+        Self::ext(mv)
     }
 }
 
@@ -96,7 +96,7 @@ struct SkolemEntry {
 /* We store the information about inference variables in an array inference entries in the context. */
 struct InferenceEntry {
     reachable_from_depth: ScopeDepth,
-    opt_resolution: Option<MetaVarTypeExpr>,
+    opt_resolution: Option<TypeInstance>,
 }
 
 /* We use a non-cloneable/copyable type to linearize inference resolution. */
@@ -106,8 +106,8 @@ pub struct UnresolvedInference {
 }
 
 impl UnresolvedInference {
-    pub fn convert_to_inference_variable_type_expr(self) -> MetaVarTypeExpr {
-        MetaVarTypeExpr::meta_var(MetaVar::Inference(self.inference_id))
+    pub fn convert_to_inference_variable_type_instance(self) -> TypeInstance {
+        TypeInstance::meta_var(MetaVar::Inference(self.inference_id))
     }
 }
 
@@ -193,15 +193,15 @@ impl Context {
         inference_id
     }
 
-    pub fn create_inference_meta_var(&mut self) -> MetaVar {
+    pub fn create_inference_variable_meta_var(&mut self) -> MetaVar {
         MetaVar::Inference(self.create_inference_id())
     }
 
-    pub fn create_inference_type_expr(&mut self) -> MetaVarTypeExpr {
-        MetaVarTypeExpr::meta_var(self.create_inference_meta_var())
+    pub fn create_inference_variable_type_instance(&mut self) -> TypeInstance {
+        TypeInstance::meta_var(self.create_inference_variable_meta_var())
     }
 
-    pub fn with_unresolved_inference<E, F>(&mut self, inner: F) -> Result<MetaVarTypeExpr, E>
+    pub fn with_unresolved_inference<E, F>(&mut self, inner: F) -> Result<TypeInstance, E>
     where
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), E>,
     {
@@ -210,7 +210,7 @@ impl Context {
         // Do a little pruning in case this inference existed only to be resolved.
         match self.inferences[inference_id.id].opt_resolution.clone() {
             Some(resolution) => Ok(resolution),
-            None => Ok(MetaVarTypeExpr::ext(MetaVar::Inference(inference_id))),
+            None => Ok(TypeInstance::ext(MetaVar::Inference(inference_id))),
         }
     }
 
@@ -218,9 +218,9 @@ impl Context {
     pub fn resolve_inference<E>(
         &mut self,
         unresolved_inference: UnresolvedInference,
-        resolution: MetaVarTypeExpr,
+        resolution: TypeInstance,
     ) -> Result<(), Error<E>> {
-        if let TypeExpr::Ext(MetaVar::Inference(resolution_inference_id)) = resolution {
+        if let TypeInstance::Ext(MetaVar::Inference(resolution_inference_id)) = resolution {
             match self.inferences[resolution_inference_id.id]
                 .opt_resolution
                 .clone()
@@ -242,7 +242,7 @@ impl Context {
                         } else {
                             // We checked above that we are in the None case for the resolution
                             self.inferences[resolution_inference_id.id].opt_resolution = Some(
-                                unresolved_inference.convert_to_inference_variable_type_expr(),
+                                unresolved_inference.convert_to_inference_variable_type_instance(),
                             );
                         }
                     }
@@ -258,7 +258,7 @@ impl Context {
         let inference_depth =
             self.inferences[unresolved_inference.inference_id.id].reachable_from_depth;
 
-        self.pruned_iter_type_expr(&resolution)
+        self.pruned_iter_type_instance(&resolution)
             .try_for_each(|mv| match mv {
                 MetaVar::Inference(leaf_inference_id) => {
                     if *leaf_inference_id == unresolved_inference.inference_id {
@@ -286,7 +286,7 @@ impl Context {
         current depth. */
 
         if inference_depth < self.current_scope_depth {
-            self.reduce_reachable_from_depth_for_type_expr(inference_depth, &resolution);
+            self.reduce_reachable_from_depth_for_type_instance(inference_depth, &resolution);
         };
 
         self.inferences[unresolved_inference.inference_id.id].opt_resolution =
@@ -295,18 +295,18 @@ impl Context {
         Ok(())
     }
 
-    fn reduce_reachable_from_depth_for_type_expr(
+    fn reduce_reachable_from_depth_for_type_instance(
         &mut self,
         new_depth: ScopeDepth,
-        type_expr: &MetaVarTypeExpr,
+        type_instance: &TypeInstance,
     ) {
-        type_expr.iter().for_each(|mv| match mv {
+        type_instance.iter().for_each(|mv| match mv {
             MetaVar::Inference(inference_id) => {
                 if new_depth < self.inferences[inference_id.id].reachable_from_depth {
                     if let Some(resolution) =
                         self.inferences[inference_id.id].opt_resolution.clone()
                     {
-                        self.reduce_reachable_from_depth_for_type_expr(new_depth, &resolution)
+                        self.reduce_reachable_from_depth_for_type_instance(new_depth, &resolution)
                     }
                     self.inferences[inference_id.id].reachable_from_depth = new_depth;
                 }
@@ -318,15 +318,15 @@ impl Context {
     /* Compact out all of the resolutions in a type expression so that inference
     variables only appear at the leaves. */
 
-    fn prune_resolved_inferences(&mut self, type_expr: &MetaVarTypeExpr) -> MetaVarTypeExpr {
-        type_expr.bind(&mut |mv| match mv {
+    fn prune_resolved_inferences(&mut self, type_instance: &TypeInstance) -> TypeInstance {
+        type_instance.bind(&mut |mv| match mv {
             MetaVar::Inference(inference_id) => {
                 match self.inferences[inference_id.id].opt_resolution.clone() {
                     Some(resolution) => self.prune_resolved_inferences(&resolution),
-                    None => TypeExpr::ext(mv.clone()),
+                    None => TypeInstance::meta_var(mv.clone()),
                 }
             }
-            MetaVar::Skolem(_) => TypeExpr::ext(mv.clone()),
+            MetaVar::Skolem(_) => TypeInstance::meta_var(mv.clone()),
         })
     }
 }
@@ -335,27 +335,27 @@ impl Context {
 and reporting type extensions. */
 
 impl Context {
-    fn pruned_iter_type_expr<'a>(&'a self, type_expr: &'a MetaVarTypeExpr) -> PrunedIter<'a> {
+    fn pruned_iter_type_instance<'a>(&'a self, type_instance: &'a TypeInstance) -> PrunedIter<'a> {
         PrunedIter {
             ctx: self,
-            stack: vec![type_expr],
+            stack: vec![type_instance],
         }
     }
 }
 
 struct PrunedIter<'a> {
     ctx: &'a Context,
-    stack: Vec<&'a MetaVarTypeExpr>,
+    stack: Vec<&'a TypeInstance>,
 }
 
 impl<'a> std::iter::Iterator for PrunedIter<'a> {
     type Item = &'a MetaVar;
 
     fn next(&mut self) -> Option<Self::Item> {
-        while let Some(top_expr) = self.stack.pop() {
-            use TypeExpr as TE;
-            match top_expr {
-                TE::Ext(x) => {
+        while let Some(top_instance) = self.stack.pop() {
+            use TypeInstance as TI;
+            match top_instance {
+                TI::Ext(x) => {
                     if let MetaVar::Inference(inference_id) = x {
                         match &self.ctx.inferences[inference_id.id].opt_resolution {
                             Some(res) => self.stack.push(res),
@@ -363,17 +363,17 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
                         }
                     }
                 }
-                TE::Unit => (),
-                TE::Named(_) => (),
-                TE::Func(func_expr) => {
+                TI::Unit => (),
+                TI::Named(_) => (),
+                TI::Func(func_expr) => {
                     self.stack.push(&func_expr.result);
                     self.stack.push(&func_expr.param);
                 }
-                TE::Apply(apply_expr) => {
+                TI::Apply(apply_expr) => {
                     self.stack.push(&apply_expr.arg);
                     self.stack.push(&apply_expr.constructor);
                 }
-                TE::Tuple(elements) => {
+                TI::Tuple(elements) => {
                     for element in elements.iter().rev() {
                         self.stack.push(element)
                     }
@@ -390,8 +390,8 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
 impl Context {
     fn unify<E>(
         &mut self,
-        type_expr_a: &MetaVarTypeExpr,
-        type_expr_b: &MetaVarTypeExpr,
+        type_instance_a: &TypeInstance,
+        type_instance_b: &TypeInstance,
     ) -> Result<(), Error<E>> {
         Err(Error::NotYetImplemented)
     }
@@ -402,7 +402,7 @@ impl Context {
 impl Context {
     pub fn generalize_type_instance(
         &mut self,
-        instance_type: &MetaVarTypeExpr,
+        instance_type: &TypeInstance,
     ) -> lambda::TypeDecl {
         let pruned = self.prune_resolved_inferences(instance_type);
         let mut synthetic_variables: HashMap<InferenceId, lambda::TypeDeclExpr> = HashMap::new();
@@ -435,11 +435,11 @@ impl Context {
 impl Context {
     pub fn check_want_have<E>(
         &mut self,
-        want_type_expr: MetaVarTypeExpr,
-        have_type_expr: MetaVarTypeExpr,
+        want_type_instance: TypeInstance,
+        have_type_instance: TypeInstance,
     ) -> Result<(), Error<E>> {
         // Without higher-rank types, this just becomes unify
-        self.unify(&want_type_expr, &have_type_expr)
+        self.unify(&want_type_instance, &have_type_instance)
     }
 }
 
@@ -449,32 +449,32 @@ about the unhappy case. */
 impl Context {
     pub fn with_split_function<E,F>(
         &mut self,
-        fn_type_expr: &MetaVarTypeExpr,
+        fn_type_instance: &TypeInstance,
         inner: F
     ) -> Result<(), Error<E>>
-    where F : FnOnce(&mut Self,MetaVarTypeExpr, MetaVarTypeExpr) -> Result<(), Error<E>>
+    where F : FnOnce(&mut Self,TypeInstance, TypeInstance) -> Result<(), Error<E>>
     {
-        let param_type_expr = self.create_inference_type_expr();
-        let result_type_expr = self.create_inference_type_expr();
-        let split_type_expr = TypeExpr::func(param_type_expr.clone(), result_type_expr.clone());
-        self.unify(fn_type_expr, &split_type_expr)?;
-        inner(self, param_type_expr, result_type_expr)
+        let param_type_instance = self.create_inference_variable_type_instance();
+        let result_type_instance = self.create_inference_variable_type_instance();
+        let split_type_instance = TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
+        self.unify(fn_type_instance, &split_type_instance)?;
+        inner(self, param_type_instance, result_type_instance)
     }
 
     pub fn with_split_tuple<E,F>(
         &mut self,
         tuple_size: usize,
-        tuple_type_expr: &MetaVarTypeExpr,
+        tuple_type_instance: &TypeInstance,
         inner: F
     ) -> Result<(), Error<E>>
-    where F : FnOnce(&mut Self, Rc<[MetaVarTypeExpr]>) -> Result<(), Error<E>>
+    where F : FnOnce(&mut Self, Rc<[TypeInstance]>) -> Result<(), Error<E>>
     {
-        let elements = std::iter::repeat_with(|| self.create_inference_type_expr())
+        let elements = std::iter::repeat_with(|| self.create_inference_variable_type_instance())
             .take(tuple_size)
-            .collect::<Vec<MetaVarTypeExpr>>();
-        let elements_rc: Rc<[MetaVarTypeExpr]> = Rc::from(elements);
-        let new_tuple_type = TypeExpr::tuple_from_rc(elements_rc.clone());
-        self.unify(tuple_type_expr, &new_tuple_type)?;
+            .collect::<Vec<TypeInstance>>();
+        let elements_rc: Rc<[TypeInstance]> = Rc::from(elements);
+        let new_tuple_type_instance = TypeInstance::tuple_from_rc(elements_rc.clone());
+        self.unify(tuple_type_instance, &new_tuple_type_instance)?;
         inner(self, elements_rc)
     }
 }

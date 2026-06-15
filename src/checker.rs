@@ -110,13 +110,16 @@ inference. */
 
 impl CheckType {
     fn as_type_instance<F>(self, inner: F) -> Result<(), Error>
-    where F : FnOnce(TypeInstance) -> Result< (), Error>
+    where
+        F: FnOnce(TypeInstance) -> Result<(), Error>,
     {
         match self {
             CheckType::Infer(unresolved_inference) => {
                 inner(unresolved_inference.convert_to_inference_variable_type_instance())
             }
-            CheckType::Check(want_type_instance) => inner(want_type_instance.convert_to_type_instance()),
+            CheckType::Check(want_type_instance) => {
+                inner(want_type_instance.convert_to_type_instance())
+            }
         }
     }
 }
@@ -287,19 +290,17 @@ impl Context {
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
                 check_type.as_type_instance(|check_type_instance| {
-                self.check_expr_type(check_type_instance.clone(), &if_expr.consequent_expr)?;
-                self.check_expr_type(check_type_instance, &if_expr.alternative_expr)
-            })
+                    self.check_expr_type(check_type_instance.clone(), &if_expr.consequent_expr)?;
+                    self.check_expr_type(check_type_instance, &if_expr.alternative_expr)
+                })
             }
-            E::Apply(apply_expr) => {
-                check_type.as_type_instance(|result_type_instance| {
+            E::Apply(apply_expr) => check_type.as_type_instance(|result_type_instance| {
                 let param_type_instance = self.create_inference_variable_type_instance();
                 let fn_type_instance =
                     TypeInstance::func(param_type_instance.clone(), result_type_instance);
                 self.check_expr_type(fn_type_instance, &apply_expr.fn_expr)?;
                 self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
-                })
-            }
+            }),
             E::Lambda(lambda_expr) => {
                 self.check_lambda(check_type, &lambda_expr.param_name, &lambda_expr.body_expr)
             }

@@ -261,25 +261,7 @@ impl Context {
     decls, we do not need to check those either at this point. */
 
     fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
-        let mut variable_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
-        type_decl.map(&mut |ex| match ex {
-            type_logic::DeclExtension::TypeVar(type_var_name) => {
-                let opt_replacement = variable_replacements
-                    .iter()
-                    .rev()
-                    .find(|(name, _)| name == type_var_name)
-                    .map(|(_, replacement)| replacement);
-                match opt_replacement {
-                    Some(rep) => rep.clone(),
-                    None => {
-                        let rep = self.create_inference_variable_metavar();
-                        variable_replacements.push((type_var_name.clone(), rep.clone()));
-                        rep
-                    }
-                }
-            }
-            type_logic::DeclExtension::MetaVar(mvar) => mvar.clone(),
-        })
+        self.type_logic_context.get_mut().instantiate_type_decl(type_decl)
     }
 
     /* We now have the pieces we need in order to handle variable instantiation. */

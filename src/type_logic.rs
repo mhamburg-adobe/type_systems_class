@@ -492,3 +492,32 @@ impl Context {
         self.instantiate_const(&TypeName::new("Bool"))
     }
 }
+
+/* Type Decl instantiation. This replaces all of the free variables in a TypeDecl with
+inference variable type instances thereby creating a TypeInstance. This action does not
+bring the instantiated type variables into scope because it does not assign them
+a scoped meaning but rather a "hole" to bubble up.  */
+
+impl Context {
+    pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
+        let mut variable_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
+        type_decl.map(&mut |ex| match ex {
+            DeclExtension::TypeVar(type_var_name) => {
+                let opt_replacement = variable_replacements
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| name == type_var_name)
+                    .map(|(_, replacement)| replacement);
+                match opt_replacement {
+                    Some(rep) => rep.clone(),
+                    None => {
+                        let rep = self.create_inference_variable_meta_var();
+                        variable_replacements.push((type_var_name.clone(), rep.clone()));
+                        rep
+                    }
+                }
+            }
+            DeclExtension::MetaVar(mvar) => mvar.clone(),
+        })
+    }
+}

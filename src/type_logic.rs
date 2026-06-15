@@ -132,6 +132,18 @@ pub enum DeclExtension {
     MetaVar(MetaVar),
 }
 
+/* We wrap want types so that we can apply special treatment.   */
+
+pub struct WantTypeInstance {
+    want_instance: TypeInstance,
+}
+
+impl WantTypeInstance {
+    pub fn convert_to_type_instance(self) -> TypeInstance {
+        self.want_instance
+    }
+}
+
 pub struct Context {
     current_scope_depth: ScopeDepth,
     inferences: Vec<InferenceEntry>,
@@ -427,16 +439,29 @@ impl Context {
     }
 }
 
+/* WantTypeInstance construction */
+
+impl Context {
+    pub fn with_want_type_instance<E, F>(
+        &mut self,
+        type_instance: TypeInstance,
+        inner: F,
+    ) -> Result<(), Error<E>>
+    where F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>> {
+        inner(self, WantTypeInstance{ want_instance: type_instance })
+    }
+}
+
 /* Type checking */
 
 impl Context {
     pub fn check_want_have<E>(
         &mut self,
-        want_type_instance: TypeInstance,
+        want_type_instance: WantTypeInstance,
         have_type_instance: TypeInstance,
     ) -> Result<(), Error<E>> {
         // Without higher-rank types, this just becomes unify
-        self.unify(&want_type_instance, &have_type_instance)
+        self.unify(&want_type_instance.want_instance, &have_type_instance)
     }
 }
 
@@ -444,9 +469,9 @@ impl Context {
 about the unhappy case. */
 
 impl Context {
-    pub fn with_split_function<E, F>(
+    pub fn with_split_want_function<E, F>(
         &mut self,
-        fn_type_instance: &TypeInstance,
+        fn_want_type_instance: WantTypeInstance,
         inner: F,
     ) -> Result<(), Error<E>>
     where
@@ -456,14 +481,14 @@ impl Context {
         let result_type_instance = self.create_inference_variable_type_instance();
         let split_type_instance =
             TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
-        self.unify(fn_type_instance, &split_type_instance)?;
+        self.unify(&fn_want_type_instance.want_instance, &split_type_instance)?;
         inner(self, param_type_instance, result_type_instance)
     }
 
-    pub fn with_split_tuple<E, F>(
+    pub fn with_split_want_tuple<E, F>(
         &mut self,
         tuple_size: usize,
-        tuple_type_instance: &TypeInstance,
+        tuple_want_type_instance: WantTypeInstance,
         inner: F,
     ) -> Result<(), Error<E>>
     where
@@ -474,7 +499,7 @@ impl Context {
             .collect::<Vec<TypeInstance>>();
         let elements_rc: Rc<[TypeInstance]> = Rc::from(elements);
         let new_tuple_type_instance = TypeInstance::tuple_from_rc(elements_rc.clone());
-        self.unify(tuple_type_instance, &new_tuple_type_instance)?;
+        self.unify(&tuple_want_type_instance.want_instance, &new_tuple_type_instance)?;
         inner(self, elements_rc)
     }
 }

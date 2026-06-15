@@ -261,7 +261,9 @@ impl Context {
     decls, we do not need to check those either at this point. */
 
     fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
-        self.type_logic_context.get_mut().instantiate_type_decl(type_decl)
+        self.type_logic_context
+            .get_mut()
+            .instantiate_type_decl(type_decl)
     }
 
     /* We now have the pieces we need in order to handle variable instantiation. */

@@ -400,10 +400,7 @@ impl Context {
 /* Generalization */
 
 impl Context {
-    pub fn generalize_type_instance(
-        &mut self,
-        instance_type: &TypeInstance,
-    ) -> lambda::TypeDecl {
+    pub fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> lambda::TypeDecl {
         let pruned = self.prune_resolved_inferences(instance_type);
         let mut synthetic_variables: HashMap<InferenceId, lambda::TypeDeclExpr> = HashMap::new();
         let mut synthetic_counter = 0;
@@ -447,27 +444,30 @@ impl Context {
 about the unhappy case. */
 
 impl Context {
-    pub fn with_split_function<E,F>(
+    pub fn with_split_function<E, F>(
         &mut self,
         fn_type_instance: &TypeInstance,
-        inner: F
+        inner: F,
     ) -> Result<(), Error<E>>
-    where F : FnOnce(&mut Self,TypeInstance, TypeInstance) -> Result<(), Error<E>>
+    where
+        F: FnOnce(&mut Self, TypeInstance, TypeInstance) -> Result<(), Error<E>>,
     {
         let param_type_instance = self.create_inference_variable_type_instance();
         let result_type_instance = self.create_inference_variable_type_instance();
-        let split_type_instance = TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
+        let split_type_instance =
+            TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
         self.unify(fn_type_instance, &split_type_instance)?;
         inner(self, param_type_instance, result_type_instance)
     }
 
-    pub fn with_split_tuple<E,F>(
+    pub fn with_split_tuple<E, F>(
         &mut self,
         tuple_size: usize,
         tuple_type_instance: &TypeInstance,
-        inner: F
+        inner: F,
     ) -> Result<(), Error<E>>
-    where F : FnOnce(&mut Self, Rc<[TypeInstance]>) -> Result<(), Error<E>>
+    where
+        F: FnOnce(&mut Self, Rc<[TypeInstance]>) -> Result<(), Error<E>>,
     {
         let elements = std::iter::repeat_with(|| self.create_inference_variable_type_instance())
             .take(tuple_size)

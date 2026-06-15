@@ -85,7 +85,7 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-use type_logic::{MetaVar, TypeInstance, UnresolvedInference, TypeDecl};
+use type_logic::{MetaVar, TypeDecl, TypeInstance, UnresolvedInference};
 
 /* Most of our checking handles both a check path and an inference path. They
 use much the same logic but the inference path potentially exploits the fact
@@ -223,11 +223,7 @@ impl Context {
     stack. The stack will be cleaned up when we exit. Because the inner function returns
     () if it succeeds, we cannot have any skolem leakage through this function. */
 
-    fn with_skolemized_type_decl<F>(
-        &mut self,
-        type_decl: &TypeDecl,
-        inner: F,
-    ) -> Result<(), Error>
+    fn with_skolemized_type_decl<F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error>
     where
         F: FnOnce(&mut Self, TypeInstance) -> Result<(), Error>,
     {
@@ -361,7 +357,8 @@ impl Context {
             E::Apply(apply_expr) => {
                 let param_type_instance = self.create_inference_variable_type_instance();
                 let result_type_instance = want_type.convert_to_type_instance();
-                let fn_type_instance = TypeInstance::func(param_type_instance.clone(), result_type_instance);
+                let fn_type_instance =
+                    TypeInstance::func(param_type_instance.clone(), result_type_instance);
                 self.check_expr_type(fn_type_instance, &apply_expr.fn_expr)?;
                 self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
             }
@@ -663,11 +660,7 @@ impl Context {
     /* Split a type instance expression into a parameter and a result type instance.
     If the input type instance is not a function or an unresolved inference variable,
     then we generate an error. */
-    fn with_split_function<F>(
-        &mut self,
-        fn_type_expr: &TypeInstance,
-        inner: F,
-    ) -> Result<(), Error>
+    fn with_split_function<F>(&mut self, fn_type_expr: &TypeInstance, inner: F) -> Result<(), Error>
     where
         F: FnOnce(&mut Self, TypeInstance, TypeInstance) -> Result<(), Error>,
     {

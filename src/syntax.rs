@@ -21,7 +21,7 @@ expressions without lets as terminal to blocks.
     let z = <expr4>;
 
 If we don't allow free-standing expressions in a block, then this problem goes
-away. 
+away.
 
 */
 

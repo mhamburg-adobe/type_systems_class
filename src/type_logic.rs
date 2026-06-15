@@ -1,5 +1,5 @@
 use crate::lambda;
-use crate::syntax::{ TypeVarName, TypeName };
+use crate::syntax::{TypeName, TypeVarName};
 use crate::type_expr::TypeExpr;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -479,17 +479,16 @@ impl Context {
     }
 }
 
-
 /* Type instances for constants and primitives */
 
 impl Context {
-/* Constants are simply defined by type names for now. */
+    /* Constants are simply defined by type names for now. */
     pub fn instantiate_const(&mut self, type_name: &TypeName) -> TypeInstance {
         TypeInstance::named(type_name)
     }
 
     /* We need booleans when checking if/then/else expressions. */
-pub fn bool_type_instance(&mut self) -> TypeInstance {
-    self.instantiate_const(&TypeName::new("Bool"))
-}
+    pub fn bool_type_instance(&mut self) -> TypeInstance {
+        self.instantiate_const(&TypeName::new("Bool"))
+    }
 }

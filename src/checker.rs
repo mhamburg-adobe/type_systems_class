@@ -329,7 +329,10 @@ impl Context {
                 self.check_type(want_type, instantiated)
             }
             E::Const(type_name) => {
-                let instantiated = self.type_logic_context.get_mut().instantiate_const(type_name);
+                let instantiated = self
+                    .type_logic_context
+                    .get_mut()
+                    .instantiate_const(type_name);
                 self.check_type(want_type, instantiated)
             }
             E::Global(_, type_decl) => {

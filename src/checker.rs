@@ -51,7 +51,7 @@ pub fn check_value_definition(
                         &type_decl,
                         |innermost_ctx, skolemized_type_expr| {
                             innermost_ctx
-                                .check_expr(WantType::Check(skolemized_type_expr), def_expr)
+                                .check_expr(CheckType::Check(skolemized_type_expr), def_expr)
                         },
                     )
                 },
@@ -88,7 +88,7 @@ use type_logic::{MetaVar, TypeDecl, TypeInstance, UnresolvedInference};
 use much the same logic but the inference path potentially exploits the fact
 that we have no type to check against. */
 
-enum WantType {
+enum CheckType {
     Infer(UnresolvedInference),
     Check(TypeInstance),
 }
@@ -97,13 +97,13 @@ enum WantType {
 This consumes the want type because we may need to consume an unresolved
 inference. */
 
-impl WantType {
+impl CheckType {
     fn convert_to_type_instance(self) -> TypeInstance {
         match self {
-            WantType::Infer(unresolved_inference) => {
+            CheckType::Infer(unresolved_inference) => {
                 unresolved_inference.convert_to_inference_variable_type_instance()
             }
-            WantType::Check(type_instance) => type_instance,
+            CheckType::Check(type_instance) => type_instance,
         }
     }
 }
@@ -240,15 +240,15 @@ impl Context {
 
     fn infer_expr_type(&mut self, expr: &Expr) -> Result<TypeInstance, Error> {
         self.with_unresolved_inference(|inner_ctx, unresolved_inference| {
-            inner_ctx.check_expr(WantType::Infer(unresolved_inference), expr)
+            inner_ctx.check_expr(CheckType::Infer(unresolved_inference), expr)
         })
     }
 
     fn check_expr_type(&mut self, expr_type: TypeInstance, expr: &Expr) -> Result<(), Error> {
-        self.check_expr(WantType::Check(expr_type), expr)
+        self.check_expr(CheckType::Check(expr_type), expr)
     }
 
-    fn check_expr(&mut self, want_type: WantType, expr: &Expr) -> Result<(), Error> {
+    fn check_expr(&mut self, want_type: CheckType, expr: &Expr) -> Result<(), Error> {
         use crate::lambda::Expr as E;
         match expr {
             E::Local(local_name) => {
@@ -292,9 +292,9 @@ impl Context {
         }
     }
 
-    fn check_tuple(&mut self, want_type: WantType, element_exprs: &[Expr]) -> Result<(), Error> {
+    fn check_tuple(&mut self, want_type: CheckType, element_exprs: &[Expr]) -> Result<(), Error> {
         match want_type {
-            WantType::Infer(unresolved_inference) => {
+            CheckType::Infer(unresolved_inference) => {
                 let inferred_element_type_exprs = element_exprs
                     .iter()
                     .map(|element_expr| self.infer_expr_type(element_expr))
@@ -304,7 +304,7 @@ impl Context {
                     TypeInstance::Tuple(inferred_element_type_exprs.into()),
                 )
             }
-            WantType::Check(want_type_expr) => {
+            CheckType::Check(want_type_expr) => {
                 self.with_split_tuple(
                     element_exprs.len(),
                     &want_type_expr,
@@ -314,7 +314,7 @@ impl Context {
                         for (expr, type_expr) in element_exprs.iter().zip(element_type_exprs.iter())
                         {
                             // We need to clone because we may not own the slice inside element_type_exprs.
-                            inner_ctx.check_expr(WantType::Check(type_expr.clone()), expr)?;
+                            inner_ctx.check_expr(CheckType::Check(type_expr.clone()), expr)?;
                         }
                         // If successful, report it
                         Ok(())
@@ -326,12 +326,12 @@ impl Context {
 
     fn check_lambda(
         &mut self,
-        want_type: WantType,
+        want_type: CheckType,
         param_name: &LocalName,
         body_expr: &Expr,
     ) -> Result<(), Error> {
         match want_type {
-            WantType::Infer(unresolved_inference) => {
+            CheckType::Infer(unresolved_inference) => {
                 // We create the param and result types and then use inference to fill them in.
                 let param_type_instance = self.create_inference_variable_type_instance();
                 let result_type_instance = self.with_var_infer_expr_type(
@@ -344,7 +344,7 @@ impl Context {
                     TypeInstance::func(param_type_instance, result_type_instance),
                 )
             }
-            WantType::Check(want_type_expr) => {
+            CheckType::Check(want_type_expr) => {
                 // We split the want type as a function and then check its logic.
                 self.with_split_function(
                     &want_type_expr,
@@ -363,7 +363,7 @@ impl Context {
 
     fn check_let_var(
         &mut self,
-        want_type: WantType,
+        want_type: CheckType,
         var_name: LocalName,
         opt_type_decl: &Option<lambda::TypeDecl>,
         def_expr: &Expr,
@@ -374,12 +374,12 @@ impl Context {
                 let var_type_decl = self.import_lexical_lambda_type_decl(var_type_decl);
                 let body_var_type = VariableType::Declaration(var_type_decl.clone());
                 match want_type {
-                    WantType::Infer(_) => {
+                    CheckType::Infer(_) => {
                         // When inferring, we flow def to body.
                         self.check_declared_var(var_name.clone(), &var_type_decl, def_expr)?;
                         self.with_var_check_expr(var_name, body_var_type, want_type, body_expr)
                     }
-                    WantType::Check(_) => {
+                    CheckType::Check(_) => {
                         // When checking we check the body before the def to make best use of the want_type.
                         self.with_var_check_expr(
                             var_name.clone(),
@@ -393,7 +393,7 @@ impl Context {
             }
             None => {
                 match want_type {
-                    WantType::Infer(_) => {
+                    CheckType::Infer(_) => {
                         // Inferring both sides, so we proceed definition to body.
                         if allow_recursion(def_expr) {
                             // Recursive, so we need to create a variable type to share on both branches.
@@ -421,7 +421,7 @@ impl Context {
                             )
                         }
                     }
-                    WantType::Check(_) => {
+                    CheckType::Check(_) => {
                         // We are going to check the body which creates information that will flow back to
                         // the definition via the variable type.
                         let var_type_expr = self.create_inference_variable_type_instance();
@@ -453,7 +453,7 @@ impl Context {
         &mut self,
         var_name: LocalName,
         var_type: VariableType,
-        want_type: WantType,
+        want_type: CheckType,
         expr: &Expr,
     ) -> Result<(), Error> {
         self.with_var(var_name, var_type, |inner_ctx| {
@@ -479,7 +479,7 @@ impl Context {
         expr_type: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_var_check_expr(var_name, var_type, WantType::Check(expr_type), expr)
+        self.with_var_check_expr(var_name, var_type, CheckType::Check(expr_type), expr)
     }
 
     fn check_declared_var(
@@ -497,7 +497,7 @@ impl Context {
             inner_ctx.with_skolemized_type_decl(
                 type_decl,
                 |inner_ctx2, skolemized_var_type_expr| {
-                    inner_ctx2.check_expr(WantType::Check(skolemized_var_type_expr), def_expr)
+                    inner_ctx2.check_expr(CheckType::Check(skolemized_var_type_expr), def_expr)
                 },
             )
         })
@@ -505,19 +505,21 @@ impl Context {
 
     fn check_bool(&mut self, expr: &Expr) -> Result<(), Error> {
         let bool_type_instance = self.bool_type_instance();
-        self.check_expr(WantType::Check(bool_type_instance), expr)
+        self.check_expr(CheckType::Check(bool_type_instance), expr)
     }
 
     fn check_type(
         &mut self,
-        want_type: WantType,
+        want_type: CheckType,
         have_type_expr: TypeInstance,
     ) -> Result<(), Error> {
         match want_type {
-            WantType::Infer(unresolved_inference) => {
+            CheckType::Infer(unresolved_inference) => {
                 self.resolve_inference_variable(unresolved_inference, have_type_expr)
             }
-            WantType::Check(want_type_expr) => self.check_want_have(want_type_expr, have_type_expr),
+            CheckType::Check(want_type_expr) => {
+                self.check_want_have(want_type_expr, have_type_expr)
+            }
         }
     }
 
@@ -541,7 +543,7 @@ impl Context {
 /* Type Logic Context bridge code */
 
 impl Context {
-fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<TypeInstance, Error>
+    fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<TypeInstance, Error>
     where
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), Error>,
     {
@@ -654,14 +656,14 @@ fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<TypeInstance, Err
             .instantiate_type_decl(type_decl)
     }
 
-    fn instantiate_const(&mut self, type_name: &TypeName) -> TypeInstance
-    {
-    self.type_logic_context.get_mut().instantiate_const(type_name)
+    fn instantiate_const(&mut self, type_name: &TypeName) -> TypeInstance {
+        self.type_logic_context
+            .get_mut()
+            .instantiate_const(type_name)
     }
 
-    fn bool_type_instance(&mut self) -> TypeInstance
-    {
-    self.type_logic_context.get_mut().bool_type_instance()
+    fn bool_type_instance(&mut self) -> TypeInstance {
+        self.type_logic_context.get_mut().bool_type_instance()
     }
 
     pub fn check_want_have(
@@ -669,11 +671,15 @@ fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<TypeInstance, Err
         want_type_instance: TypeInstance,
         have_type_instance: TypeInstance,
     ) -> Result<(), Error> {
-        self.type_logic_context.get_mut().check_want_have(want_type_instance, have_type_instance)
+        self.type_logic_context
+            .get_mut()
+            .check_want_have(want_type_instance, have_type_instance)
     }
 
     fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> lambda::TypeDecl {
-        self.type_logic_context.get_mut().generalize_type_instance(instance_type)
+        self.type_logic_context
+            .get_mut()
+            .generalize_type_instance(instance_type)
     }
 }
 

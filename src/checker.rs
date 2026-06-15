@@ -1,7 +1,7 @@
 /* Type Checker */
 
 use crate::lambda;
-use crate::syntax::TypeVarName;
+use crate::syntax::{TypeName, TypeVarName};
 use crate::type_logic;
 use lambda::Expr;
 use lambda::LocalName;
@@ -72,10 +72,7 @@ pub fn check_value_definition(
             } else {
                 ctx.with_var_infer_expr_type(local_name, VariableType::IllegalRecursion, def_expr)?
             };
-            Ok(ctx
-                .type_logic_context
-                .get_mut()
-                .generalize_type_instance(&inferred_variable_type_expr))
+            Ok(ctx.generalize_type_instance(&inferred_variable_type_expr))
         }
     }
 }
@@ -212,60 +209,6 @@ impl Context {
             )
     }
 
-    /* Take a local type decl and convert it int a type instance by skolemizing the
-    type variables referenced in the type decl and pushing them onto the type variable
-    stack. The stack will be cleaned up when we exit. Because the inner function returns
-    () if it succeeds, we cannot have any skolem leakage through this function. */
-
-    fn with_skolemized_type_decl<F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error>
-    where
-        F: FnOnce(&mut Self, TypeInstance) -> Result<(), Error>,
-    {
-        // Remember the type vars stack height and skolem scope so we can reset them
-        let old_type_vars_height = self.type_vars.len();
-        // See notes about unsafe logic and scoped operations
-        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_nested_scope(|_| {
-            // Generate a skolemized version of the declared type expression generating new
-            // skolems for each type variable we encounter, pushing the new skolems onto the
-            // type vars stack, and only generating instances once.
-            let skolemized_type_expr: TypeInstance = type_decl.map(&mut |ex| match ex {
-                type_logic::DeclExtension::MetaVar(mv) => mv.clone(),
-                type_logic::DeclExtension::TypeVar(type_var_name) => {
-                    let option_rep = self.find_type_var_rep(old_type_vars_height, type_var_name);
-                    match option_rep {
-                        Some(rep_type_instance) => rep_type_instance.clone(),
-                        None => {
-                            let sk = self
-                                .type_logic_context
-                                .get_mut()
-                                .create_skolem(type_var_name.clone());
-                            self.type_vars.push((type_var_name.clone(), sk.clone()));
-                            sk
-                        }
-                    }
-                }
-            });
-            // Run inner.
-            let rx = inner(self, skolemized_type_expr);
-            // Reset the type vars state.
-            self.type_vars.truncate(old_type_vars_height);
-            rx
-        })
-    }
-
-    /* When we reference a variable referenced within a lexical type declaration expression, we
-    instantiate it as a fresh inference variable. Since these variables are not in scope — the
-    inference variables bubble up — they do not extend the set of type variable mappings in scope.
-    Since we reference the in scope variables as part of converting lambda type decls into lexical type
-    decls, we do not need to check those either at this point. */
-
-    fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
-        self.type_logic_context
-            .get_mut()
-            .instantiate_type_decl(type_decl)
-    }
-
     /* We now have the pieces we need in order to handle variable instantiation. */
 
     fn instantiate_local(&mut self, local_name: &LocalName) -> Result<TypeInstance, Error> {
@@ -313,10 +256,7 @@ impl Context {
                 self.check_type(want_type, instantiated)
             }
             E::Const(type_name) => {
-                let instantiated = self
-                    .type_logic_context
-                    .get_mut()
-                    .instantiate_const(type_name);
+                let instantiated = self.instantiate_const(type_name);
                 self.check_type(want_type, instantiated)
             }
             E::Global(_, type_decl) => {
@@ -564,7 +504,7 @@ impl Context {
     }
 
     fn check_bool(&mut self, expr: &Expr) -> Result<(), Error> {
-        let bool_type_instance = self.type_logic_context.get_mut().bool_type_instance();
+        let bool_type_instance = self.bool_type_instance();
         self.check_expr(WantType::Check(bool_type_instance), expr)
     }
 
@@ -577,10 +517,7 @@ impl Context {
             WantType::Infer(unresolved_inference) => {
                 self.resolve_inference_variable(unresolved_inference, have_type_expr)
             }
-            WantType::Check(want_type_expr) => self
-                .type_logic_context
-                .get_mut()
-                .check_want_have(want_type_expr, have_type_expr),
+            WantType::Check(want_type_expr) => self.check_want_have(want_type_expr, have_type_expr),
         }
     }
 
@@ -599,8 +536,12 @@ impl Context {
         self.vars.truncate(old_height);
         rx
     }
+}
 
-    fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<TypeInstance, Error>
+/* Type Logic Context bridge code */
+
+impl Context {
+fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<TypeInstance, Error>
     where
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), Error>,
     {
@@ -624,7 +565,6 @@ impl Context {
     }
 
     /* Resolve an unresolved inference variable thereby eating the unresolved inference. */
-
     fn resolve_inference_variable(
         &mut self,
         unresolved_inference: UnresolvedInference,
@@ -633,6 +573,48 @@ impl Context {
         self.type_logic_context
             .get_mut()
             .resolve_inference(unresolved_inference, resolution)
+    }
+
+    /* Take a local type decl and convert it int a type instance by skolemizing the
+    type variables referenced in the type decl and pushing them onto the type variable
+    stack. The stack will be cleaned up when we exit. Because the inner function returns
+    () if it succeeds, we cannot have any skolem leakage through this function. */
+
+    fn with_skolemized_type_decl<F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error>
+    where
+        F: FnOnce(&mut Self, TypeInstance) -> Result<(), Error>,
+    {
+        // Remember the type vars stack height and skolem scope so we can reset them
+        let old_type_vars_height = self.type_vars.len();
+        // See notes about unsafe logic and scoped operations
+        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
+        type_logic_context.with_nested_scope(|_| {
+            // Generate a skolemized version of the declared type expression generating new
+            // skolems for each type variable we encounter, pushing the new skolems onto the
+            // type vars stack, and only generating instances once.
+            let skolemized_type_expr: TypeInstance = type_decl.map(&mut |ex| match ex {
+                type_logic::DeclExtension::MetaVar(mv) => mv.clone(),
+                type_logic::DeclExtension::TypeVar(type_var_name) => {
+                    let option_rep = self.find_type_var_rep(old_type_vars_height, type_var_name);
+                    match option_rep {
+                        Some(rep_type_instance) => rep_type_instance.clone(),
+                        None => {
+                            let sk = self
+                                .type_logic_context
+                                .get_mut()
+                                .create_skolem(type_var_name.clone());
+                            self.type_vars.push((type_var_name.clone(), sk.clone()));
+                            sk
+                        }
+                    }
+                }
+            });
+            // Run inner.
+            let rx = inner(self, skolemized_type_expr);
+            // Reset the type vars state.
+            self.type_vars.truncate(old_type_vars_height);
+            rx
+        })
     }
 
     /* Split a type instance expression into a parameter and a result type instance.
@@ -662,6 +644,36 @@ impl Context {
         type_logic_context.with_split_tuple(tuple_size, tuple_type_expr, |_, elements| {
             inner(self, elements)
         })
+    }
+
+    /* Convert the free type variables in a declaration to type inference variables. */
+
+    fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
+        self.type_logic_context
+            .get_mut()
+            .instantiate_type_decl(type_decl)
+    }
+
+    fn instantiate_const(&mut self, type_name: &TypeName) -> TypeInstance
+    {
+    self.type_logic_context.get_mut().instantiate_const(type_name)
+    }
+
+    fn bool_type_instance(&mut self) -> TypeInstance
+    {
+    self.type_logic_context.get_mut().bool_type_instance()
+    }
+
+    pub fn check_want_have(
+        &mut self,
+        want_type_instance: TypeInstance,
+        have_type_instance: TypeInstance,
+    ) -> Result<(), Error> {
+        self.type_logic_context.get_mut().check_want_have(want_type_instance, have_type_instance)
+    }
+
+    fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> lambda::TypeDecl {
+        self.type_logic_context.get_mut().generalize_type_instance(instance_type)
     }
 }
 

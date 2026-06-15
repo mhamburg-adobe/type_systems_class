@@ -139,6 +139,10 @@ pub struct WantTypeInstance {
     want_instance: TypeInstance,
 }
 
+// FIXME: This needs to go away to preserve scoping. The logic in the checker
+// should do a scoped conversion of a CheckType to a CheckType that does a
+// want type.
+
 impl WantTypeInstance {
     pub fn convert_to_type_instance(self) -> TypeInstance {
         self.want_instance

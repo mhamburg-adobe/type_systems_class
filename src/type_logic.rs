@@ -452,8 +452,15 @@ impl Context {
         type_instance: TypeInstance,
         inner: F,
     ) -> Result<(), Error<E>>
-    where F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>> {
-        inner(self, WantTypeInstance{ want_instance: type_instance })
+    where
+        F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>>,
+    {
+        inner(
+            self,
+            WantTypeInstance {
+                want_instance: type_instance,
+            },
+        )
     }
 }
 
@@ -504,7 +511,10 @@ impl Context {
             .collect::<Vec<TypeInstance>>();
         let elements_rc: Rc<[TypeInstance]> = Rc::from(elements);
         let new_tuple_type_instance = TypeInstance::tuple_from_rc(elements_rc.clone());
-        self.unify(&tuple_want_type_instance.want_instance, &new_tuple_type_instance)?;
+        self.unify(
+            &tuple_want_type_instance.want_instance,
+            &new_tuple_type_instance,
+        )?;
         inner(self, elements_rc)
     }
 }

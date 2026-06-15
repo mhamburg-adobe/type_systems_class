@@ -577,7 +577,9 @@ impl Context {
         F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_want_type_instance(type_instance, |_, want_type_instance| inner(self, want_type_instance))
+        type_logic_context.with_want_type_instance(type_instance, |_, want_type_instance| {
+            inner(self, want_type_instance)
+        })
     }
 
     fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<TypeInstance, Error>
@@ -670,7 +672,9 @@ impl Context {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
         type_logic_context.with_split_want_function(
             fn_want_type_instance,
-            |_, param_type_instance, result_type_instance| inner(self, param_type_instance, result_type_instance),
+            |_, param_type_instance, result_type_instance| {
+                inner(self, param_type_instance, result_type_instance)
+            },
         )
     }
 

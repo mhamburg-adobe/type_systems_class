@@ -1,7 +1,7 @@
 /* Type Checker */
 
 use crate::lambda;
-use crate::syntax::{TypeName, TypeVarName};
+use crate::syntax::TypeVarName;
 use crate::type_logic;
 use lambda::Expr;
 use lambda::LocalName;
@@ -109,12 +109,6 @@ impl WantType {
             WantType::Check(type_instance) => type_instance,
         }
     }
-}
-
-/* We need booleans when checking if/then/else expressions. */
-
-fn bool_type_instance() -> TypeInstance {
-    TypeInstance::named(&TypeName::new("Bool"))
 }
 
 /* Local variable types can be declared in a variety of ways depending on
@@ -317,10 +311,6 @@ impl Context {
         }
     }
 
-    fn instantiate_const(&mut self, type_name: &TypeName) -> TypeInstance {
-        TypeInstance::named(type_name)
-    }
-
     fn infer_expr_type(&mut self, expr: &Expr) -> Result<TypeInstance, Error> {
         self.with_unresolved_inference(|inner_ctx, unresolved_inference| {
             inner_ctx.check_expr(WantType::Infer(unresolved_inference), expr)
@@ -339,7 +329,7 @@ impl Context {
                 self.check_type(want_type, instantiated)
             }
             E::Const(type_name) => {
-                let instantiated = self.instantiate_const(type_name);
+                let instantiated = self.type_logic_context.get_mut().instantiate_const(type_name);
                 self.check_type(want_type, instantiated)
             }
             E::Global(_, type_decl) => {
@@ -587,7 +577,8 @@ impl Context {
     }
 
     fn check_bool(&mut self, expr: &Expr) -> Result<(), Error> {
-        self.check_expr(WantType::Check(bool_type_instance()), expr)
+        let bool_type_instance = self.type_logic_context.get_mut().bool_type_instance();
+        self.check_expr(WantType::Check(bool_type_instance), expr)
     }
 
     fn check_type(

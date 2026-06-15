@@ -12,6 +12,19 @@ pub struct TypeVarNamePhantom {}
 
 pub struct TypeNamePhantom {}
 
+/* FIXME? The let syntax probably has nesting problems unless we recognize
+expressions without lets as terminal to blocks.
+
+    let x =
+        let y = <expr1>;
+        <expr2>; -- semicolon for end let x
+    let z = <expr4>;
+
+If we don't allow free-standing expressions in a block, then this problem goes
+away. 
+
+*/
+
 /* We use a parenthesized syntax for a number of types in which we describe
 unit, a single element wrapped in parentheses, or a tuple. */
 

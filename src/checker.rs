@@ -253,17 +253,17 @@ impl Context {
         match expr {
             E::Local(local_name) => {
                 let instantiated = self.instantiate_local(local_name)?;
-                self.check_type(want_type, instantiated)
+                self.check_have_type(want_type, instantiated)
             }
             E::Const(type_name) => {
                 let instantiated = self.instantiate_const(type_name);
-                self.check_type(want_type, instantiated)
+                self.check_have_type(want_type, instantiated)
             }
             E::Global(_, type_decl) => {
                 let instantiated = self.instantiate_global_lambda_type_decl(type_decl);
-                self.check_type(want_type, instantiated)
+                self.check_have_type(want_type, instantiated)
             }
-            E::Unit => self.check_type(want_type, TypeInstance::Unit),
+            E::Unit => self.check_have_type(want_type, TypeInstance::Unit),
             E::Tuple(element_exprs) => self.check_tuple(want_type, element_exprs),
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
@@ -508,7 +508,7 @@ impl Context {
         self.check_expr(CheckType::Check(bool_type_instance), expr)
     }
 
-    fn check_type(
+    fn check_have_type(
         &mut self,
         want_type: CheckType,
         have_type_expr: TypeInstance,

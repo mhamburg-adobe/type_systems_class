@@ -485,9 +485,7 @@ impl Context {
         var_type: VariableType,
         expr: &Expr,
     ) -> Result<TypeInstance, Error> {
-        self.with_var(var_name, var_type, |inner_ctx| {
-            inner_ctx.infer_expr_type(expr)
-        })
+        self.with_var(var_name, var_type, |inner_ctx| inner_ctx.infer_expr_type(expr))
     }
 
     fn with_var_check_expr_type(
@@ -497,14 +495,7 @@ impl Context {
         expr_type_instance: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_want_type_instance(expr_type_instance, |inner_ctx, want_type_instance| {
-            inner_ctx.with_var_check_expr(
-                var_name,
-                var_type,
-                CheckType::Check(want_type_instance),
-                expr,
-            )
-        })
+        self.with_var(var_name, var_type, |inner_ctx| inner_ctx.check_expr_type(expr_type_instance, expr))
     }
 
     fn check_declared_var(

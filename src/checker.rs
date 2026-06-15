@@ -109,12 +109,14 @@ This consumes the want type because we may need to consume an unresolved
 inference. */
 
 impl CheckType {
-    fn convert_to_type_instance(self) -> TypeInstance {
+    fn as_type_instance<F>(self, inner: F) -> Result<(), Error>
+    where F : FnOnce(TypeInstance) -> Result< (), Error>
+    {
         match self {
             CheckType::Infer(unresolved_inference) => {
-                unresolved_inference.convert_to_inference_variable_type_instance()
+                inner(unresolved_inference.convert_to_inference_variable_type_instance())
             }
-            CheckType::Check(want_type_instance) => want_type_instance.convert_to_type_instance(),
+            CheckType::Check(want_type_instance) => inner(want_type_instance.convert_to_type_instance()),
         }
     }
 }
@@ -284,17 +286,19 @@ impl Context {
             E::Tuple(element_exprs) => self.check_tuple(check_type, element_exprs),
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
-                let result_type_instance = check_type.convert_to_type_instance();
-                self.check_expr_type(result_type_instance.clone(), &if_expr.consequent_expr)?;
-                self.check_expr_type(result_type_instance, &if_expr.alternative_expr)
+                check_type.as_type_instance(|check_type_instance| {
+                self.check_expr_type(check_type_instance.clone(), &if_expr.consequent_expr)?;
+                self.check_expr_type(check_type_instance, &if_expr.alternative_expr)
+            })
             }
             E::Apply(apply_expr) => {
+                check_type.as_type_instance(|result_type_instance| {
                 let param_type_instance = self.create_inference_variable_type_instance();
-                let result_type_instance = check_type.convert_to_type_instance();
                 let fn_type_instance =
                     TypeInstance::func(param_type_instance.clone(), result_type_instance);
                 self.check_expr_type(fn_type_instance, &apply_expr.fn_expr)?;
                 self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
+                })
             }
             E::Lambda(lambda_expr) => {
                 self.check_lambda(check_type, &lambda_expr.param_name, &lambda_expr.body_expr)

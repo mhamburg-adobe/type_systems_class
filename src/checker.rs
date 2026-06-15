@@ -32,15 +32,15 @@ pub enum InternalError {
 
 pub fn check_value_definition(
     value_name: &crate::syntax::ValueName,
-    opt_type_decl: Option<&lambda::TypeDecl>,
+    opt_lambda_type_decl: Option<&lambda::TypeDecl>,
     def_expr: &Expr,
 ) -> Result<lambda::TypeDecl, Error> {
     let mut ctx = Context::new();
-    match opt_type_decl {
-        Some(type_decl) => {
-            let decl_type_expr = ctx.import_lexical_lambda_type_decl(type_decl);
+    match opt_lambda_type_decl {
+        Some(lambda_type_decl) => {
+            let type_decl = ctx.import_lexical_lambda_type_decl(lambda_type_decl);
             let variable_type = if allow_recursion(def_expr) {
-                VariableType::Declaration(decl_type_expr.clone())
+                VariableType::Declaration(type_decl.clone())
             } else {
                 VariableType::IllegalRecursion
             };
@@ -48,8 +48,8 @@ pub fn check_value_definition(
                 LocalName::from_value_name(value_name),
                 variable_type,
                 |inner_ctx| {
-                    inner_ctx.with_skolemized_decl_type_expr(
-                        &decl_type_expr,
+                    inner_ctx.with_skolemized_type_decl(
+                        &type_decl,
                         |innermost_ctx, skolemized_type_expr| {
                             innermost_ctx
                                 .check_expr(WantType::Check(skolemized_type_expr), def_expr)
@@ -57,7 +57,7 @@ pub fn check_value_definition(
                     )
                 },
             )?;
-            Ok(type_decl.clone())
+            Ok(lambda_type_decl.clone())
         }
         None => {
             let local_name = LocalName::from_value_name(value_name);
@@ -86,24 +86,7 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-use type_logic::{MetaVar, MetaVarTypeExpr, UnresolvedInference};
-
-/* Declarations can also include type variables to be filled in when
-checking or instantiating the declaration. */
-
-type DeclTypeExpr = TypeExpr<DeclExtension>;
-
-impl DeclTypeExpr {
-    fn type_var(tv_name: &TypeVarName) -> Self {
-        DeclTypeExpr::ext(DeclExtension::TypeVar(tv_name.clone()))
-    }
-}
-
-#[derive(Clone)]
-enum DeclExtension {
-    TypeVar(TypeVarName),
-    MetaVar(MetaVar),
-}
+use type_logic::{MetaVar, MetaVarTypeExpr, UnresolvedInference, TypeDecl};
 
 /* Most of our checking handles both a check path and an inference path. They
 use much the same logic but the inference path potentially exploits the fact
@@ -142,7 +125,7 @@ signaling an illegal recursion. */
 #[derive(Clone)]
 enum VariableType {
     Instance(MetaVarTypeExpr),
-    Declaration(DeclTypeExpr),
+    Declaration(TypeDecl),
     IllegalRecursion,
 }
 
@@ -205,8 +188,8 @@ impl Context {
         &mut self,
         type_decl: &lambda::TypeDecl,
     ) -> MetaVarTypeExpr {
-        let local_decl_type_expr = self.import_global_lambda_type_decl(type_decl);
-        self.instantiate_decl_type_expr(&local_decl_type_expr)
+        let local_type_decl = self.import_global_lambda_type_decl(type_decl);
+        self.instantiate_type_decl(&local_type_decl)
     }
 
     /* We can also go the other way. This should only be used at the top level of the logic
@@ -216,22 +199,22 @@ impl Context {
 
     /* We can convert a global lambda::TypeDecl by just bringing the type variables over. */
 
-    fn import_global_lambda_type_decl(&self, type_decl: &lambda::TypeDecl) -> DeclTypeExpr {
+    fn import_global_lambda_type_decl(&self, type_decl: &lambda::TypeDecl) -> TypeDecl {
         type_decl
             .type_decl_expr
-            .map(&mut |lambda::TVar(type_var_name)| DeclExtension::TypeVar(type_var_name.clone()))
+            .bind(&mut |lambda::TVar(type_var_name)| TypeDecl::type_var(&type_var_name))
     }
 
     /* We can also convert a lexical lambda::TypeDecl into a DeclTypeExpr replacing any type
     variables already in scope with their current binding. */
 
-    fn import_lexical_lambda_type_decl(&self, type_decl: &lambda::TypeDecl) -> DeclTypeExpr {
+    fn import_lexical_lambda_type_decl(&self, type_decl: &lambda::TypeDecl) -> TypeDecl {
         type_decl
             .type_decl_expr
-            .map(
+            .bind(
                 &mut |lambda::TVar(type_var_name)| match self.find_type_var_rep(0, type_var_name) {
-                    Some(instance_extension) => DeclExtension::MetaVar(instance_extension.clone()),
-                    None => DeclExtension::TypeVar(type_var_name.clone()),
+                    Some(instance_extension) => TypeDecl::meta_var(&instance_extension),
+                    None => TypeDecl::type_var(type_var_name),
                 },
             )
     }
@@ -241,9 +224,9 @@ impl Context {
     stack. The stack will be cleaned up when we exit. Because the inner function returns
     () if it succeeds, we cannot have any skolem leakage through this function. */
 
-    fn with_skolemized_decl_type_expr<F>(
+    fn with_skolemized_type_decl<F>(
         &mut self,
-        decl_type_expr: &DeclTypeExpr,
+        type_decl: &TypeDecl,
         inner: F,
     ) -> Result<(), Error>
     where
@@ -257,9 +240,9 @@ impl Context {
             // Generate a skolemized version of the declared type expression generating new
             // skolems for each type variable we encounter, pushing the new skolems onto the
             // type vars stack, and only generating instances once.
-            let skolemized_type_expr: MetaVarTypeExpr = decl_type_expr.map(&mut |ex| match ex {
-                DeclExtension::MetaVar(mv) => mv.clone(),
-                DeclExtension::TypeVar(type_var_name) => {
+            let skolemized_type_expr: MetaVarTypeExpr = type_decl.map(&mut |ex| match ex {
+                type_logic::DeclExtension::MetaVar(mv) => mv.clone(),
+                type_logic::DeclExtension::TypeVar(type_var_name) => {
                     let option_rep = self.find_type_var_rep(old_type_vars_height, type_var_name);
                     match option_rep {
                         Some(rep_type_instance) => rep_type_instance.clone(),
@@ -288,10 +271,10 @@ impl Context {
     Since we reference the in scope variables as part of converting lambda type decls into lexical type
     decls, we do not need to check those either at this point. */
 
-    fn instantiate_decl_type_expr(&mut self, decl_type_expr: &DeclTypeExpr) -> MetaVarTypeExpr {
+    fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> MetaVarTypeExpr {
         let mut variable_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
-        decl_type_expr.map(&mut |ex| match ex {
-            DeclExtension::TypeVar(type_var_name) => {
+        type_decl.map(&mut |ex| match ex {
+            type_logic::DeclExtension::TypeVar(type_var_name) => {
                 let opt_replacement = variable_replacements
                     .iter()
                     .rev()
@@ -306,7 +289,7 @@ impl Context {
                     }
                 }
             }
-            DeclExtension::MetaVar(mvar) => mvar.clone(),
+            type_logic::DeclExtension::MetaVar(mvar) => mvar.clone(),
         })
     }
 
@@ -330,8 +313,8 @@ impl Context {
                 InternalError::VariableNotFound(local_name.clone()),
             ))),
             Some(VariableType::Instance(instance)) => Ok(instance),
-            Some(VariableType::Declaration(decl_type_expr)) => {
-                Ok(self.instantiate_decl_type_expr(&decl_type_expr))
+            Some(VariableType::Declaration(type_decl)) => {
+                Ok(self.instantiate_type_decl(&type_decl))
             }
             Some(VariableType::IllegalRecursion) => {
                 Err(Error::Ext(ErrorExt::IllegalRecursion(local_name.clone())))
@@ -475,12 +458,12 @@ impl Context {
     ) -> Result<(), Error> {
         match opt_type_decl {
             Some(var_type_decl) => {
-                let var_decl_type_expr = self.import_lexical_lambda_type_decl(var_type_decl);
-                let body_var_type = VariableType::Declaration(var_decl_type_expr.clone());
+                let var_type_decl = self.import_lexical_lambda_type_decl(var_type_decl);
+                let body_var_type = VariableType::Declaration(var_type_decl.clone());
                 match want_type {
                     WantType::Infer(_) => {
                         // When inferring, we flow def to body.
-                        self.check_declared_var(var_name.clone(), var_decl_type_expr, def_expr)?;
+                        self.check_declared_var(var_name.clone(), &var_type_decl, def_expr)?;
                         self.with_var_check_expr(var_name, body_var_type, want_type, body_expr)
                     }
                     WantType::Check(_) => {
@@ -491,7 +474,7 @@ impl Context {
                             want_type,
                             body_expr,
                         )?;
-                        self.check_declared_var(var_name, var_decl_type_expr, def_expr)
+                        self.check_declared_var(var_name, &var_type_decl, def_expr)
                     }
                 }
             }
@@ -589,17 +572,17 @@ impl Context {
     fn check_declared_var(
         &mut self,
         var_name: LocalName,
-        decl_type: DeclTypeExpr,
+        type_decl: &TypeDecl,
         def_expr: &Expr,
     ) -> Result<(), Error> {
         let variable_type = if allow_recursion(def_expr) {
-            VariableType::Declaration(decl_type.clone())
+            VariableType::Declaration(type_decl.clone())
         } else {
             VariableType::IllegalRecursion
         };
         self.with_var(var_name, variable_type, |inner_ctx| {
-            inner_ctx.with_skolemized_decl_type_expr(
-                &decl_type,
+            inner_ctx.with_skolemized_type_decl(
+                type_decl,
                 |inner_ctx2, skolemized_var_type_expr| {
                     inner_ctx2.check_expr(WantType::Check(skolemized_var_type_expr), def_expr)
                 },

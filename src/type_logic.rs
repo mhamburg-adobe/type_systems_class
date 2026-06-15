@@ -111,6 +111,27 @@ impl UnresolvedInference {
     }
 }
 
+/* Declarations can also include type variables to be filled in when
+checking or instantiating the declaration. */
+
+pub type TypeDecl = TypeExpr<DeclExtension>;
+
+impl TypeDecl {
+    pub fn type_var(tv_name: &TypeVarName) -> Self {
+        Self::ext(DeclExtension::TypeVar(tv_name.clone()))
+    }
+
+    pub fn meta_var(mv: &MetaVar) -> Self {
+        Self::ext(DeclExtension::MetaVar(mv.clone()))
+    }
+}
+
+#[derive(Clone)]
+pub enum DeclExtension {
+    TypeVar(TypeVarName),
+    MetaVar(MetaVar),
+}
+
 pub struct Context {
     current_scope_depth: ScopeDepth,
     inferences: Vec<InferenceEntry>,

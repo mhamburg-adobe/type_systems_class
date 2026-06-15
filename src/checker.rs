@@ -248,42 +248,42 @@ impl Context {
         self.check_expr(CheckType::Check(expr_type), expr)
     }
 
-    fn check_expr(&mut self, want_type: CheckType, expr: &Expr) -> Result<(), Error> {
+    fn check_expr(&mut self, check_type: CheckType, expr: &Expr) -> Result<(), Error> {
         use crate::lambda::Expr as E;
         match expr {
             E::Local(local_name) => {
                 let instantiated = self.instantiate_local(local_name)?;
-                self.check_have_type(want_type, instantiated)
+                self.check_have_type(check_type, instantiated)
             }
             E::Const(type_name) => {
                 let instantiated = self.instantiate_const(type_name);
-                self.check_have_type(want_type, instantiated)
+                self.check_have_type(check_type, instantiated)
             }
             E::Global(_, type_decl) => {
                 let instantiated = self.instantiate_global_lambda_type_decl(type_decl);
-                self.check_have_type(want_type, instantiated)
+                self.check_have_type(check_type, instantiated)
             }
-            E::Unit => self.check_have_type(want_type, TypeInstance::Unit),
-            E::Tuple(element_exprs) => self.check_tuple(want_type, element_exprs),
+            E::Unit => self.check_have_type(check_type, TypeInstance::Unit),
+            E::Tuple(element_exprs) => self.check_tuple(check_type, element_exprs),
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
-                let result_type_expr = want_type.convert_to_type_instance();
-                self.check_expr_type(result_type_expr.clone(), &if_expr.consequent_expr)?;
-                self.check_expr_type(result_type_expr, &if_expr.alternative_expr)
+                let result_type_instance = check_type.convert_to_type_instance();
+                self.check_expr_type(result_type_instance.clone(), &if_expr.consequent_expr)?;
+                self.check_expr_type(result_type_instance, &if_expr.alternative_expr)
             }
             E::Apply(apply_expr) => {
                 let param_type_instance = self.create_inference_variable_type_instance();
-                let result_type_instance = want_type.convert_to_type_instance();
+                let result_type_instance = check_type.convert_to_type_instance();
                 let fn_type_instance =
                     TypeInstance::func(param_type_instance.clone(), result_type_instance);
                 self.check_expr_type(fn_type_instance, &apply_expr.fn_expr)?;
                 self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
             }
             E::Lambda(lambda_expr) => {
-                self.check_lambda(want_type, &lambda_expr.param_name, &lambda_expr.body_expr)
+                self.check_lambda(check_type, &lambda_expr.param_name, &lambda_expr.body_expr)
             }
             E::LetVar(let_var_expr) => self.check_let_var(
-                want_type,
+                check_type,
                 let_var_expr.var_name.clone(),
                 &let_var_expr.opt_type_decl,
                 &let_var_expr.def_expr,
@@ -292,8 +292,8 @@ impl Context {
         }
     }
 
-    fn check_tuple(&mut self, want_type: CheckType, element_exprs: &[Expr]) -> Result<(), Error> {
-        match want_type {
+    fn check_tuple(&mut self, check_type: CheckType, element_exprs: &[Expr]) -> Result<(), Error> {
+        match check_type {
             CheckType::Infer(unresolved_inference) => {
                 let inferred_element_type_exprs = element_exprs
                     .iter()
@@ -326,11 +326,11 @@ impl Context {
 
     fn check_lambda(
         &mut self,
-        want_type: CheckType,
+        check_type: CheckType,
         param_name: &LocalName,
         body_expr: &Expr,
     ) -> Result<(), Error> {
-        match want_type {
+        match check_type {
             CheckType::Infer(unresolved_inference) => {
                 // We create the param and result types and then use inference to fill them in.
                 let param_type_instance = self.create_inference_variable_type_instance();
@@ -363,7 +363,7 @@ impl Context {
 
     fn check_let_var(
         &mut self,
-        want_type: CheckType,
+        check_type: CheckType,
         var_name: LocalName,
         opt_type_decl: &Option<lambda::TypeDecl>,
         def_expr: &Expr,
@@ -373,18 +373,18 @@ impl Context {
             Some(var_type_decl) => {
                 let var_type_decl = self.import_lexical_lambda_type_decl(var_type_decl);
                 let body_var_type = VariableType::Declaration(var_type_decl.clone());
-                match want_type {
+                match check_type {
                     CheckType::Infer(_) => {
                         // When inferring, we flow def to body.
                         self.check_declared_var(var_name.clone(), &var_type_decl, def_expr)?;
-                        self.with_var_check_expr(var_name, body_var_type, want_type, body_expr)
+                        self.with_var_check_expr(var_name, body_var_type, check_type, body_expr)
                     }
                     CheckType::Check(_) => {
                         // When checking we check the body before the def to make best use of the want_type.
                         self.with_var_check_expr(
                             var_name.clone(),
                             body_var_type,
-                            want_type,
+                            check_type,
                             body_expr,
                         )?;
                         self.check_declared_var(var_name, &var_type_decl, def_expr)
@@ -392,7 +392,7 @@ impl Context {
                 }
             }
             None => {
-                match want_type {
+                match check_type {
                     CheckType::Infer(_) => {
                         // Inferring both sides, so we proceed definition to body.
                         if allow_recursion(def_expr) {
@@ -405,7 +405,7 @@ impl Context {
                                 var_type_expr.clone(),
                                 def_expr,
                             )?;
-                            self.with_var_check_expr(var_name, var_type, want_type, body_expr)
+                            self.with_var_check_expr(var_name, var_type, check_type, body_expr)
                         } else {
                             // Non-recursive, so we infer the type from the definition and pass it to the body side.
                             let var_type_expr = self.with_var_infer_expr_type(
@@ -416,7 +416,7 @@ impl Context {
                             self.with_var_check_expr(
                                 var_name,
                                 VariableType::Instance(var_type_expr),
-                                want_type,
+                                check_type,
                                 body_expr,
                             )
                         }
@@ -434,7 +434,7 @@ impl Context {
                         self.with_var_check_expr(
                             var_name.clone(),
                             body_var_type,
-                            want_type,
+                            check_type,
                             body_expr,
                         )?;
                         self.with_var_check_expr_type(
@@ -453,11 +453,11 @@ impl Context {
         &mut self,
         var_name: LocalName,
         var_type: VariableType,
-        want_type: CheckType,
+        check_type: CheckType,
         expr: &Expr,
     ) -> Result<(), Error> {
         self.with_var(var_name, var_type, |inner_ctx| {
-            inner_ctx.check_expr(want_type, expr)
+            inner_ctx.check_expr(check_type, expr)
         })
     }
 
@@ -510,10 +510,10 @@ impl Context {
 
     fn check_have_type(
         &mut self,
-        want_type: CheckType,
+        check_type: CheckType,
         have_type_expr: TypeInstance,
     ) -> Result<(), Error> {
-        match want_type {
+        match check_type {
             CheckType::Infer(unresolved_inference) => {
                 self.resolve_inference_variable(unresolved_inference, have_type_expr)
             }

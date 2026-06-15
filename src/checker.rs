@@ -49,9 +49,10 @@ pub fn check_value_definition(
                 |inner_ctx| {
                     inner_ctx.with_skolemized_type_decl(
                         &type_decl,
-                        |innermost_ctx, skolemized_type_instance| {
-                            innermost_ctx
-                                .check_expr(CheckType::want(skolemized_type_instance), def_expr)
+                        |inner2_ctx, skolemized_type_instance| {
+                            inner2_ctx.with_want_type_instance(skolemized_type_instance,
+                                |inner_ctx3,want_type_instance|
+                                inner_ctx3.check_expr(CheckType::Check(want_type_instance), def_expr))
                         },
                     )
                 },
@@ -99,8 +100,6 @@ enum CheckType {
 
 impl CheckType {
     fn infer(unresolved_inference: UnresolvedInference) -> Self { CheckType::Infer(unresolved_inference) }
-
-    fn want(want_instance: TypeInstance) -> Self { CheckType::Check(WantTypeInstance{ want_instance})}
 }
 
 /* Convert a want type info a type expression we could later check against.
@@ -255,7 +254,8 @@ impl Context {
     }
 
     fn check_expr_type(&mut self, expr_type_instance: TypeInstance, expr: &Expr) -> Result<(), Error> {
-        self.check_expr(CheckType::want(expr_type_instance), expr)
+        self.with_want_type_instance(expr_type_instance, |inner_ctx,want_type_instance|
+        inner_ctx.check_expr(CheckType::Check(want_type_instance), expr))
     }
 
     fn check_expr(&mut self, check_type: CheckType, expr: &Expr) -> Result<(), Error> {
@@ -324,7 +324,7 @@ impl Context {
                         for (expr, expr_type_instance) in element_exprs.iter().zip(element_type_exprs.iter())
                         {
                             // We need to clone because we may not own the slice inside element_type_exprs.
-                            inner_ctx.check_expr(CheckType::want(expr_type_instance.clone()), expr)?;
+                            inner_ctx.check_expr_type(expr_type_instance.clone(), expr)?;
                         }
                         // If successful, report it
                         Ok(())
@@ -489,7 +489,8 @@ impl Context {
         expr_type_instance: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_var_check_expr(var_name, var_type, CheckType::want(expr_type_instance), expr)
+        self.with_want_type_instance(expr_type_instance, |inner_ctx, want_type_instance|
+        inner_ctx.with_var_check_expr(var_name, var_type, CheckType::Check(want_type_instance), expr))
     }
 
     fn check_declared_var(
@@ -507,7 +508,7 @@ impl Context {
             inner_ctx.with_skolemized_type_decl(
                 type_decl,
                 |inner_ctx2, skolemized_var_type_instance| {
-                    inner_ctx2.check_expr(CheckType::want(skolemized_var_type_instance), def_expr)
+                    inner_ctx2.check_expr_type(skolemized_var_type_instance, def_expr)
                 },
             )
         })
@@ -515,7 +516,7 @@ impl Context {
 
     fn check_bool(&mut self, expr: &Expr) -> Result<(), Error> {
         let bool_type_instance = self.bool_type_instance();
-        self.check_expr(CheckType::want(bool_type_instance), expr)
+        self.check_expr_type(bool_type_instance, expr)
     }
 
     fn check_have_type(
@@ -548,6 +549,16 @@ impl Context {
         self.vars.truncate(old_height);
         rx
     }
+}
+
+/* WantType construction runs through a scope */
+
+impl Context {
+    fn with_want_type_instance<F>(&mut self, type_instance: TypeInstance, inner: F) -> Result<(), Error>
+    where F : FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error>
+{
+    inner(self, WantTypeInstance{ want_instance: type_instance })
+}
 }
 
 /* Type Logic Context bridge code */

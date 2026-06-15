@@ -65,7 +65,7 @@ pub fn check_value_definition(
         }
         None => {
             let local_name = LocalName::from_value_name(value_name);
-            let inferred_variable_type_expr = if allow_recursion(def_expr) {
+            let inferred_variable_type_instance = if allow_recursion(def_expr) {
                 let inference_variable = ctx.create_inference_variable_type_instance();
                 ctx.with_var_check_expr_type(
                     local_name,
@@ -77,7 +77,7 @@ pub fn check_value_definition(
             } else {
                 ctx.with_var_infer_expr_type(local_name, VariableType::IllegalRecursion, def_expr)?
             };
-            Ok(ctx.generalize_type_instance(&inferred_variable_type_expr))
+            Ok(ctx.generalize_type_instance(&inferred_variable_type_instance))
         }
     }
 }
@@ -312,26 +312,26 @@ impl Context {
     fn check_tuple(&mut self, check_type: CheckType, element_exprs: &[Expr]) -> Result<(), Error> {
         match check_type {
             CheckType::Infer(unresolved_inference) => {
-                let inferred_element_type_exprs = element_exprs
+                let inferred_element_type_instances = element_exprs
                     .iter()
                     .map(|element_expr| self.infer_expr_type(element_expr))
                     .collect::<Result<Vec<TypeInstance>, Error>>()?;
                 self.resolve_inference_variable(
                     unresolved_inference,
-                    TypeInstance::Tuple(inferred_element_type_exprs.into()),
+                    TypeInstance::Tuple(inferred_element_type_instances.into()),
                 )
             }
             CheckType::Check(want_type_instance) => {
                 self.with_split_want_tuple(
                     element_exprs.len(),
                     want_type_instance,
-                    |inner_ctx, element_type_exprs| {
+                    |inner_ctx, element_type_instances| {
                         // Check each element. split_tuple should have ensured that the counts match.
-                        assert!(element_exprs.len() == element_type_exprs.len());
+                        assert!(element_exprs.len() == element_type_instances.len());
                         for (expr, expr_type_instance) in
-                            element_exprs.iter().zip(element_type_exprs.iter())
+                            element_exprs.iter().zip(element_type_instances.iter())
                         {
-                            // We need to clone because we may not own the slice inside element_type_exprs.
+                            // We need to clone because we may not own the slice inside element_type_instances.
                             inner_ctx.check_expr_type(expr_type_instance.clone(), expr)?;
                         }
                         // If successful, report it
@@ -366,11 +366,11 @@ impl Context {
                 // We split the want type as a function and then check its logic.
                 self.with_split_want_function(
                     want_type_instance,
-                    |inner_ctx, param_type_expr, result_type_expr| {
+                    |inner_ctx, param_type_instance, result_type_instance| {
                         inner_ctx.with_var_check_expr_type(
                             param_name.clone(),
-                            VariableType::Instance(param_type_expr),
-                            result_type_expr,
+                            VariableType::Instance(param_type_instance),
+                            result_type_instance,
                             body_expr,
                         )
                     },
@@ -415,25 +415,25 @@ impl Context {
                         // Inferring both sides, so we proceed definition to body.
                         if allow_recursion(def_expr) {
                             // Recursive, so we need to create a variable type to share on both branches.
-                            let var_type_expr = self.create_inference_variable_type_instance();
-                            let var_type = VariableType::Instance(var_type_expr.clone());
+                            let var_type_instance = self.create_inference_variable_type_instance();
+                            let var_type = VariableType::Instance(var_type_instance.clone());
                             self.with_var_check_expr_type(
                                 var_name.clone(),
                                 var_type.clone(),
-                                var_type_expr.clone(),
+                                var_type_instance.clone(),
                                 def_expr,
                             )?;
                             self.with_var_check_expr(var_name, var_type, check_type, body_expr)
                         } else {
                             // Non-recursive, so we infer the type from the definition and pass it to the body side.
-                            let var_type_expr = self.with_var_infer_expr_type(
+                            let var_type_instance = self.with_var_infer_expr_type(
                                 var_name.clone(),
                                 VariableType::IllegalRecursion,
                                 def_expr,
                             )?;
                             self.with_var_check_expr(
                                 var_name,
-                                VariableType::Instance(var_type_expr),
+                                VariableType::Instance(var_type_instance),
                                 check_type,
                                 body_expr,
                             )
@@ -442,8 +442,8 @@ impl Context {
                     CheckType::Check(_) => {
                         // We are going to check the body which creates information that will flow back to
                         // the definition via the variable type.
-                        let var_type_expr = self.create_inference_variable_type_instance();
-                        let body_var_type = VariableType::Instance(var_type_expr.clone());
+                        let var_type_instance = self.create_inference_variable_type_instance();
+                        let body_var_type = VariableType::Instance(var_type_instance.clone());
                         let def_var_type = if allow_recursion(def_expr) {
                             body_var_type.clone()
                         } else {
@@ -458,7 +458,7 @@ impl Context {
                         self.with_var_check_expr_type(
                             var_name,
                             def_var_type,
-                            var_type_expr,
+                            var_type_instance,
                             def_expr,
                         )
                     }
@@ -536,14 +536,14 @@ impl Context {
     fn check_have_type(
         &mut self,
         check_type: CheckType,
-        have_type_expr: TypeInstance,
+        have_type_instance: TypeInstance,
     ) -> Result<(), Error> {
         match check_type {
             CheckType::Infer(unresolved_inference) => {
-                self.resolve_inference_variable(unresolved_inference, have_type_expr)
+                self.resolve_inference_variable(unresolved_inference, have_type_instance)
             }
             CheckType::Check(want_type_instance) => {
-                self.check_want_have(want_type_instance, have_type_expr)
+                self.check_want_have(want_type_instance, have_type_instance)
             }
         }
     }
@@ -631,7 +631,7 @@ impl Context {
             // Generate a skolemized version of the declared type expression generating new
             // skolems for each type variable we encounter, pushing the new skolems onto the
             // type vars stack, and only generating instances once.
-            let skolemized_type_expr: TypeInstance = type_decl.map(&mut |ex| match ex {
+            let skolemized_type_instance: TypeInstance = type_decl.map(&mut |ex| match ex {
                 type_logic::DeclExtension::MetaVar(mv) => mv.clone(),
                 type_logic::DeclExtension::TypeVar(type_var_name) => {
                     let option_rep = self.find_type_var_rep(old_type_vars_height, type_var_name);
@@ -649,7 +649,7 @@ impl Context {
                 }
             });
             // Run inner.
-            let rx = inner(self, skolemized_type_expr);
+            let rx = inner(self, skolemized_type_instance);
             // Reset the type vars state.
             self.type_vars.truncate(old_type_vars_height);
             rx
@@ -670,7 +670,7 @@ impl Context {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
         type_logic_context.with_split_want_function(
             fn_want_type_instance,
-            |_, param_type_expr, result_type_expr| inner(self, param_type_expr, result_type_expr),
+            |_, param_type_instance, result_type_instance| inner(self, param_type_instance, result_type_instance),
         )
     }
 

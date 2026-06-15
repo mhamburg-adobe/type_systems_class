@@ -132,7 +132,8 @@ pub enum DeclExtension {
     MetaVar(MetaVar),
 }
 
-/* We wrap want types so that we can apply special treatment.   */
+/* We wrap want types so that we can apply special treatment.  Note that this
+does not implement clone.  */
 
 pub struct WantTypeInstance {
     want_instance: TypeInstance,

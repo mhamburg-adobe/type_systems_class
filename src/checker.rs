@@ -50,9 +50,13 @@ pub fn check_value_definition(
                     inner_ctx.with_skolemized_type_decl(
                         &type_decl,
                         |inner2_ctx, skolemized_type_instance| {
-                            inner2_ctx.with_want_type_instance(skolemized_type_instance,
-                                |inner_ctx3,want_type_instance|
-                                inner_ctx3.check_expr(CheckType::Check(want_type_instance), def_expr))
+                            inner2_ctx.with_want_type_instance(
+                                skolemized_type_instance,
+                                |inner_ctx3, want_type_instance| {
+                                    inner_ctx3
+                                        .check_expr(CheckType::Check(want_type_instance), def_expr)
+                                },
+                            )
                         },
                     )
                 },
@@ -87,7 +91,9 @@ use type_logic::{MetaVar, TypeDecl, TypeInstance, UnresolvedInference};
 
 /* We wrap want types so that we can apply special treatment.   */
 
-struct WantTypeInstance { want_instance: TypeInstance }
+struct WantTypeInstance {
+    want_instance: TypeInstance,
+}
 
 /* Most of our checking handles both a check path and an inference path. They
 use much the same logic but the inference path potentially exploits the fact
@@ -99,7 +105,9 @@ enum CheckType {
 }
 
 impl CheckType {
-    fn infer(unresolved_inference: UnresolvedInference) -> Self { CheckType::Infer(unresolved_inference) }
+    fn infer(unresolved_inference: UnresolvedInference) -> Self {
+        CheckType::Infer(unresolved_inference)
+    }
 }
 
 /* Convert a want type info a type expression we could later check against.
@@ -253,9 +261,14 @@ impl Context {
         })
     }
 
-    fn check_expr_type(&mut self, expr_type_instance: TypeInstance, expr: &Expr) -> Result<(), Error> {
-        self.with_want_type_instance(expr_type_instance, |inner_ctx,want_type_instance|
-        inner_ctx.check_expr(CheckType::Check(want_type_instance), expr))
+    fn check_expr_type(
+        &mut self,
+        expr_type_instance: TypeInstance,
+        expr: &Expr,
+    ) -> Result<(), Error> {
+        self.with_want_type_instance(expr_type_instance, |inner_ctx, want_type_instance| {
+            inner_ctx.check_expr(CheckType::Check(want_type_instance), expr)
+        })
     }
 
     fn check_expr(&mut self, check_type: CheckType, expr: &Expr) -> Result<(), Error> {
@@ -321,7 +334,8 @@ impl Context {
                     |inner_ctx, element_type_exprs| {
                         // Check each element. split_tuple should have ensured that the counts match.
                         assert!(element_exprs.len() == element_type_exprs.len());
-                        for (expr, expr_type_instance) in element_exprs.iter().zip(element_type_exprs.iter())
+                        for (expr, expr_type_instance) in
+                            element_exprs.iter().zip(element_type_exprs.iter())
                         {
                             // We need to clone because we may not own the slice inside element_type_exprs.
                             inner_ctx.check_expr_type(expr_type_instance.clone(), expr)?;
@@ -489,8 +503,14 @@ impl Context {
         expr_type_instance: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_want_type_instance(expr_type_instance, |inner_ctx, want_type_instance|
-        inner_ctx.with_var_check_expr(var_name, var_type, CheckType::Check(want_type_instance), expr))
+        self.with_want_type_instance(expr_type_instance, |inner_ctx, want_type_instance| {
+            inner_ctx.with_var_check_expr(
+                var_name,
+                var_type,
+                CheckType::Check(want_type_instance),
+                expr,
+            )
+        })
     }
 
     fn check_declared_var(
@@ -554,11 +574,21 @@ impl Context {
 /* WantType construction runs through a scope */
 
 impl Context {
-    fn with_want_type_instance<F>(&mut self, type_instance: TypeInstance, inner: F) -> Result<(), Error>
-    where F : FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error>
-{
-    inner(self, WantTypeInstance{ want_instance: type_instance })
-}
+    fn with_want_type_instance<F>(
+        &mut self,
+        type_instance: TypeInstance,
+        inner: F,
+    ) -> Result<(), Error>
+    where
+        F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error>,
+    {
+        inner(
+            self,
+            WantTypeInstance {
+                want_instance: type_instance,
+            },
+        )
+    }
 }
 
 /* Type Logic Context bridge code */
@@ -643,15 +673,19 @@ impl Context {
     /* Split a type instance expression into a parameter and a result type instance.
     If the input type instance is not a function or an unresolved inference variable,
     then we generate an error. */
-    fn with_split_function<F>(&mut self, want_fn_type_instance: &WantTypeInstance, inner: F) -> Result<(), Error>
+    fn with_split_function<F>(
+        &mut self,
+        want_fn_type_instance: &WantTypeInstance,
+        inner: F,
+    ) -> Result<(), Error>
     where
         F: FnOnce(&mut Self, TypeInstance, TypeInstance) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context
-            .with_split_function(&want_fn_type_instance.want_instance, |_, param_type_expr, result_type_expr| {
-                inner(self, param_type_expr, result_type_expr)
-            })
+        type_logic_context.with_split_function(
+            &want_fn_type_instance.want_instance,
+            |_, param_type_expr, result_type_expr| inner(self, param_type_expr, result_type_expr),
+        )
     }
 
     fn with_split_tuple<F>(
@@ -664,9 +698,11 @@ impl Context {
         F: FnOnce(&mut Self, Rc<[TypeInstance]>) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_split_tuple(tuple_size, &want_tuple_type_instance.want_instance, |_, elements| {
-            inner(self, elements)
-        })
+        type_logic_context.with_split_tuple(
+            tuple_size,
+            &want_tuple_type_instance.want_instance,
+            |_, elements| inner(self, elements),
+        )
     }
 
     /* Convert the free type variables in a declaration to type inference variables. */

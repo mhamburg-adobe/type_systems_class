@@ -201,7 +201,7 @@ impl Context {
     fn import_global_lambda_type_decl(&self, type_decl: &lambda::TypeDecl) -> TypeDecl {
         type_decl
             .type_decl_expr
-            .bind(&mut |lambda::TVar(type_var_name)| TypeDecl::type_var(&type_var_name))
+            .bind(&mut |lambda::TVar(type_var_name)| TypeDecl::type_var(type_var_name))
     }
 
     /* We can also convert a lexical lambda::TypeDecl into a TypeDecl replacing any type

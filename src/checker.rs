@@ -44,7 +44,7 @@ pub fn check_value_definition(
         Some(global_type_decl) => {
             let type_decl = ctx.import_global_type_decl(global_type_decl);
             let variable_type = if allow_recursion(def_expr) {
-                VariableType::Declaration(type_decl.clone())
+                VariableType::GlobalDeclaration(global_type_decl.clone())
             } else {
                 VariableType::IllegalRecursion
             };
@@ -139,6 +139,7 @@ signaling an illegal recursion. */
 enum VariableType {
     Instance(TypeInstance),
     Declaration(TypeDecl),
+    GlobalDeclaration(GlobalTypeDecl),
     IllegalRecursion,
 }
 
@@ -242,6 +243,9 @@ impl Context {
             Some(VariableType::Instance(instance)) => Ok(instance),
             Some(VariableType::Declaration(type_decl)) => {
                 Ok(self.instantiate_type_decl(&type_decl))
+            }
+            Some(VariableType::GlobalDeclaration(global_type_decl)) => {
+                Ok(self.instantiate_global_type_decl(&global_type_decl))
             }
             Some(VariableType::IllegalRecursion) => {
                 Err(Error::Ext(ErrorExt::IllegalRecursion(local_name.clone())))

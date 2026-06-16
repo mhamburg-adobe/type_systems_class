@@ -36,6 +36,16 @@ def select_infer =
         end
     end
 
+def select_infinite_recursion_global_def : Bool -> a -> a -> a =
+    lam cond true_branch false_branch =>
+        select_infinite_recursion_global_def cond true_branch false_branch
+    end
+
+def select_infinite_recursion_global_def_fail : Bool -> a -> a -> a =
+    lam cond true_branch false_branch =>
+        select_infinite_recursion_global_def_fail cond false_branch
+    end
+
 def select_redundant =
     lam cond true_branch false_branch =>
         if cond then

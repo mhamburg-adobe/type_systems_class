@@ -92,7 +92,7 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-use type_logic::{MetaVar, TypeDecl, TypeInstance, UnresolvedInference, WantTypeInstance};
+use type_logic::{MetaVar, TypeDeclExpr, TypeInstance, UnresolvedInference, WantTypeInstance};
 
 /* Most of our checking handles both a check path and an inference path. They
 use much the same logic but the inference path potentially exploits the fact
@@ -136,7 +136,7 @@ signaling an illegal recursion. */
 #[derive(Clone)]
 enum VariableType {
     Instance(TypeInstance),
-    Declaration(TypeDecl),
+    Declaration(TypeDeclExpr),
     IllegalRecursion,
 }
 
@@ -205,23 +205,23 @@ impl Context {
     variables for any unresolved inference variables since these can apparently be
     instantiates with any typ4. */
 
-    /* We can convert a global lambda::TypeDecl by just bringing the type variables over. */
+    /* We can convert a GlobalTypeDecl by just bringing the type variables over. */
 
-    fn import_global_type_decl(&self, global_type_decl: &GlobalTypeDecl) -> TypeDecl {
+    fn import_global_type_decl(&self, global_type_decl: &GlobalTypeDecl) -> TypeDeclExpr {
         global_type_decl
             .type_expr()
-            .bind(&mut |type_var_name| TypeDecl::type_var(type_var_name))
+            .bind(&mut |type_var_name| TypeDeclExpr::type_var(type_var_name))
     }
 
-    /* We can also convert a lexical lambda::TypeDecl into a TypeDecl replacing any type
+    /* We can also convert a lexical GlobalTypeDecl into a TypeDeclExpr replacing any type
     variables already in scope with their current binding. */
 
-    fn import_lexical_type_decl(&self, type_decl: &GlobalTypeDecl) -> TypeDecl {
+    fn import_lexical_type_decl(&self, type_decl: &GlobalTypeDecl) -> TypeDeclExpr {
         type_decl.type_expr().bind(&mut |type_var_name| match self
             .find_type_var_rep(0, type_var_name)
         {
-            Some(instance_extension) => TypeDecl::meta_var(&instance_extension),
-            None => TypeDecl::type_var(type_var_name),
+            Some(instance_extension) => TypeDeclExpr::meta_var(&instance_extension),
+            None => TypeDeclExpr::type_var(type_var_name),
         })
     }
 
@@ -510,7 +510,7 @@ impl Context {
     fn check_declared_var(
         &mut self,
         var_name: LocalName,
-        type_decl: &TypeDecl,
+        type_decl: &TypeDeclExpr,
         def_expr: &Expr,
     ) -> Result<(), Error> {
         let variable_type = if allow_recursion(def_expr) {
@@ -621,7 +621,7 @@ impl Context {
     stack. The stack will be cleaned up when we exit. Because the inner function returns
     () if it succeeds, we cannot have any skolem leakage through this function. */
 
-    fn with_skolemized_type_decl<F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error>
+    fn with_skolemized_type_decl<F>(&mut self, type_decl: &TypeDeclExpr, inner: F) -> Result<(), Error>
     where
         F: FnOnce(&mut Self, TypeInstance) -> Result<(), Error>,
     {
@@ -697,10 +697,10 @@ impl Context {
 
     /* Convert the free type variables in a declaration to type inference variables. */
 
-    fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
+    fn instantiate_type_decl(&mut self, type_decl: &TypeDeclExpr) -> TypeInstance {
         self.type_logic_context
             .get_mut()
-            .instantiate_type_decl(type_decl)
+            .instantiate_type_decl_expr(type_decl)
     }
 
     fn instantiate_const(&mut self, type_name: &TypeName) -> TypeInstance {

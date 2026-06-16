@@ -127,9 +127,9 @@ impl UnresolvedInference {
 /* Declarations can also include type variables to be filled in when
 checking or instantiating the declaration. */
 
-pub type TypeDecl = TypeExpr<DeclExtension>;
+pub type TypeDeclExpr = TypeExpr<DeclExtension>;
 
-impl TypeDecl {
+impl TypeDeclExpr {
     pub fn type_var(tv_name: &TypeVarName) -> Self {
         Self::ext(DeclExtension::TypeVar(tv_name.clone()))
     }
@@ -629,7 +629,7 @@ bring the instantiated type variables into scope because it does not assign them
 a scoped meaning but rather a "hole" to bubble up.  */
 
 impl Context {
-    pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
+    pub fn instantiate_type_decl_expr(&mut self, type_decl: &TypeDeclExpr) -> TypeInstance {
         let mut variable_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
         type_decl.map(&mut |ex| match ex {
             DeclExtension::TypeVar(type_var_name) => {

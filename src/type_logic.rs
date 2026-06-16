@@ -603,7 +603,7 @@ impl Context {
     }
 
     fn find_active_type_var_replacement(&self, type_var_name: &TypeVarName ) -> Option<MetaVar> {
-        self.active_type_vars.iter().rev().find(|entry| entry.type_var_name == *type_var_name ).map(|entry| entry.meta_var.clone())
+        find_type_var_replacement(&self.active_type_vars, type_var_name)
     }
 }
 

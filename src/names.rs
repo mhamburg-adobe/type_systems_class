@@ -47,6 +47,12 @@ impl<T> std::fmt::Debug for Name<T> {
     }
 }
 
+impl<T> std::fmt::Display for Name<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        write!(f, "{}", self.0)
+    }
+}
+
 impl<T> std::hash::Hash for Name<T> {
     fn hash<H>(&self, state: &mut H)
     where

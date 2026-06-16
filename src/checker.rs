@@ -191,15 +191,6 @@ impl Context {
             .cloned()
     }
 
-    /* We can also instantiate type declaration. This will ignore the contents of the type
-    variable stack since it is primarily intended for use with references to values from beyond
-    the expression being analyzed. */
-
-    fn instantiate_global_type_decl(&mut self, type_decl: &GlobalTypeDecl) -> TypeInstance {
-        let local_type_decl = self.import_global_type_decl(type_decl);
-        self.instantiate_type_decl(&local_type_decl)
-    }
-
     /* We can also go the other way. This should only be used at the top level of the logic
     as it assumes all type inference variable binding is complete. It will generate type
     variables for any unresolved inference variables since these can apparently be
@@ -729,6 +720,12 @@ impl Context {
         self.type_logic_context
             .get_mut()
             .check_want_have(want_type_instance, have_type_instance)
+    }
+
+    /* Instantiate a global type decl independent of the type variable stack. */
+
+    fn instantiate_global_type_decl(&mut self, global_type_decl: &GlobalTypeDecl) -> TypeInstance {
+        self.type_logic_context.get_mut().instantiate_global_type_decl(global_type_decl)
     }
 
     fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> GlobalTypeDecl {

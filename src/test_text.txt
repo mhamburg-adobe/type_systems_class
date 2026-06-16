@@ -6,6 +6,8 @@ type Bool
 
 def cons : a -> List a -> List a
 
+def map: (a -> b) -> List a -> List b
+
 def select: Bool -> a -> a -> a =
     lam cond true_branch false_branch =>
         if cond then

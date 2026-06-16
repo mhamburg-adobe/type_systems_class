@@ -35,7 +35,13 @@ impl<'a, X: Clone + std::fmt::Display> std::fmt::Display
                     write!(f, "{} {}", display(&apply.constructor), display(&apply.arg))
                 }
             }
-            TE::Func(func) => write!(f, "{} -> {}", display(&func.param), display(&func.result)),
+            TE::Func(func) => {
+                if matches!(func.param, TE::Func(_)) {
+                    write!(f, "({}) -> {}", display(&func.param), display(&func.result))
+                } else {
+                    write!(f, "{} -> {}", display(&func.param), display(&func.result))
+                }
+            }
         }
     }
 }

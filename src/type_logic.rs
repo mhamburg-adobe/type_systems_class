@@ -641,15 +641,19 @@ impl Context {
 }
 
 /* TypeDecl instantiation and skolemization. Skolemization also creates a nested
-scope and so operates via callbacks. */ 
+scope and so operates via callbacks. */
 
 impl Context {
-    fn replace_type_decl_type_vars<F>(&mut self, gen_replacement: F, type_decl: &TypeDecl) -> (Vec<(TypeVarName, MetaVar)>, TypeInstance)
-        where F: Fn(&mut Self, &TypeVarName) -> MetaVar,
+    fn replace_type_decl_type_vars<F>(
+        &mut self,
+        gen_replacement: F,
+        type_decl: &TypeDecl,
+    ) -> (Vec<(TypeVarName, MetaVar)>, TypeInstance)
+    where
+        F: Fn(&mut Self, &TypeVarName) -> MetaVar,
     {
         let mut variable_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
-        let type_instance =
-        type_decl.type_expr.map(&mut |ex| match ex {
+        let type_instance = type_decl.type_expr.map(&mut |ex| match ex {
             DeclExtension::TypeVar(type_var_name) => {
                 let opt_replacement = variable_replacements
                     .iter()
@@ -671,18 +675,27 @@ impl Context {
     }
 
     pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
-        let (_, type_instance) =
-            self.replace_type_decl_type_vars( |inner_ctx, _| inner_ctx.create_inference_variable_meta_var(), type_decl);
+        let (_, type_instance) = self.replace_type_decl_type_vars(
+            |inner_ctx, _| inner_ctx.create_inference_variable_meta_var(),
+            type_decl,
+        );
         type_instance
     }
 
-    pub fn with_skolemized_type_decl<E,F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error<E>>
+    pub fn with_skolemized_type_decl<E, F>(
+        &mut self,
+        type_decl: &TypeDecl,
+        inner: F,
+    ) -> Result<(), Error<E>>
     where
-        F: FnOnce(&mut Self, &[(TypeVarName,MetaVar)], TypeInstance) -> Result<(), Error<E>>,
+        F: FnOnce(&mut Self, &[(TypeVarName, MetaVar)], TypeInstance) -> Result<(), Error<E>>,
     {
         self.with_nested_scope(|inner_ctx| {
-            let (variable_replacements, skolemized_type_instance) =
-                inner_ctx.replace_type_decl_type_vars(|inner_ctx2, type_var_name| inner_ctx2.create_skolem(type_var_name.clone()), type_decl);
+            let (variable_replacements, skolemized_type_instance) = inner_ctx
+                .replace_type_decl_type_vars(
+                    |inner_ctx2, type_var_name| inner_ctx2.create_skolem(type_var_name.clone()),
+                    type_decl,
+                );
             inner(inner_ctx, &variable_replacements, skolemized_type_instance)
         })
     }

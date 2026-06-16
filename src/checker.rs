@@ -621,16 +621,18 @@ impl Context {
         F: FnOnce(&mut Self, TypeInstance) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_skolemized_type_decl(type_decl, |_, variable_replacements, skolemized_type_instance|
-        {
-            let old_type_vars_height = self.type_vars.len();
-            for (tv_name, rep) in variable_replacements.iter() {
-                self.type_vars.push((tv_name.clone(), rep.clone()));
-            };
-            let rx = inner(self, skolemized_type_instance);
-            self.type_vars.truncate(old_type_vars_height);
-            rx
-        })
+        type_logic_context.with_skolemized_type_decl(
+            type_decl,
+            |_, variable_replacements, skolemized_type_instance| {
+                let old_type_vars_height = self.type_vars.len();
+                for (tv_name, rep) in variable_replacements.iter() {
+                    self.type_vars.push((tv_name.clone(), rep.clone()));
+                }
+                let rx = inner(self, skolemized_type_instance);
+                self.type_vars.truncate(old_type_vars_height);
+                rx
+            },
+        )
     }
 
     /* Split a type instance expression into a parameter and a result type instance.

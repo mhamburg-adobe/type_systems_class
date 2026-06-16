@@ -107,7 +107,8 @@ fn process_value_decl(
     use syntax::ValueDeclCase as VDC;
     match value_decl_case {
         VDC::DefOnly { def_expr } => {
-            let def_expr = import::import_global_expr(env, value_name, def_expr).map_err(Error::Import)?;
+            let def_expr =
+                import::import_global_expr(env, value_name, def_expr).map_err(Error::Import)?;
             let type_decl = checker::check_value_definition(value_name, None, &def_expr)
                 .map_err(Error::Checker)?;
             env.define_global_value(value_name, type_decl.clone())?;
@@ -123,7 +124,8 @@ fn process_value_decl(
             def_expr,
         } => {
             let def_type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
-            let def_expr = import::import_global_expr(env, value_name, def_expr).map_err(Error::Import)?;
+            let def_expr =
+                import::import_global_expr(env, value_name, def_expr).map_err(Error::Import)?;
             let r_type_decl =
                 checker::check_value_definition(value_name, Some(&def_type_decl), &def_expr)
                     .map_err(Error::Checker)?;

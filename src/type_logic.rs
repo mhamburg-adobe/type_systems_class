@@ -54,15 +54,24 @@ but unknown types. These have no (free) type variables. */
 
 pub type TypeInstance = TypeExpr<MetaVar>;
 
+impl TypeInstance {
+    pub fn meta_var(mv: MetaVar) -> Self {
+        Self::ext(mv)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum MetaVar {
     Inference(InferenceId),
     Skolem(SkolemId),
 }
 
-impl TypeInstance {
-    pub fn meta_var(mv: MetaVar) -> Self {
-        Self::ext(mv)
+impl std::fmt::Display for MetaVar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+            Self::Inference(inference_id) => write!(f,"?{}", inference_id.id ),
+            Self::Skolem(skolem_id) => write!(f, "sk_{}", skolem_id.id )
+        }
     }
 }
 

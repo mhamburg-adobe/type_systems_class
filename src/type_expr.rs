@@ -6,7 +6,7 @@ a hook point that can be filled by other constructs like inference variables or 
 use crate::syntax::TypeName;
 use std::rc::Rc;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum TypeExpr<X: Clone> {
     Ext(X),
     Unit,
@@ -16,13 +16,13 @@ pub enum TypeExpr<X: Clone> {
     Apply(Rc<Apply<X>>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Func<X: Clone> {
     pub param: TypeExpr<X>,
     pub result: TypeExpr<X>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Apply<X: Clone> {
     pub constructor: TypeExpr<X>,
     pub arg: TypeExpr<X>,
@@ -247,5 +247,11 @@ impl<X: Clone + std::fmt::Display> std::fmt::Display for TypeExpr<X> {
                 }
             }
         }
+    }
+}
+
+impl<X: Clone + std::fmt::Display> std::fmt::Debug for TypeExpr<X> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        std::fmt::Display::fmt(self,f)
     }
 }

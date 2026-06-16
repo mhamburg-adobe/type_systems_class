@@ -162,6 +162,36 @@ pub enum DeclExtension {
     MetaVar(MetaVar),
 }
 
+/* To support lexical type scoping, we employ a stack of active type vars.
+This module does not actually maintain the stack. It just reports back
+entries that could be added when skolemizing types and uses the stack
+when importing global type declarations as lexical type declarations.
+This structure is opaque to the client. */
+
+#[derive(Clone)]
+pub struct ActiveTypeVarEntry {
+    type_var_name: TypeVarName,
+    meta_var: MetaVar
+}
+
+impl ActiveTypeVarEntry {
+    fn new(type_var_name: &TypeVarName, meta_var: &MetaVar) -> Self {
+        ActiveTypeVarEntry{ type_var_name: type_var_name.clone(), meta_var: meta_var.clone() }
+    }
+}
+
+/* We will search the stack using the following routine. It is a linear
+search but the stack is likely short. This searches the stack from
+the end.  */
+
+fn find_type_var_replacement(replacements: &[ActiveTypeVarEntry], type_var_name: &TypeVarName) -> Option<MetaVar>
+{
+                        replacements.iter()
+                    .rev()
+                    .find(|entry| entry.type_var_name == *type_var_name)
+                    .map(|entry| entry.meta_var.clone())
+}
+
 /* We wrap want types so that we can apply special treatment.  Note that this
 does not implement clone.  */
 
@@ -648,23 +678,19 @@ impl Context {
         &mut self,
         gen_replacement: F,
         type_decl: &TypeDecl,
-    ) -> (Vec<(TypeVarName, MetaVar)>, TypeInstance)
+    ) -> (Vec<ActiveTypeVarEntry>, TypeInstance)
     where
         F: Fn(&mut Self, &TypeVarName) -> MetaVar,
     {
-        let mut variable_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
+        let mut variable_replacements: Vec<ActiveTypeVarEntry> = Vec::new();
         let type_instance = type_decl.type_expr.map(&mut |ex| match ex {
             DeclExtension::TypeVar(type_var_name) => {
-                let opt_replacement = variable_replacements
-                    .iter()
-                    .rev()
-                    .find(|(name, _)| name == type_var_name)
-                    .map(|(_, replacement)| replacement);
+                let opt_replacement = find_type_var_replacement(&variable_replacements, type_var_name);
                 match opt_replacement {
                     Some(rep) => rep.clone(),
                     None => {
                         let rep = gen_replacement(self, type_var_name);
-                        variable_replacements.push((type_var_name.clone(), rep.clone()));
+                        variable_replacements.push(ActiveTypeVarEntry::new(type_var_name, &rep));
                         rep
                     }
                 }
@@ -688,7 +714,7 @@ impl Context {
         inner: F,
     ) -> Result<(), Error<E>>
     where
-        F: FnOnce(&mut Self, &[(TypeVarName, MetaVar)], TypeInstance) -> Result<(), Error<E>>,
+        F: FnOnce(&mut Self, &[ActiveTypeVarEntry], TypeInstance) -> Result<(), Error<E>>,
     {
         self.with_nested_scope(|inner_ctx| {
             let (variable_replacements, skolemized_type_instance) = inner_ctx
@@ -708,22 +734,18 @@ impl Context {
         &mut self,
         gen_replacement: F,
         global_type_decl: &GlobalTypeDecl,
-    ) -> (Vec<(TypeVarName, MetaVar)>, TypeInstance)
+    ) -> (Vec<ActiveTypeVarEntry>, TypeInstance)
     where
         F: Fn(&mut Self, &TypeVarName) -> MetaVar,
     {
-        let mut variable_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
+        let mut variable_replacements: Vec<ActiveTypeVarEntry> = Vec::new();
         let type_instance = global_type_decl.type_expr().map(&mut |type_var_name| {
-            let opt_replacement = variable_replacements
-                .iter()
-                .rev()
-                .find(|(name, _)| name == type_var_name)
-                .map(|(_, replacement)| replacement);
+            let opt_replacement = find_type_var_replacement(&variable_replacements, type_var_name);
             match opt_replacement {
                 Some(rep) => rep.clone(),
                 None => {
                     let rep = gen_replacement(self, type_var_name);
-                    variable_replacements.push((type_var_name.clone(), rep.clone()));
+                    variable_replacements.push(ActiveTypeVarEntry::new(type_var_name, &rep));
                     rep
                 }
             }
@@ -748,7 +770,7 @@ impl Context {
         inner: F,
     ) -> Result<(), Error<E>>
     where
-        F: FnOnce(&mut Self, &[(TypeVarName, MetaVar)], TypeInstance) -> Result<(), Error<E>>,
+        F: FnOnce(&mut Self, &[ActiveTypeVarEntry], TypeInstance) -> Result<(), Error<E>>,
     {
         self.with_nested_scope(|inner_ctx| {
             let (variable_replacements, skolemized_type_instance) = inner_ctx
@@ -758,5 +780,20 @@ impl Context {
                 );
             inner(inner_ctx, &variable_replacements, skolemized_type_instance)
         })
+    }
+
+    /* We can also import a GlobalTypeDecl as a lexical TypeDecl using a stack
+    of active type variables to bind as many free type variables as possible. */
+
+    pub fn import_global_type_decl_as_lexical_type_decl(&self, active_type_vars: &[ActiveTypeVarEntry],
+    global_type_decl: &GlobalTypeDecl) -> TypeDecl {
+        let type_decl_expr =
+            global_type_decl.type_expr().bind(&mut |type_var_name|
+                match find_type_var_replacement(active_type_vars, type_var_name)
+            {
+                Some(replacement) => TypeDeclExpr::meta_var(replacement),
+                None => TypeDeclExpr::type_var(type_var_name.clone())
+            });
+        TypeDecl::new(type_decl_expr)
     }
 }

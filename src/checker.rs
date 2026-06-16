@@ -2,7 +2,7 @@
 
 use crate::global_type_decl::GlobalTypeDecl;
 use crate::lambda;
-use crate::syntax::{TypeName, TypeVarName};
+use crate::syntax::{TypeName};
 use crate::type_logic;
 use lambda::Expr;
 use lambda::LocalName;
@@ -87,7 +87,7 @@ represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
 use type_logic::{
-    MetaVar, TypeDecl, TypeDeclExpr, TypeInstance, UnresolvedInference, WantTypeInstance,
+    TypeDecl, TypeInstance, UnresolvedInference, WantTypeInstance,
 };
 
 /* Most of our checking handles both a check path and an inference path. They
@@ -162,7 +162,7 @@ enum VariableType {
 struct Context {
     type_logic_context: std::cell::UnsafeCell<type_logic::Context>,
     vars: Vec<(LocalName, VariableType)>,
-    type_vars: Vec<(TypeVarName, MetaVar)>,
+    active_type_vars: Vec<type_logic::ActiveTypeVarEntry>,
 }
 
 impl Context {
@@ -170,22 +170,8 @@ impl Context {
         Self {
             type_logic_context: type_logic::Context::new().into(),
             vars: Vec::with_capacity(16),
-            type_vars: Vec::with_capacity(16),
+            active_type_vars: Vec::with_capacity(16),
         }
-    }
-
-    /* Find the instance extension being used to represent the type variable. */
-    fn find_type_var_rep(
-        &self,
-        base_height: usize,
-        type_var_name: &TypeVarName,
-    ) -> Option<MetaVar> {
-        self.type_vars[base_height..]
-            .iter()
-            .rev()
-            .find(|(name, _)| name == type_var_name)
-            .map(|(_, replacement)| replacement)
-            .cloned()
     }
 
     /* We can also go the other way. This should only be used at the top level of the logic
@@ -193,26 +179,11 @@ impl Context {
     variables for any unresolved inference variables since these can apparently be
     instantiates with any typ4. */
 
-    /* We can convert a GlobalTypeDecl by just bringing the type variables over. */
-
-    fn import_global_type_decl(&self, global_type_decl: &GlobalTypeDecl) -> TypeDecl {
-        let type_decl_expr = global_type_decl
-            .type_expr()
-            .bind(&mut |type_var_name| TypeDeclExpr::type_var(type_var_name));
-        TypeDecl::new(type_decl_expr)
-    }
-
     /* We can also convert a lexical GlobalTypeDecl into a TypeDecl replacing any type
     variables already in scope with their current binding. */
 
-    fn import_lexical_type_decl(&self, type_decl: &GlobalTypeDecl) -> TypeDecl {
-        let type_decl_expr = type_decl.type_expr().bind(&mut |type_var_name| match self
-            .find_type_var_rep(0, type_var_name)
-        {
-            Some(instance_extension) => TypeDeclExpr::meta_var(&instance_extension),
-            None => TypeDeclExpr::type_var(type_var_name),
-        });
-        TypeDecl::new(type_decl_expr)
+    fn import_global_type_decl_as_lexical_type_decl(&mut self, global_type_decl: &GlobalTypeDecl) -> TypeDecl {
+        self.type_logic_context.get_mut().import_global_type_decl_as_lexical_type_decl(&self.active_type_vars, global_type_decl)
     }
 
     /* We now have the pieces we need in order to handle variable instantiation. */
@@ -387,7 +358,7 @@ impl Context {
     ) -> Result<(), Error> {
         match opt_type_decl {
             Some(var_type_decl) => {
-                let var_type_decl = self.import_lexical_type_decl(var_type_decl);
+                let var_type_decl = self.import_global_type_decl_as_lexical_type_decl(var_type_decl);
                 let body_var_type = VariableType::Declaration(var_type_decl.clone());
                 match check_type {
                     CheckType::Infer(_) => {
@@ -625,16 +596,16 @@ impl Context {
 
     /* Push type variables. */
 
-    fn with_type_vars<R, F>(&mut self, type_var_defs: &[(TypeVarName, MetaVar)], inner: F) -> R
+    fn with_type_vars<R, F>(&mut self, type_var_defs: &[type_logic::ActiveTypeVarEntry], inner: F) -> R
     where
         F: FnOnce(&mut Self) -> R,
     {
-        let old_type_vars_height = self.type_vars.len();
-        for (tv_name, rep) in type_var_defs.iter() {
-            self.type_vars.push((tv_name.clone(), rep.clone()));
+        let old_type_vars_height = self.active_type_vars.len();
+        for entry in type_var_defs.iter() {
+            self.active_type_vars.push(entry.clone());
         }
         let rx = inner(self);
-        self.type_vars.truncate(old_type_vars_height);
+        self.active_type_vars.truncate(old_type_vars_height);
         rx
     }
 
@@ -719,7 +690,7 @@ impl Context {
         inner: F,
     ) -> Result<(), Error>
     where
-        F: FnOnce(&mut Self, &[(TypeVarName, MetaVar)], TypeInstance) -> Result<(), Error>,
+        F: FnOnce(&mut Self, &[type_logic::ActiveTypeVarEntry], TypeInstance) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
         type_logic_context.with_skolemized_global_type_decl(

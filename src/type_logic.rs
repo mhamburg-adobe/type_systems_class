@@ -130,12 +130,12 @@ checking or instantiating the declaration. */
 pub type TypeDeclExpr = TypeExpr<DeclExtension>;
 
 impl TypeDeclExpr {
-    pub fn type_var(tv_name: &TypeVarName) -> Self {
-        Self::ext(DeclExtension::TypeVar(tv_name.clone()))
+    pub fn type_var(tv_name: TypeVarName) -> Self {
+        Self::ext(DeclExtension::TypeVar(tv_name))
     }
 
-    pub fn meta_var(mv: &MetaVar) -> Self {
-        Self::ext(DeclExtension::MetaVar(mv.clone()))
+    pub fn meta_var(mv: MetaVar) -> Self {
+        Self::ext(DeclExtension::MetaVar(mv))
     }
 }
 

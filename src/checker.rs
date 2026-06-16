@@ -114,7 +114,7 @@ This consumes the want type because we may need to consume an unresolved
 inference. */
 
 impl CheckType {
-    fn as_type_instance<F>(self, inner: F) -> Result<(), Error>
+    fn eval_with_type_instance<F>(self, inner: F) -> Result<(), Error>
     where
         F: FnOnce(TypeInstance) -> Result<(), Error>,
     {
@@ -289,12 +289,12 @@ impl Context {
             E::Tuple(element_exprs) => self.check_tuple(check_type, element_exprs),
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
-                check_type.as_type_instance(|check_type_instance| {
+                check_type.eval_with_type_instance(|check_type_instance| {
                     self.check_expr_type(check_type_instance.clone(), &if_expr.consequent_expr)?;
                     self.check_expr_type(check_type_instance, &if_expr.alternative_expr)
                 })
             }
-            E::Apply(apply_expr) => check_type.as_type_instance(|result_type_instance| {
+            E::Apply(apply_expr) => check_type.eval_with_type_instance(|result_type_instance| {
                 let param_type_instance = self.create_inference_variable_type_instance();
                 let fn_type_instance =
                     TypeInstance::func(param_type_instance.clone(), result_type_instance);

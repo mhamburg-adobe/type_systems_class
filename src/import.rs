@@ -8,8 +8,8 @@ use std::rc::Rc;
 /* The primary function provided by this module converts "external" syntax
 expressions to internal curried Lambda calculus form. */
 
-pub fn import_expr<E: EnvLookup>(env: &E, expr: &S::Expr) -> Result<L::Expr, Error> {
-    Context::new(env).import_expr(expr)
+pub fn import_global_expr<E: EnvLookup>(env: &E, value_name: &S::ValueName, expr: &S::Expr) -> Result<L::Expr, Error> {
+    Context::new(env).with_active_local_value_name(value_name, |inner_ctx| inner_ctx.import_expr(expr) )
 }
 
 /* We can also import a type declaration expression. */

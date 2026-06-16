@@ -1,12 +1,13 @@
-use crate::lambda;
 use crate::syntax::{TypeName, TypeVarName};
 use crate::type_expr::TypeExpr;
 use std::collections::HashMap;
+use crate::global_type_decl::{ GlobalTypeDecl, GlobalTypeDeclExpr };
 use std::rc::Rc;
 
 /* Errors reflect problems during unification and similar operations. We also provide a hook for
 extending with other errors. This supports nested use of the type logic context. */
 
+#[derive(Debug)]
 pub enum Error<E> {
     CyclicResolution,
     SkolemEscape(usize, TypeVarName),
@@ -53,7 +54,7 @@ but unknown types. These have no (free) type variables. */
 
 pub type TypeInstance = TypeExpr<MetaVar>;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum MetaVar {
     Inference(InferenceId),
     Skolem(SkolemId),
@@ -68,7 +69,7 @@ impl TypeInstance {
 /* Inference variables are identified by an index into the inference entry vector in
 the context. */
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InferenceId {
     id: usize,
 }
@@ -86,7 +87,7 @@ impl std::hash::Hash for InferenceId {
 We also track the level in the skolem scope stack at which they are created so
 that we can detect skolem escapes.  */
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SkolemId {
     id: usize,
 }
@@ -247,7 +248,7 @@ impl Context {
             {
                 Some(inner_resolution) => {
                     // Recurse with the inner resolution.
-                    return self.resolve_inference(unresolved_inference, inner_resolution);
+                    self.resolve_inference(unresolved_inference, inner_resolution)
                 }
                 None => {
                     // Equal id's require no work otherwise we resolve the deeper inference with the shallower inference.
@@ -262,15 +263,13 @@ impl Context {
                         } else {
                             // We checked above that we are in the None case for the resolution
                             self.inferences[resolution_inference_id.id].opt_resolution = Some(
-                                unresolved_inference.convert_to_inference_variable_type_instance(),
-                            );
+                                unresolved_inference.convert_to_inference_variable_type_instance());
                         }
-                    }
-                    return Ok(());
+                    };
+                    Ok(())
                 }
             }
-        }
-
+        } else {
         /* Make sure we do not have cycles or skolem escapes. We actually know that we don't have
         cycles because the id has never been realized as a meta var. But we check anyway because
         we may want to use this for other cases. */
@@ -313,7 +312,7 @@ impl Context {
             Some(resolution.clone());
 
         Ok(())
-    }
+    }}
 
     fn reduce_reachable_from_depth_for_type_instance(
         &mut self,
@@ -479,9 +478,9 @@ impl Context {
 /* Generalization */
 
 impl Context {
-    pub fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> lambda::TypeDecl {
+    pub fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> GlobalTypeDecl {
         let pruned = self.prune_resolved_inferences(instance_type);
-        let mut synthetic_variables: HashMap<InferenceId, lambda::TypeDeclExpr> = HashMap::new();
+        let mut synthetic_variables: HashMap<InferenceId, GlobalTypeDeclExpr> = HashMap::new();
         let mut synthetic_counter = 0;
         let type_decl_expr = pruned.bind(&mut |mv| match &mv {
             MetaVar::Inference(inference_id) => {
@@ -490,7 +489,7 @@ impl Context {
                 } else {
                     synthetic_counter += 1;
                     let synthetic_name = TypeVarName::new(&format!("_{}", synthetic_counter));
-                    let decl_expr = lambda::TypeDeclExpr::type_var(synthetic_name);
+                    let decl_expr = GlobalTypeDeclExpr::type_var(synthetic_name);
                     synthetic_variables.insert(*inference_id, decl_expr.clone());
                     decl_expr
                 }
@@ -499,10 +498,10 @@ impl Context {
                 let type_var_name_text = &self.skolems[skolem_id.id].type_var_name.get_text();
                 let sk_type_var_name =
                     TypeVarName::new(&format!("_sk_{}_{}", skolem_id.id, type_var_name_text));
-                lambda::TypeDeclExpr::type_var(sk_type_var_name)
+                GlobalTypeDeclExpr::type_var(sk_type_var_name)
             }
         });
-        lambda::TypeDecl { type_decl_expr }
+        GlobalTypeDecl::new( type_decl_expr )
     }
 }
 

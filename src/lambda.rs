@@ -2,7 +2,7 @@
 
 use crate::names;
 use crate::syntax;
-use crate::type_expr::TypeExpr;
+use crate::global_type_decl::GlobalTypeDecl;
 use std::rc::Rc;
 
 pub type LocalName = names::Name<LocalNamePhantom>;
@@ -45,7 +45,7 @@ use syntax::TypeVarName;
 pub enum Expr {
     Local(LocalName),
     Const(TypeName),
-    Global(GlobalName, Rc<TypeDecl>),
+    Global(GlobalName, Rc<GlobalTypeDecl>),
     Apply(Box<ApplyExpr>),
     Lambda(Box<LambdaExpr>),
     LetVar(Box<LetVarExpr>),
@@ -69,7 +69,7 @@ pub struct LambdaExpr {
 #[derive(Debug, Clone)]
 pub struct LetVarExpr {
     pub var_name: LocalName,
-    pub opt_type_decl: Option<TypeDecl>,
+    pub opt_type_decl: Option<GlobalTypeDecl>,
     pub def_expr: Expr,
     pub body_expr: Expr,
 }
@@ -99,7 +99,7 @@ impl Expr {
 
     pub fn let_var(
         var_name: LocalName,
-        opt_type_decl: Option<TypeDecl>,
+        opt_type_decl: Option<GlobalTypeDecl>,
         def_expr: Expr,
         body_expr: Expr,
     ) -> Self {
@@ -130,19 +130,6 @@ impl Expr {
 
     pub fn const_expr(type_name: TypeName) -> Self {
         Self::Const(type_name)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct TypeDecl {
-    pub type_decl_expr: TypeDeclExpr,
-}
-
-pub type TypeDeclExpr = TypeExpr<TVar>;
-
-impl TypeDeclExpr {
-    pub fn type_var(type_var_name: TypeVarName) -> TypeDeclExpr {
-        TypeExpr::ext(TVar(type_var_name))
     }
 }
 

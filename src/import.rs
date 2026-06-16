@@ -2,6 +2,7 @@
 
 use crate::lambda as L;
 use crate::syntax as S;
+use crate::global_type_decl::{ GlobalTypeDecl, GlobalTypeDeclExpr };
 use std::rc::Rc;
 
 /* The primary function provided by this module converts "external" syntax
@@ -16,10 +17,9 @@ pub fn import_expr<E: EnvLookup>(env: &E, expr: &S::Expr) -> Result<L::Expr, Err
 pub fn import_type_decl<E: EnvLookup>(
     env: &E,
     type_expr: &S::TypeExpr,
-) -> Result<L::TypeDecl, Error> {
+) -> Result<GlobalTypeDecl, Error> {
     Context::new(env)
-        .import_type_decl(type_expr)
-        .map(|(free_type_vars, type_decl)| type_decl)
+        .import_global_type_decl(type_expr)
 }
 
 /* Conversion checks that variables are defined at their point of use and that
@@ -53,7 +53,7 @@ impl std::fmt::Debug for Error {
 value names etc. */
 
 pub trait EnvLookup {
-    fn lookup_global_value(&self, value_name: &S::ValueName) -> Option<Rc<L::TypeDecl>>;
+    fn lookup_global_value(&self, value_name: &S::ValueName) -> Option<Rc<GlobalTypeDecl>>;
 }
 
 struct Context<'e, E: EnvLookup> {
@@ -137,12 +137,11 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         body_expr: &S::Expr,
     ) -> Result<L::Expr, Error> {
         let def_pattern = self.import_pattern(pattern)?;
-        let (opt_free_type_vars, opt_type_decl) = opt_type_expr
+        let opt_global_type_decl = opt_type_expr
             .as_ref()
-            .map(|td| self.import_type_decl(td))
-            .transpose()?
-            .unzip();
-        let free_type_vars = opt_free_type_vars.unwrap_or_default();
+            .map(|td| self.import_global_type_decl(td))
+            .transpose()?;
+        let free_type_vars = opt_global_type_decl.as_ref().map(GlobalTypeDecl::free_type_vars).map(|v|v.as_slice()).unwrap_or_default();
         let def_expr = self.with_active_type_vars(&free_type_vars, |inner_ctx| {
             inner_ctx.with_pattern_vars(&def_pattern, |inner_ctx2| inner_ctx2.import_expr(def_expr))
         })?;
@@ -150,7 +149,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         if let Some(var_name) = def_pattern.to_simple_var() {
             Ok(L::Expr::let_var(
                 var_name,
-                opt_type_decl,
+                opt_global_type_decl,
                 def_expr,
                 body_expr,
             ))
@@ -306,42 +305,30 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 }
 
 impl<'e, E: EnvLookup> Context<'e, E> {
-    fn import_type_decl(
+    fn import_global_type_decl(
         &self,
         type_expr: &S::TypeExpr,
-    ) -> Result<(Vec<S::TypeVarName>, L::TypeDecl), Error> {
-        let mut free_type_vars = Vec::new();
-        let type_decl_expr = self.import_type_decl_expr(&mut free_type_vars, type_expr)?;
-        Ok((free_type_vars, L::TypeDecl { type_decl_expr }))
+    ) -> Result<GlobalTypeDecl, Error> {
+        let global_type_decl_expr = self.import_global_type_decl_expr(type_expr)?;
+        Ok(GlobalTypeDecl::new(global_type_decl_expr ))
     }
 
-    fn import_type_decl_expr(
+    fn import_global_type_decl_expr(
         &self,
-        free_type_vars: &mut Vec<S::TypeVarName>,
         type_expr: &S::TypeExpr,
-    ) -> Result<L::TypeDeclExpr, Error> {
+    ) -> Result<GlobalTypeDeclExpr, Error> {
         use S::TypeExpr as STE;
         match type_expr {
-            STE::Unit => Ok(L::TypeDeclExpr::unit()),
-            STE::Parens(sub_type_expr) => self.import_type_decl_expr(free_type_vars, sub_type_expr),
-            STE::Named(type_name) => Ok(L::TypeDeclExpr::named(type_name)),
-            STE::Var(type_var_name) => {
-                // Check for existing type variable in context
-                if free_type_vars.contains(type_var_name) {
-                    /* Already defined */
-                } else if self.active_type_vars.contains(type_var_name) {
-                    /* Already defined */
-                } else {
-                    free_type_vars.push(type_var_name.clone());
-                }
-                Ok(L::TypeDeclExpr::type_var(type_var_name.clone()))
-            }
+            STE::Unit => Ok(GlobalTypeDeclExpr::unit()),
+            STE::Parens(sub_type_expr) => self.import_global_type_decl_expr(sub_type_expr),
+            STE::Named(type_name) => Ok(GlobalTypeDeclExpr::named(type_name)),
+            STE::Var(type_var_name) => Ok(GlobalTypeDeclExpr::type_var(type_var_name.clone())),
             STE::Func(type_expr_func) => {
                 let param_type_decl_expr =
-                    self.import_type_decl_expr(free_type_vars, &type_expr_func.param_type_expr)?;
+                    self.import_global_type_decl_expr(&type_expr_func.param_type_expr)?;
                 let result_type_decl_expr =
-                    self.import_type_decl_expr(free_type_vars, &type_expr_func.result_type_expr)?;
-                Ok(L::TypeDeclExpr::func(
+                    self.import_global_type_decl_expr(&type_expr_func.result_type_expr)?;
+                Ok(GlobalTypeDeclExpr::func(
                     param_type_decl_expr,
                     result_type_decl_expr,
                 ))
@@ -349,20 +336,19 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             STE::Tuple(element_type_exprs) => {
                 let imported_type_decl_exprs = element_type_exprs
                     .iter()
-                    .map(|te| self.import_type_decl_expr(free_type_vars, te))
-                    .collect::<Result<Vec<L::TypeDeclExpr>, Error>>()?;
-                Ok(L::TypeDeclExpr::tuple(imported_type_decl_exprs))
+                    .map(|te| self.import_global_type_decl_expr( te))
+                    .collect::<Result<Vec<GlobalTypeDeclExpr>, Error>>()?;
+                Ok(GlobalTypeDeclExpr::tuple(imported_type_decl_exprs))
             }
             STE::Apply(type_expr_apply) => {
-                let mut result_type_decl_expr = self.import_type_decl_expr(
-                    free_type_vars,
+                let mut result_type_decl_expr = self.import_global_type_decl_expr(
                     &type_expr_apply.constructor_type_expr,
                 )?;
                 for arg_type_expr in &type_expr_apply.arg_type_exprs {
                     let arg_type_decl_expr =
-                        self.import_type_decl_expr(free_type_vars, arg_type_expr)?;
+                        self.import_global_type_decl_expr(arg_type_expr)?;
                     result_type_decl_expr =
-                        L::TypeDeclExpr::apply(result_type_decl_expr, arg_type_decl_expr);
+                        GlobalTypeDeclExpr::apply(result_type_decl_expr, arg_type_decl_expr);
                 }
                 Ok(result_type_decl_expr)
             }

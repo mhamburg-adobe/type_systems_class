@@ -3,6 +3,7 @@
 use crate::lambda;
 use crate::syntax::{TypeName, TypeVarName};
 use crate::type_logic;
+use crate::global_type_decl::GlobalTypeDecl;
 use lambda::Expr;
 use lambda::LocalName;
 use std::rc::Rc;
@@ -14,6 +15,8 @@ puts these errors on top and puts the type_logic errors inside a selector -- pre
 type_logic::Error<Never>.  */
 
 pub type Error = type_logic::Error<ErrorExt>;
+
+#[derive(Debug)]
 pub enum ErrorExt {
     IllegalRecursion(LocalName),
     Internal(InternalError),
@@ -23,6 +26,8 @@ pub enum ErrorExt {
 handling with panics. That said, this code has been written to clean up and
 we can just fail to complete the computation and report the error. With more
 testing experience, it may be worthwhile to convert these into panics. */
+
+#[derive(Debug)]
 pub enum InternalError {
     VariableNotFound(LocalName),
 }
@@ -31,13 +36,13 @@ pub enum InternalError {
 
 pub fn check_value_definition(
     value_name: &crate::syntax::ValueName,
-    opt_lambda_type_decl: Option<&lambda::TypeDecl>,
+    opt_global_type_decl: Option<&GlobalTypeDecl>,
     def_expr: &Expr,
-) -> Result<lambda::TypeDecl, Error> {
+) -> Result<GlobalTypeDecl, Error> {
     let mut ctx = Context::new();
-    match opt_lambda_type_decl {
-        Some(lambda_type_decl) => {
-            let type_decl = ctx.import_lexical_lambda_type_decl(lambda_type_decl);
+    match opt_global_type_decl {
+        Some(global_type_decl) => {
+            let type_decl = ctx.import_global_type_decl(global_type_decl);
             let variable_type = if allow_recursion(def_expr) {
                 VariableType::Declaration(type_decl.clone())
             } else {
@@ -61,7 +66,7 @@ pub fn check_value_definition(
                     )
                 },
             )?;
-            Ok(lambda_type_decl.clone())
+            Ok(global_type_decl.clone())
         }
         None => {
             let local_name = LocalName::from_value_name(value_name);
@@ -190,11 +195,11 @@ impl Context {
     variable stack since it is primarily intended for use with references to values from beyond
     the expression being analyzed. */
 
-    fn instantiate_global_lambda_type_decl(
+    fn instantiate_global_type_decl(
         &mut self,
-        type_decl: &lambda::TypeDecl,
+        type_decl: &GlobalTypeDecl,
     ) -> TypeInstance {
-        let local_type_decl = self.import_global_lambda_type_decl(type_decl);
+        let local_type_decl = self.import_global_type_decl(type_decl);
         self.instantiate_type_decl(&local_type_decl)
     }
 
@@ -205,20 +210,20 @@ impl Context {
 
     /* We can convert a global lambda::TypeDecl by just bringing the type variables over. */
 
-    fn import_global_lambda_type_decl(&self, type_decl: &lambda::TypeDecl) -> TypeDecl {
-        type_decl
-            .type_decl_expr
-            .bind(&mut |lambda::TVar(type_var_name)| TypeDecl::type_var(type_var_name))
+    fn import_global_type_decl(&self, global_type_decl: &GlobalTypeDecl) -> TypeDecl {
+        global_type_decl
+            .type_expr()
+            .bind(&mut |type_var_name| TypeDecl::type_var(type_var_name))
     }
 
     /* We can also convert a lexical lambda::TypeDecl into a TypeDecl replacing any type
     variables already in scope with their current binding. */
 
-    fn import_lexical_lambda_type_decl(&self, type_decl: &lambda::TypeDecl) -> TypeDecl {
+    fn import_lexical_type_decl(&self, type_decl: &GlobalTypeDecl) -> TypeDecl {
         type_decl
-            .type_decl_expr
+            .type_expr()
             .bind(
-                &mut |lambda::TVar(type_var_name)| match self.find_type_var_rep(0, type_var_name) {
+                &mut |type_var_name| match self.find_type_var_rep(0, type_var_name) {
                     Some(instance_extension) => TypeDecl::meta_var(&instance_extension),
                     None => TypeDecl::type_var(type_var_name),
                 },
@@ -281,8 +286,8 @@ impl Context {
                 let instantiated = self.instantiate_const(type_name);
                 self.check_have_type(check_type, instantiated)
             }
-            E::Global(_, type_decl) => {
-                let instantiated = self.instantiate_global_lambda_type_decl(type_decl);
+            E::Global(_, global_type_decl) => {
+                let instantiated = self.instantiate_global_type_decl(global_type_decl);
                 self.check_have_type(check_type, instantiated)
             }
             E::Unit => self.check_have_type(check_type, TypeInstance::Unit),
@@ -388,13 +393,13 @@ impl Context {
         &mut self,
         check_type: CheckType,
         var_name: LocalName,
-        opt_type_decl: &Option<lambda::TypeDecl>,
+        opt_type_decl: &Option<GlobalTypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
     ) -> Result<(), Error> {
         match opt_type_decl {
             Some(var_type_decl) => {
-                let var_type_decl = self.import_lexical_lambda_type_decl(var_type_decl);
+                let var_type_decl = self.import_lexical_type_decl(var_type_decl);
                 let body_var_type = VariableType::Declaration(var_type_decl.clone());
                 match check_type {
                     CheckType::Infer(_) => {
@@ -723,7 +728,7 @@ impl Context {
             .check_want_have(want_type_instance, have_type_instance)
     }
 
-    fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> lambda::TypeDecl {
+    fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> GlobalTypeDecl {
         self.type_logic_context
             .get_mut()
             .generalize_type_instance(instance_type)

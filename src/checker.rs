@@ -620,36 +620,14 @@ impl Context {
     where
         F: FnOnce(&mut Self, TypeInstance) -> Result<(), Error>,
     {
-        // Remember the type vars stack height and skolem scope so we can reset them
-        let old_type_vars_height = self.type_vars.len();
-        // See notes about unsafe logic and scoped operations
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_nested_scope(|_| {
-            // Generate a skolemized version of the declared type expression generating new
-            // skolems for each type variable we encounter, pushing the new skolems onto the
-            // type vars stack, and only generating instances once.
-            let skolemized_type_instance: TypeInstance =
-                type_decl.type_expr().map(&mut |ex| match ex {
-                    type_logic::DeclExtension::MetaVar(mv) => mv.clone(),
-                    type_logic::DeclExtension::TypeVar(type_var_name) => {
-                        let option_rep =
-                            self.find_type_var_rep(old_type_vars_height, type_var_name);
-                        match option_rep {
-                            Some(rep_type_instance) => rep_type_instance.clone(),
-                            None => {
-                                let sk = self
-                                    .type_logic_context
-                                    .get_mut()
-                                    .create_skolem(type_var_name.clone());
-                                self.type_vars.push((type_var_name.clone(), sk.clone()));
-                                sk
-                            }
-                        }
-                    }
-                });
-            // Run inner.
+        type_logic_context.with_skolemized_type_decl(type_decl, |_, variable_replacements, skolemized_type_instance|
+        {
+            let old_type_vars_height = self.type_vars.len();
+            for (tv_name, rep) in variable_replacements.iter() {
+                self.type_vars.push((tv_name.clone(), rep.clone()));
+            };
             let rx = inner(self, skolemized_type_instance);
-            // Reset the type vars state.
             self.type_vars.truncate(old_type_vars_height);
             rx
         })

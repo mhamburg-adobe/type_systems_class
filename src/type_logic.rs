@@ -231,7 +231,7 @@ impl Context {
 to pass through the inference variables. */
 
 impl Context {
-    pub fn with_nested_scope<E, F>(&mut self, inner: F) -> Result<(), E>
+    fn with_nested_scope<E, F>(&mut self, inner: F) -> Result<(), E>
     where
         F: FnOnce(&mut Self) -> Result<(), E>,
     {

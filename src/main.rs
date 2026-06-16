@@ -1,4 +1,5 @@
 mod checker;
+mod display;
 mod global_type_decl;
 mod import;
 mod lambda;
@@ -8,13 +9,12 @@ mod syntax;
 mod tokenizer;
 mod type_expr;
 mod type_logic;
-mod display;
 
 use crate::global_type_decl::GlobalTypeDecl;
+use display::display;
 use std::collections::HashMap;
 use std::rc::Rc;
 use syntax::ValueName;
-use display::display;
 
 /* We maintain the definition environment as a dictionary that we can
 grow as we process value definitions.   */
@@ -90,7 +90,9 @@ fn main() {
                     value_name,
                     value_decl_case,
                 } => match process_value_decl(&mut env, value_name, value_decl_case) {
-                    Ok(type_decl) => println!("def {}: {}", value_name, display(type_decl.type_expr())),
+                    Ok(type_decl) => {
+                        println!("def {}: {}", value_name, display(type_decl.type_expr()))
+                    }
                     Err(err) => println!("Failed: {} -- {:#?}", value_name, err),
                 },
             }

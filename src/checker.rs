@@ -92,7 +92,9 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-use type_logic::{MetaVar, TypeDecl, TypeDeclExpr, TypeInstance, UnresolvedInference, WantTypeInstance};
+use type_logic::{
+    MetaVar, TypeDecl, TypeDeclExpr, TypeInstance, UnresolvedInference, WantTypeInstance,
+};
 
 /* Most of our checking handles both a check path and an inference path. They
 use much the same logic but the inference path potentially exploits the fact
@@ -199,8 +201,7 @@ impl Context {
     /* We can convert a GlobalTypeDecl by just bringing the type variables over. */
 
     fn import_global_type_decl(&self, global_type_decl: &GlobalTypeDecl) -> TypeDecl {
-        let type_decl_expr =
-        global_type_decl
+        let type_decl_expr = global_type_decl
             .type_expr()
             .bind(&mut |type_var_name| TypeDeclExpr::type_var(type_var_name));
         TypeDecl::new(type_decl_expr)
@@ -210,8 +211,7 @@ impl Context {
     variables already in scope with their current binding. */
 
     fn import_lexical_type_decl(&self, type_decl: &GlobalTypeDecl) -> TypeDecl {
-        let type_decl_expr =
-        type_decl.type_expr().bind(&mut |type_var_name| match self
+        let type_decl_expr = type_decl.type_expr().bind(&mut |type_var_name| match self
             .find_type_var_rep(0, type_var_name)
         {
             Some(instance_extension) => TypeDeclExpr::meta_var(&instance_extension),
@@ -616,11 +616,7 @@ impl Context {
     stack. The stack will be cleaned up when we exit. Because the inner function returns
     () if it succeeds, we cannot have any skolem leakage through this function. */
 
-    fn with_skolemized_type_decl<F>(
-        &mut self,
-        type_decl: &TypeDecl,
-        inner: F,
-    ) -> Result<(), Error>
+    fn with_skolemized_type_decl<F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error>
     where
         F: FnOnce(&mut Self, TypeInstance) -> Result<(), Error>,
     {
@@ -632,23 +628,25 @@ impl Context {
             // Generate a skolemized version of the declared type expression generating new
             // skolems for each type variable we encounter, pushing the new skolems onto the
             // type vars stack, and only generating instances once.
-            let skolemized_type_instance: TypeInstance = type_decl.type_expr().map(&mut |ex| match ex {
-                type_logic::DeclExtension::MetaVar(mv) => mv.clone(),
-                type_logic::DeclExtension::TypeVar(type_var_name) => {
-                    let option_rep = self.find_type_var_rep(old_type_vars_height, type_var_name);
-                    match option_rep {
-                        Some(rep_type_instance) => rep_type_instance.clone(),
-                        None => {
-                            let sk = self
-                                .type_logic_context
-                                .get_mut()
-                                .create_skolem(type_var_name.clone());
-                            self.type_vars.push((type_var_name.clone(), sk.clone()));
-                            sk
+            let skolemized_type_instance: TypeInstance =
+                type_decl.type_expr().map(&mut |ex| match ex {
+                    type_logic::DeclExtension::MetaVar(mv) => mv.clone(),
+                    type_logic::DeclExtension::TypeVar(type_var_name) => {
+                        let option_rep =
+                            self.find_type_var_rep(old_type_vars_height, type_var_name);
+                        match option_rep {
+                            Some(rep_type_instance) => rep_type_instance.clone(),
+                            None => {
+                                let sk = self
+                                    .type_logic_context
+                                    .get_mut()
+                                    .create_skolem(type_var_name.clone());
+                                self.type_vars.push((type_var_name.clone(), sk.clone()));
+                                sk
+                            }
                         }
                     }
-                }
-            });
+                });
             // Run inner.
             let rx = inner(self, skolemized_type_instance);
             // Reset the type vars state.
@@ -725,7 +723,9 @@ impl Context {
     /* Instantiate a global type decl independent of the type variable stack. */
 
     fn instantiate_global_type_decl(&mut self, global_type_decl: &GlobalTypeDecl) -> TypeInstance {
-        self.type_logic_context.get_mut().instantiate_global_type_decl(global_type_decl)
+        self.type_logic_context
+            .get_mut()
+            .instantiate_global_type_decl(global_type_decl)
     }
 
     fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> GlobalTypeDecl {

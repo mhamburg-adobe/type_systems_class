@@ -143,12 +143,12 @@ impl TypeDeclExpr {
 
 #[derive(Clone)]
 pub struct TypeDecl {
-    type_expr: TypeDeclExpr
+    type_expr: TypeDeclExpr,
 }
 
 impl TypeDecl {
     pub fn new(type_expr: TypeDeclExpr) -> Self {
-        Self{ type_expr }
+        Self { type_expr }
     }
 
     pub fn type_expr(&self) -> &TypeDeclExpr {
@@ -672,22 +672,25 @@ impl Context {
 /* Global Type Decl support */
 
 impl Context {
-    pub fn instantiate_global_type_decl(&mut self, global_type_decl: &GlobalTypeDecl ) -> TypeInstance {
+    pub fn instantiate_global_type_decl(
+        &mut self,
+        global_type_decl: &GlobalTypeDecl,
+    ) -> TypeInstance {
         let mut variable_replacements: Vec<(TypeVarName, TypeInstance)> = Vec::new();
         global_type_decl.type_expr().bind(&mut |type_var_name| {
-                let opt_replacement = variable_replacements
-                    .iter()
-                    .rev()
-                    .find(|(name, _)| name == type_var_name)
-                    .map(|(_, replacement)| replacement);
-                match opt_replacement {
-                    Some(rep) => rep.clone(),
-                    None => {
-                        let rep = self.create_inference_variable_type_instance();
-                        variable_replacements.push((type_var_name.clone(), rep.clone()));
-                        rep
-                    }
+            let opt_replacement = variable_replacements
+                .iter()
+                .rev()
+                .find(|(name, _)| name == type_var_name)
+                .map(|(_, replacement)| replacement);
+            match opt_replacement {
+                Some(rep) => rep.clone(),
+                None => {
+                    let rep = self.create_inference_variable_type_instance();
+                    variable_replacements.push((type_var_name.clone(), rep.clone()));
+                    rep
                 }
+            }
         })
     }
 }

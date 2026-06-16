@@ -427,7 +427,7 @@ impl Context {
                         self.resolve_inference( unresolved_inference_a, type_instance_b.clone() )
                     }
                 }
-            (_, TE::Ext(MetaVar::Inference(inference_id_b))) => {
+            (_, TE::Ext(MetaVar::Inference(_))) => {
                 /* Unify is symmetric, so we just swap the roles of a and b and recurse to hit the
                 first branch case.  */
                 self.unify(type_instance_b, type_instance_a)

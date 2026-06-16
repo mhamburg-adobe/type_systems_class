@@ -27,6 +27,15 @@ def select: Bool -> a -> a -> a =
         end
     end
 
+def select_infer =
+    lam cond true_branch false_branch =>
+        if cond then
+            true_branch
+        else
+            false_branch
+        end
+    end
+
 def select_redundant =
     lam cond true_branch false_branch =>
         if cond then

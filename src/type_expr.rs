@@ -252,6 +252,6 @@ impl<X: Clone + std::fmt::Display> std::fmt::Display for TypeExpr<X> {
 
 impl<X: Clone + std::fmt::Display> std::fmt::Debug for TypeExpr<X> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
-        std::fmt::Display::fmt(self,f)
+        std::fmt::Display::fmt(self, f)
     }
 }

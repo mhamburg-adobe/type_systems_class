@@ -69,8 +69,8 @@ pub enum MetaVar {
 impl std::fmt::Display for MetaVar {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
-            Self::Inference(inference_id) => write!(f,"?{}", inference_id.id ),
-            Self::Skolem(skolem_id) => write!(f, "sk_{}", skolem_id.id )
+            Self::Inference(inference_id) => write!(f, "?{}", inference_id.id),
+            Self::Skolem(skolem_id) => write!(f, "sk_{}", skolem_id.id),
         }
     }
 }

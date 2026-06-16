@@ -213,6 +213,7 @@ pub struct Context {
     current_scope_depth: ScopeDepth,
     inferences: Vec<InferenceEntry>,
     skolems: Vec<SkolemEntry>,
+    active_type_vars: Vec<ActiveTypeVarEntry>
 }
 
 impl Context {
@@ -221,6 +222,7 @@ impl Context {
             current_scope_depth: 0,
             skolems: Vec::new(),
             inferences: Vec::with_capacity(16),
+            active_type_vars: Vec::with_capacity(8)
         }
     }
 }
@@ -581,6 +583,30 @@ impl Context {
     }
 }
 
+/* Active type variables. All changes are driven from the checker logic but we maintain
+a stack of active type variables to support converting global type declarations to
+lexically scoped type declarations by only treating the free type variables that are
+not on the active type vars stack as free and replacing those that are on the stack with
+their replacement value. */
+
+impl Context {
+    pub fn with_active_type_vars<R,F>( &mut self, new_active_type_vars: &[ActiveTypeVarEntry], inner: F ) -> R
+        where F : FnOnce(&mut Self) -> R
+     {
+        let old_active_type_vars_height = self.active_type_vars.len();
+        for entry in new_active_type_vars.iter() {
+            self.active_type_vars.push(entry.clone());
+        }
+        let r = inner(self);
+        self.active_type_vars.truncate(old_active_type_vars_height);
+        r
+    }
+
+    fn find_active_type_var_replacement(&self, type_var_name: &TypeVarName ) -> Option<MetaVar> {
+        self.active_type_vars.iter().rev().find(|entry| entry.type_var_name == *type_var_name ).map(|entry| entry.meta_var.clone())
+    }
+}
+
 /* WantTypeInstance construction */
 
 impl Context {
@@ -785,11 +811,11 @@ impl Context {
     /* We can also import a GlobalTypeDecl as a lexical TypeDecl using a stack
     of active type variables to bind as many free type variables as possible. */
 
-    pub fn import_global_type_decl_as_lexical_type_decl(&self, active_type_vars: &[ActiveTypeVarEntry],
+    pub fn import_global_type_decl_as_lexical_type_decl(&self,
     global_type_decl: &GlobalTypeDecl) -> TypeDecl {
         let type_decl_expr =
             global_type_decl.type_expr().bind(&mut |type_var_name|
-                match find_type_var_replacement(active_type_vars, type_var_name)
+                match self.find_active_type_var_replacement(type_var_name)
             {
                 Some(replacement) => TypeDeclExpr::meta_var(replacement),
                 None => TypeDeclExpr::type_var(type_var_name.clone())

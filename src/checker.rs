@@ -51,7 +51,7 @@ pub fn check_value_definition(
             ctx.with_skolemized_global_type_decl(
                 global_type_decl,
                 |inner_ctx, variable_replacements, skolemized_type_instance| {
-                    inner_ctx.with_type_vars(variable_replacements, |inner_ctx2| {
+                    inner_ctx.with_active_type_vars(variable_replacements, |inner_ctx2| {
                         inner_ctx2.with_var_check_expr_type(
                             local_name,
                             variable_type,
@@ -162,7 +162,6 @@ enum VariableType {
 struct Context {
     type_logic_context: std::cell::UnsafeCell<type_logic::Context>,
     vars: Vec<(LocalName, VariableType)>,
-    active_type_vars: Vec<type_logic::ActiveTypeVarEntry>,
 }
 
 impl Context {
@@ -170,7 +169,6 @@ impl Context {
         Self {
             type_logic_context: type_logic::Context::new().into(),
             vars: Vec::with_capacity(16),
-            active_type_vars: Vec::with_capacity(16),
         }
     }
 
@@ -183,7 +181,7 @@ impl Context {
     variables already in scope with their current binding. */
 
     fn import_global_type_decl_as_lexical_type_decl(&mut self, global_type_decl: &GlobalTypeDecl) -> TypeDecl {
-        self.type_logic_context.get_mut().import_global_type_decl_as_lexical_type_decl(&self.active_type_vars, global_type_decl)
+        self.type_logic_context.get_mut().import_global_type_decl_as_lexical_type_decl(global_type_decl)
     }
 
     /* We now have the pieces we need in order to handle variable instantiation. */
@@ -587,7 +585,7 @@ impl Context {
         type_logic_context.with_skolemized_type_decl(
             type_decl,
             |_, variable_replacements, skolemized_type_instance| {
-                self.with_type_vars(variable_replacements, |inner_ctx| {
+                self.with_active_type_vars(variable_replacements, |inner_ctx| {
                     inner(inner_ctx, skolemized_type_instance)
                 })
             },
@@ -596,17 +594,12 @@ impl Context {
 
     /* Push type variables. */
 
-    fn with_type_vars<R, F>(&mut self, type_var_defs: &[type_logic::ActiveTypeVarEntry], inner: F) -> R
+    fn with_active_type_vars<R, F>(&mut self, new_active_type_vars: &[type_logic::ActiveTypeVarEntry], inner: F) -> R
     where
         F: FnOnce(&mut Self) -> R,
     {
-        let old_type_vars_height = self.active_type_vars.len();
-        for entry in type_var_defs.iter() {
-            self.active_type_vars.push(entry.clone());
-        }
-        let rx = inner(self);
-        self.active_type_vars.truncate(old_type_vars_height);
-        rx
+        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
+        type_logic_context.with_active_type_vars(new_active_type_vars,|_| inner(self))
     }
 
     /* Split a type instance expression into a parameter and a result type instance.

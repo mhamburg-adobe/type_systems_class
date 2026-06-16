@@ -4,9 +4,19 @@ type List (a : *)
 type Result e (a : *)
 type Bool
 
-def cons : a -> List a -> List a
+def list_empty : List a
 
-def map: (a -> b) -> List a -> List b
+def list_cons : a -> List a -> List a
+
+def list_case : (a -> List a -> r) -> (() -> r) -> List a -> r
+
+def list_map =
+    lam fn list =>
+        list_case
+            (lam x xs => list_cons (fn x) (list_map fn xs) end)
+            (lam e => list_empty)
+            list
+    end
 
 def select: Bool -> a -> a -> a =
     lam cond true_branch false_branch =>

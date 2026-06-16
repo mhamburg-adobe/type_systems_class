@@ -621,7 +621,11 @@ impl Context {
     stack. The stack will be cleaned up when we exit. Because the inner function returns
     () if it succeeds, we cannot have any skolem leakage through this function. */
 
-    fn with_skolemized_type_decl<F>(&mut self, type_decl: &TypeDeclExpr, inner: F) -> Result<(), Error>
+    fn with_skolemized_type_decl<F>(
+        &mut self,
+        type_decl: &TypeDeclExpr,
+        inner: F,
+    ) -> Result<(), Error>
     where
         F: FnOnce(&mut Self, TypeInstance) -> Result<(), Error>,
     {

@@ -287,4 +287,3 @@ impl<X: Clone + std::fmt::Debug> std::fmt::Debug for TypeExpr<X> {
         }
     }
 }
-

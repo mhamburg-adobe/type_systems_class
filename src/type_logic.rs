@@ -714,20 +714,20 @@ impl Context {
     {
         let mut variable_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
         let type_instance = global_type_decl.type_expr().map(&mut |type_var_name| {
-                let opt_replacement = variable_replacements
-                    .iter()
-                    .rev()
-                    .find(|(name, _)| name == type_var_name)
-                    .map(|(_, replacement)| replacement);
-                match opt_replacement {
-                    Some(rep) => rep.clone(),
-                    None => {
-                        let rep = gen_replacement(self, type_var_name);
-                        variable_replacements.push((type_var_name.clone(), rep.clone()));
-                        rep
-                    }
+            let opt_replacement = variable_replacements
+                .iter()
+                .rev()
+                .find(|(name, _)| name == type_var_name)
+                .map(|(_, replacement)| replacement);
+            match opt_replacement {
+                Some(rep) => rep.clone(),
+                None => {
+                    let rep = gen_replacement(self, type_var_name);
+                    variable_replacements.push((type_var_name.clone(), rep.clone()));
+                    rep
                 }
-            });
+            }
+        });
         (variable_replacements, type_instance)
     }
 
@@ -735,8 +735,10 @@ impl Context {
         &mut self,
         global_type_decl: &GlobalTypeDecl,
     ) -> TypeInstance {
-        let (_,type_instance) =
-        self.replace_global_type_decl_type_vars(|inner_ctx, _| inner_ctx.create_inference_variable_meta_var(), global_type_decl);
+        let (_, type_instance) = self.replace_global_type_decl_type_vars(
+            |inner_ctx, _| inner_ctx.create_inference_variable_meta_var(),
+            global_type_decl,
+        );
         type_instance
     }
 

@@ -10,7 +10,10 @@ extending with other errors. This supports nested use of the type logic context.
 pub enum Error<E> {
     CyclicResolution,
     SkolemEscape(usize, TypeVarName),
-    NotYetImplemented,
+    TupleSizeMismatch(usize, usize),
+    TypeNameMismatch(TypeName, TypeName),
+    SkolemMismatch(usize, TypeVarName,usize, TypeVarName),
+    TypeMismatch(TypeInstance, TypeInstance),
     Ext(E),
 }
 
@@ -410,9 +413,68 @@ impl Context {
         type_instance_a: &TypeInstance,
         type_instance_b: &TypeInstance,
     ) -> Result<(), Error<E>> {
-        Err(Error::NotYetImplemented)
+        use TypeExpr as TE;
+        match (type_instance_a, type_instance_b) {
+            (TE::Ext(MetaVar::Inference(inference_id_a)), _ ) =>
+                match self.inferences[inference_id_a.id].opt_resolution.clone() {
+                    Some(resolution_a) => self.unify(&resolution_a, type_instance_b),
+                    None => {
+                        /* We just figured out that this is an unresolved inference. Since creating
+                        the meta variable would have consumed the previous unresolved inference,
+                        it is safe to create a new one here which we will then promptly consume
+                        as we resolve it. */
+                        let unresolved_inference_a = UnresolvedInference{ inference_id: *inference_id_a };
+                        self.resolve_inference( unresolved_inference_a, type_instance_b.clone() )
+                    }
+                }
+            (_, TE::Ext(MetaVar::Inference(inference_id_b))) => {
+                /* Unify is symmetric, so we just swap the roles of a and b and recurse to hit the
+                first branch case.  */
+                self.unify(type_instance_b, type_instance_a)
+            }
+            ( TE::Unit, TE::Unit ) => Ok(()),
+            ( TE::Func(fn_type_expr_a), TE::Func(fn_type_expr_b)) => {
+                self.unify(&fn_type_expr_a.param, &fn_type_expr_b.param )?;
+                self.unify(&fn_type_expr_a.result, &fn_type_expr_b.result )
+            }
+            ( TE::Apply(apply_type_expr_a), TE::Apply(apply_type_expr_b)) => {
+                self.unify(&apply_type_expr_a.constructor, &apply_type_expr_b.constructor )?;
+                self.unify(&apply_type_expr_a.arg, &apply_type_expr_b.arg )
+            }
+            ( TE::Tuple(elements_a), TE::Tuple(elements_b)) => {
+                let len_a = elements_a.len();
+                let len_b = elements_b.len();
+                if len_a == len_b {
+                    for idx in 0..len_a {
+                        self.unify(&elements_a[idx], &elements_b[idx])?
+                    };
+                    Ok(())
+                } else {
+                    Err(Error::TupleSizeMismatch(len_a, len_b))
+                }
+            }
+            ( TE::Named(type_name_a), TE::Named(type_name_b)) => {
+                if type_name_a == type_name_b { Ok(()) } else { Err(Error::TypeNameMismatch(type_name_a.clone(), type_name_b.clone()))}
+            }
+            ( TE::Ext(MetaVar::Skolem(skolem_id_a )), TE::Ext(MetaVar::Skolem(skolem_id_b)) ) => {
+                if skolem_id_a == skolem_id_b { Ok(())} else {
+                    Err(Error::SkolemMismatch(
+                        skolem_id_a.id,
+                            self.skolems[skolem_id_a.id].type_var_name.clone(),
+                        skolem_id_b.id,
+                            self.skolems[skolem_id_b.id].type_var_name.clone(),
+                    ))
+                }
+            }
+            ( TE::Ext(MetaVar::Skolem(_)), _)
+            | (TE::Named(_), _)
+            | ( TE::Func(_), _)
+            | ( TE::Apply(_), _)
+            | (TE::Tuple(_), _)
+            | (TE::Unit, _) => Err(Error::TypeMismatch(type_instance_a.clone(), type_instance_b.clone()))
+            }
+        }
     }
-}
 
 /* Generalization */
 

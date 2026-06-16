@@ -701,28 +701,60 @@ impl Context {
     }
 }
 
-/* Global Type Decl support */
+/* Global Type Decl support. Basically equivalent to the above. */
 
 impl Context {
+    fn replace_global_type_decl_type_vars<F>(
+        &mut self,
+        gen_replacement: F,
+        global_type_decl: &GlobalTypeDecl,
+    ) -> (Vec<(TypeVarName, MetaVar)>, TypeInstance)
+    where
+        F: Fn(&mut Self, &TypeVarName) -> MetaVar,
+    {
+        let mut variable_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
+        let type_instance = global_type_decl.type_expr().map(&mut |type_var_name| {
+                let opt_replacement = variable_replacements
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| name == type_var_name)
+                    .map(|(_, replacement)| replacement);
+                match opt_replacement {
+                    Some(rep) => rep.clone(),
+                    None => {
+                        let rep = gen_replacement(self, type_var_name);
+                        variable_replacements.push((type_var_name.clone(), rep.clone()));
+                        rep
+                    }
+                }
+            });
+        (variable_replacements, type_instance)
+    }
+
     pub fn instantiate_global_type_decl(
         &mut self,
         global_type_decl: &GlobalTypeDecl,
     ) -> TypeInstance {
-        let mut variable_replacements: Vec<(TypeVarName, TypeInstance)> = Vec::new();
-        global_type_decl.type_expr().bind(&mut |type_var_name| {
-            let opt_replacement = variable_replacements
-                .iter()
-                .rev()
-                .find(|(name, _)| name == type_var_name)
-                .map(|(_, replacement)| replacement);
-            match opt_replacement {
-                Some(rep) => rep.clone(),
-                None => {
-                    let rep = self.create_inference_variable_type_instance();
-                    variable_replacements.push((type_var_name.clone(), rep.clone()));
-                    rep
-                }
-            }
+        let (_,type_instance) =
+        self.replace_global_type_decl_type_vars(|inner_ctx, _| inner_ctx.create_inference_variable_meta_var(), global_type_decl);
+        type_instance
+    }
+
+    pub fn with_skolemized_global_type_decl<E, F>(
+        &mut self,
+        global_type_decl: &GlobalTypeDecl,
+        inner: F,
+    ) -> Result<(), Error<E>>
+    where
+        F: FnOnce(&mut Self, &[(TypeVarName, MetaVar)], TypeInstance) -> Result<(), Error<E>>,
+    {
+        self.with_nested_scope(|inner_ctx| {
+            let (variable_replacements, skolemized_type_instance) = inner_ctx
+                .replace_global_type_decl_type_vars(
+                    |inner_ctx2, type_var_name| inner_ctx2.create_skolem(type_var_name.clone()),
+                    global_type_decl,
+                );
+            inner(inner_ctx, &variable_replacements, skolemized_type_instance)
         })
     }
 }

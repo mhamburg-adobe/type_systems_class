@@ -39,37 +39,23 @@ pub fn check_value_definition(
     opt_global_type_decl: Option<&GlobalTypeDecl>,
     def_expr: &Expr,
 ) -> Result<GlobalTypeDecl, Error> {
+            let local_name = LocalName::from_value_name(value_name);
     let mut ctx = Context::new();
     match opt_global_type_decl {
         Some(global_type_decl) => {
-            let type_decl = ctx.import_global_type_decl(global_type_decl);
             let variable_type = if allow_recursion(def_expr) {
                 VariableType::GlobalDeclaration(global_type_decl.clone())
             } else {
                 VariableType::IllegalRecursion
             };
-            ctx.with_var(
-                LocalName::from_value_name(value_name),
-                variable_type,
-                |inner_ctx| {
-                    inner_ctx.with_skolemized_type_decl(
-                        &type_decl,
-                        |inner2_ctx, skolemized_type_instance| {
-                            inner2_ctx.with_want_type_instance(
-                                skolemized_type_instance,
-                                |inner_ctx3, want_type_instance| {
-                                    inner_ctx3
-                                        .check_expr(CheckType::Check(want_type_instance), def_expr)
-                                },
-                            )
-                        },
-                    )
-                },
-            )?;
+            ctx.with_skolemized_global_type_decl(global_type_decl, |inner_ctx, variable_replacements, skolemized_type_instance|{
+                inner_ctx.with_type_vars(variable_replacements,|inner_ctx2| {
+                    inner_ctx2.with_var_check_expr_type(local_name, variable_type, skolemized_type_instance, def_expr)
+                })
+            } )?;
             Ok(global_type_decl.clone())
         }
         None => {
-            let local_name = LocalName::from_value_name(value_name);
             let inferred_variable_type_instance = if allow_recursion(def_expr) {
                 let inference_variable = ctx.create_inference_variable_type_instance();
                 ctx.with_var_check_expr_type(
@@ -628,15 +614,22 @@ impl Context {
         type_logic_context.with_skolemized_type_decl(
             type_decl,
             |_, variable_replacements, skolemized_type_instance| {
-                let old_type_vars_height = self.type_vars.len();
-                for (tv_name, rep) in variable_replacements.iter() {
-                    self.type_vars.push((tv_name.clone(), rep.clone()));
-                }
-                let rx = inner(self, skolemized_type_instance);
-                self.type_vars.truncate(old_type_vars_height);
-                rx
-            },
+                self.with_type_vars(variable_replacements, |inner_ctx| {inner(inner_ctx, skolemized_type_instance)})},
         )
+    }
+
+    /* Push type variables. */
+
+    fn with_type_vars<R,F>(&mut self, type_var_defs: &[(TypeVarName,MetaVar)], inner:F) -> R
+        where F: FnOnce(&mut Self) -> R
+    {
+        let old_type_vars_height = self.type_vars.len();
+        for (tv_name, rep) in type_var_defs.iter() {
+            self.type_vars.push((tv_name.clone(), rep.clone()));
+        }
+        let rx = inner(self);
+        self.type_vars.truncate(old_type_vars_height);
+        rx
     }
 
     /* Split a type instance expression into a parameter and a result type instance.
@@ -711,6 +704,18 @@ impl Context {
             .get_mut()
             .instantiate_global_type_decl(global_type_decl)
     }
+
+    /* Skolemize a global type decl.  */
+
+    fn with_skolemized_global_type_decl<F>(&mut self, global_type_decl: &GlobalTypeDecl, inner: F ) -> Result<(), Error>
+        where F: FnOnce(&mut Self, &[(TypeVarName, MetaVar)], TypeInstance) -> Result<(), Error>
+    {
+        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
+        type_logic_context.with_skolemized_global_type_decl(global_type_decl,|_, variable_replacements, skolemized_type_instance|
+                inner(self, variable_replacements, skolemized_type_instance))
+    }
+
+    /* Convert back from a type instance to a global type declaration */
 
     fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> GlobalTypeDecl {
         self.type_logic_context

@@ -139,6 +139,23 @@ impl TypeDeclExpr {
     }
 }
 
+/* We wrap the type declaration expression in a structure. */
+
+#[derive(Clone)]
+pub struct TypeDecl {
+    type_expr: TypeDeclExpr
+}
+
+impl TypeDecl {
+    pub fn new(type_expr: TypeDeclExpr) -> Self {
+        Self{ type_expr }
+    }
+
+    pub fn type_expr(&self) -> &TypeDeclExpr {
+        &self.type_expr
+    }
+}
+
 #[derive(Clone)]
 pub enum DeclExtension {
     TypeVar(TypeVarName),
@@ -629,9 +646,9 @@ bring the instantiated type variables into scope because it does not assign them
 a scoped meaning but rather a "hole" to bubble up.  */
 
 impl Context {
-    pub fn instantiate_type_decl_expr(&mut self, type_decl: &TypeDeclExpr) -> TypeInstance {
+    pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
         let mut variable_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
-        type_decl.map(&mut |ex| match ex {
+        type_decl.type_expr.map(&mut |ex| match ex {
             DeclExtension::TypeVar(type_var_name) => {
                 let opt_replacement = variable_replacements
                     .iter()

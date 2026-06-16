@@ -60,13 +60,13 @@ impl TypeInstance {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum MetaVar {
     Inference(InferenceId),
     Skolem(SkolemId),
 }
 
-impl std::fmt::Display for MetaVar {
+impl std::fmt::Debug for MetaVar {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
             Self::Inference(inference_id) => write!(f, "?{}", inference_id.id),

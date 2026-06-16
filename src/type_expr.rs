@@ -250,8 +250,41 @@ impl<X: Clone + std::fmt::Display> std::fmt::Display for TypeExpr<X> {
     }
 }
 
-impl<X: Clone + std::fmt::Display> std::fmt::Debug for TypeExpr<X> {
+impl<X: Clone + std::fmt::Debug> std::fmt::Debug for TypeExpr<X> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
-        std::fmt::Display::fmt(self, f)
+        use crate::type_expr::TypeExpr as TE;
+        match self {
+            TE::Unit => write!(f, "()"),
+            TE::Named(type_name) => write!(f, "{}", type_name.get_text()),
+            TE::Ext(x) => write!(f, "{:#?}", x),
+            TE::Tuple(elements) => {
+                write!(f, "( ")?;
+                let mut first = true;
+                for element in elements.iter() {
+                    if first {
+                        write!(f, "{:#?}", element)?;
+                    } else {
+                        write!(f, ", {:#?}", element)?;
+                    };
+                    first = false;
+                }
+                write!(f, " )")
+            }
+            TE::Apply(apply) => {
+                if matches!(apply.arg, TE::Func(_) | TE::Apply(_)) {
+                    write!(f, "{:#?} ({:#?})", &apply.constructor, &apply.arg)
+                } else {
+                    write!(f, "{:#?} {:#?}", &apply.constructor, &apply.arg)
+                }
+            }
+            TE::Func(func) => {
+                if matches!(func.param, TE::Func(_)) {
+                    write!(f, "({:#?}) -> {:#?}", &func.param, &func.result)
+                } else {
+                    write!(f, "{:#?} -> {:#?}", &func.param, &func.result)
+                }
+            }
+        }
     }
 }
+

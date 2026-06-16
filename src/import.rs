@@ -145,7 +145,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             .map(GlobalTypeDecl::free_type_vars)
             .map(|v| v.as_slice())
             .unwrap_or_default();
-        let def_expr = self.with_active_type_vars(&free_type_vars, |inner_ctx| {
+        let def_expr = self.with_active_type_vars(free_type_vars, |inner_ctx| {
             inner_ctx.with_pattern_vars(&def_pattern, |inner_ctx2| inner_ctx2.import_expr(def_expr))
         })?;
         let body_expr = self.with_pattern_vars(&def_pattern, |ctx| ctx.import_expr(body_expr))?;

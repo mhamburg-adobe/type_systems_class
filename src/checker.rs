@@ -586,12 +586,6 @@ impl Context {
             .with_unresolved_inference(|_, unresolved_inference| inner(self, unresolved_inference))
     }
 
-    fn create_inference_variable_metavar(&mut self) -> MetaVar {
-        self.type_logic_context
-            .get_mut()
-            .create_inference_variable_meta_var()
-    }
-
     fn create_inference_variable_type_instance(&mut self) -> TypeInstance {
         self.type_logic_context
             .get_mut()

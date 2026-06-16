@@ -1,8 +1,8 @@
 /* Convert external syntax to internal forms. */
 
+use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::lambda as L;
 use crate::syntax as S;
-use crate::global_type_decl::{ GlobalTypeDecl, GlobalTypeDeclExpr };
 use std::rc::Rc;
 
 /* The primary function provided by this module converts "external" syntax
@@ -18,8 +18,7 @@ pub fn import_type_decl<E: EnvLookup>(
     env: &E,
     type_expr: &S::TypeExpr,
 ) -> Result<GlobalTypeDecl, Error> {
-    Context::new(env)
-        .import_global_type_decl(type_expr)
+    Context::new(env).import_global_type_decl(type_expr)
 }
 
 /* Conversion checks that variables are defined at their point of use and that
@@ -141,7 +140,11 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             .as_ref()
             .map(|td| self.import_global_type_decl(td))
             .transpose()?;
-        let free_type_vars = opt_global_type_decl.as_ref().map(GlobalTypeDecl::free_type_vars).map(|v|v.as_slice()).unwrap_or_default();
+        let free_type_vars = opt_global_type_decl
+            .as_ref()
+            .map(GlobalTypeDecl::free_type_vars)
+            .map(|v| v.as_slice())
+            .unwrap_or_default();
         let def_expr = self.with_active_type_vars(&free_type_vars, |inner_ctx| {
             inner_ctx.with_pattern_vars(&def_pattern, |inner_ctx2| inner_ctx2.import_expr(def_expr))
         })?;
@@ -305,12 +308,9 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 }
 
 impl<'e, E: EnvLookup> Context<'e, E> {
-    fn import_global_type_decl(
-        &self,
-        type_expr: &S::TypeExpr,
-    ) -> Result<GlobalTypeDecl, Error> {
+    fn import_global_type_decl(&self, type_expr: &S::TypeExpr) -> Result<GlobalTypeDecl, Error> {
         let global_type_decl_expr = self.import_global_type_decl_expr(type_expr)?;
-        Ok(GlobalTypeDecl::new(global_type_decl_expr ))
+        Ok(GlobalTypeDecl::new(global_type_decl_expr))
     }
 
     fn import_global_type_decl_expr(
@@ -336,17 +336,15 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             STE::Tuple(element_type_exprs) => {
                 let imported_type_decl_exprs = element_type_exprs
                     .iter()
-                    .map(|te| self.import_global_type_decl_expr( te))
+                    .map(|te| self.import_global_type_decl_expr(te))
                     .collect::<Result<Vec<GlobalTypeDeclExpr>, Error>>()?;
                 Ok(GlobalTypeDeclExpr::tuple(imported_type_decl_exprs))
             }
             STE::Apply(type_expr_apply) => {
-                let mut result_type_decl_expr = self.import_global_type_decl_expr(
-                    &type_expr_apply.constructor_type_expr,
-                )?;
+                let mut result_type_decl_expr =
+                    self.import_global_type_decl_expr(&type_expr_apply.constructor_type_expr)?;
                 for arg_type_expr in &type_expr_apply.arg_type_exprs {
-                    let arg_type_decl_expr =
-                        self.import_global_type_decl_expr(arg_type_expr)?;
+                    let arg_type_decl_expr = self.import_global_type_decl_expr(arg_type_expr)?;
                     result_type_decl_expr =
                         GlobalTypeDeclExpr::apply(result_type_decl_expr, arg_type_decl_expr);
                 }

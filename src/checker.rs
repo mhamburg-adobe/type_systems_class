@@ -1,9 +1,9 @@
 /* Type Checker */
 
+use crate::global_type_decl::GlobalTypeDecl;
 use crate::lambda;
 use crate::syntax::{TypeName, TypeVarName};
 use crate::type_logic;
-use crate::global_type_decl::GlobalTypeDecl;
 use lambda::Expr;
 use lambda::LocalName;
 use std::rc::Rc;
@@ -195,10 +195,7 @@ impl Context {
     variable stack since it is primarily intended for use with references to values from beyond
     the expression being analyzed. */
 
-    fn instantiate_global_type_decl(
-        &mut self,
-        type_decl: &GlobalTypeDecl,
-    ) -> TypeInstance {
+    fn instantiate_global_type_decl(&mut self, type_decl: &GlobalTypeDecl) -> TypeInstance {
         let local_type_decl = self.import_global_type_decl(type_decl);
         self.instantiate_type_decl(&local_type_decl)
     }
@@ -220,14 +217,12 @@ impl Context {
     variables already in scope with their current binding. */
 
     fn import_lexical_type_decl(&self, type_decl: &GlobalTypeDecl) -> TypeDecl {
-        type_decl
-            .type_expr()
-            .bind(
-                &mut |type_var_name| match self.find_type_var_rep(0, type_var_name) {
-                    Some(instance_extension) => TypeDecl::meta_var(&instance_extension),
-                    None => TypeDecl::type_var(type_var_name),
-                },
-            )
+        type_decl.type_expr().bind(&mut |type_var_name| match self
+            .find_type_var_rep(0, type_var_name)
+        {
+            Some(instance_extension) => TypeDecl::meta_var(&instance_extension),
+            None => TypeDecl::type_var(type_var_name),
+        })
     }
 
     /* We now have the pieces we need in order to handle variable instantiation. */

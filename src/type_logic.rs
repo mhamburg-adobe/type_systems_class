@@ -1,7 +1,7 @@
+use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::syntax::{TypeName, TypeVarName};
 use crate::type_expr::TypeExpr;
 use std::collections::HashMap;
-use crate::global_type_decl::{ GlobalTypeDecl, GlobalTypeDeclExpr };
 use std::rc::Rc;
 
 /* Errors reflect problems during unification and similar operations. We also provide a hook for
@@ -13,7 +13,7 @@ pub enum Error<E> {
     SkolemEscape(usize, TypeVarName),
     TupleSizeMismatch(usize, usize),
     TypeNameMismatch(TypeName, TypeName),
-    SkolemMismatch(usize, TypeVarName,usize, TypeVarName),
+    SkolemMismatch(usize, TypeVarName, usize, TypeVarName),
     TypeMismatch(TypeInstance, TypeInstance),
     Ext(E),
 }
@@ -263,56 +263,58 @@ impl Context {
                         } else {
                             // We checked above that we are in the None case for the resolution
                             self.inferences[resolution_inference_id.id].opt_resolution = Some(
-                                unresolved_inference.convert_to_inference_variable_type_instance());
+                                unresolved_inference.convert_to_inference_variable_type_instance(),
+                            );
                         }
                     };
                     Ok(())
                 }
             }
         } else {
-        /* Make sure we do not have cycles or skolem escapes. We actually know that we don't have
-        cycles because the id has never been realized as a meta var. But we check anyway because
-        we may want to use this for other cases. */
+            /* Make sure we do not have cycles or skolem escapes. We actually know that we don't have
+            cycles because the id has never been realized as a meta var. But we check anyway because
+            we may want to use this for other cases. */
 
-        let inference_depth =
-            self.inferences[unresolved_inference.inference_id.id].reachable_from_depth;
+            let inference_depth =
+                self.inferences[unresolved_inference.inference_id.id].reachable_from_depth;
 
-        self.pruned_iter_type_instance(&resolution)
-            .try_for_each(|mv| match mv {
-                MetaVar::Inference(leaf_inference_id) => {
-                    if *leaf_inference_id == unresolved_inference.inference_id {
-                        Err(Error::CyclicResolution)
-                    } else {
-                        Ok(())
+            self.pruned_iter_type_instance(&resolution)
+                .try_for_each(|mv| match mv {
+                    MetaVar::Inference(leaf_inference_id) => {
+                        if *leaf_inference_id == unresolved_inference.inference_id {
+                            Err(Error::CyclicResolution)
+                        } else {
+                            Ok(())
+                        }
                     }
-                }
-                MetaVar::Skolem(leaf_skolem_id) => {
-                    if inference_depth < self.skolems[leaf_skolem_id.id].depth {
-                        Err(Error::SkolemEscape(
-                            leaf_skolem_id.id,
-                            self.skolems[leaf_skolem_id.id].type_var_name.clone(),
-                        ))
-                    } else {
-                        Ok(())
+                    MetaVar::Skolem(leaf_skolem_id) => {
+                        if inference_depth < self.skolems[leaf_skolem_id.id].depth {
+                            Err(Error::SkolemEscape(
+                                leaf_skolem_id.id,
+                                self.skolems[leaf_skolem_id.id].type_var_name.clone(),
+                            ))
+                        } else {
+                            Ok(())
+                        }
                     }
-                }
-            })?;
+                })?;
 
-        /* Tests pass. Lower the depth on the resolution if appropriate and do the resolution.
-        Because we can access the resolution, we know it has to be reachable from a depth of
-        at most the current depth because otherwise it would belong to the world below. Hence,
-        we only need to adjust the depth if the target inference has a depth less than the
-        current depth. */
+            /* Tests pass. Lower the depth on the resolution if appropriate and do the resolution.
+            Because we can access the resolution, we know it has to be reachable from a depth of
+            at most the current depth because otherwise it would belong to the world below. Hence,
+            we only need to adjust the depth if the target inference has a depth less than the
+            current depth. */
 
-        if inference_depth < self.current_scope_depth {
-            self.reduce_reachable_from_depth_for_type_instance(inference_depth, &resolution);
-        };
+            if inference_depth < self.current_scope_depth {
+                self.reduce_reachable_from_depth_for_type_instance(inference_depth, &resolution);
+            };
 
-        self.inferences[unresolved_inference.inference_id.id].opt_resolution =
-            Some(resolution.clone());
+            self.inferences[unresolved_inference.inference_id.id].opt_resolution =
+                Some(resolution.clone());
 
-        Ok(())
-    }}
+            Ok(())
+        }
+    }
 
     fn reduce_reachable_from_depth_for_type_instance(
         &mut self,
@@ -414,7 +416,7 @@ impl Context {
     ) -> Result<(), Error<E>> {
         use TypeExpr as TE;
         match (type_instance_a, type_instance_b) {
-            (TE::Ext(MetaVar::Inference(inference_id_a)), _ ) =>
+            (TE::Ext(MetaVar::Inference(inference_id_a)), _) => {
                 match self.inferences[inference_id_a.id].opt_resolution.clone() {
                     Some(resolution_a) => self.unify(&resolution_a, type_instance_b),
                     None => {
@@ -422,58 +424,76 @@ impl Context {
                         the meta variable would have consumed the previous unresolved inference,
                         it is safe to create a new one here which we will then promptly consume
                         as we resolve it. */
-                        let unresolved_inference_a = UnresolvedInference{ inference_id: *inference_id_a };
-                        self.resolve_inference( unresolved_inference_a, type_instance_b.clone() )
+                        let unresolved_inference_a = UnresolvedInference {
+                            inference_id: *inference_id_a,
+                        };
+                        self.resolve_inference(unresolved_inference_a, type_instance_b.clone())
                     }
                 }
+            }
             (_, TE::Ext(MetaVar::Inference(_))) => {
                 /* Unify is symmetric, so we just swap the roles of a and b and recurse to hit the
                 first branch case.  */
                 self.unify(type_instance_b, type_instance_a)
             }
-            ( TE::Unit, TE::Unit ) => Ok(()),
-            ( TE::Func(fn_type_expr_a), TE::Func(fn_type_expr_b)) => {
-                self.unify(&fn_type_expr_a.param, &fn_type_expr_b.param )?;
-                self.unify(&fn_type_expr_a.result, &fn_type_expr_b.result )
+            (TE::Unit, TE::Unit) => Ok(()),
+            (TE::Func(fn_type_expr_a), TE::Func(fn_type_expr_b)) => {
+                self.unify(&fn_type_expr_a.param, &fn_type_expr_b.param)?;
+                self.unify(&fn_type_expr_a.result, &fn_type_expr_b.result)
             }
-            ( TE::Apply(apply_type_expr_a), TE::Apply(apply_type_expr_b)) => {
-                self.unify(&apply_type_expr_a.constructor, &apply_type_expr_b.constructor )?;
-                self.unify(&apply_type_expr_a.arg, &apply_type_expr_b.arg )
+            (TE::Apply(apply_type_expr_a), TE::Apply(apply_type_expr_b)) => {
+                self.unify(
+                    &apply_type_expr_a.constructor,
+                    &apply_type_expr_b.constructor,
+                )?;
+                self.unify(&apply_type_expr_a.arg, &apply_type_expr_b.arg)
             }
-            ( TE::Tuple(elements_a), TE::Tuple(elements_b)) => {
+            (TE::Tuple(elements_a), TE::Tuple(elements_b)) => {
                 let len_a = elements_a.len();
                 let len_b = elements_b.len();
                 if len_a == len_b {
                     for idx in 0..len_a {
                         self.unify(&elements_a[idx], &elements_b[idx])?
-                    };
+                    }
                     Ok(())
                 } else {
                     Err(Error::TupleSizeMismatch(len_a, len_b))
                 }
             }
-            ( TE::Named(type_name_a), TE::Named(type_name_b)) => {
-                if type_name_a == type_name_b { Ok(()) } else { Err(Error::TypeNameMismatch(type_name_a.clone(), type_name_b.clone()))}
-            }
-            ( TE::Ext(MetaVar::Skolem(skolem_id_a )), TE::Ext(MetaVar::Skolem(skolem_id_b)) ) => {
-                if skolem_id_a == skolem_id_b { Ok(())} else {
-                    Err(Error::SkolemMismatch(
-                        skolem_id_a.id,
-                            self.skolems[skolem_id_a.id].type_var_name.clone(),
-                        skolem_id_b.id,
-                            self.skolems[skolem_id_b.id].type_var_name.clone(),
+            (TE::Named(type_name_a), TE::Named(type_name_b)) => {
+                if type_name_a == type_name_b {
+                    Ok(())
+                } else {
+                    Err(Error::TypeNameMismatch(
+                        type_name_a.clone(),
+                        type_name_b.clone(),
                     ))
                 }
             }
-            ( TE::Ext(MetaVar::Skolem(_)), _)
-            | (TE::Named(_), _)
-            | ( TE::Func(_), _)
-            | ( TE::Apply(_), _)
-            | (TE::Tuple(_), _)
-            | (TE::Unit, _) => Err(Error::TypeMismatch(type_instance_a.clone(), type_instance_b.clone()))
+            (TE::Ext(MetaVar::Skolem(skolem_id_a)), TE::Ext(MetaVar::Skolem(skolem_id_b))) => {
+                if skolem_id_a == skolem_id_b {
+                    Ok(())
+                } else {
+                    Err(Error::SkolemMismatch(
+                        skolem_id_a.id,
+                        self.skolems[skolem_id_a.id].type_var_name.clone(),
+                        skolem_id_b.id,
+                        self.skolems[skolem_id_b.id].type_var_name.clone(),
+                    ))
+                }
             }
+            (TE::Ext(MetaVar::Skolem(_)), _)
+            | (TE::Named(_), _)
+            | (TE::Func(_), _)
+            | (TE::Apply(_), _)
+            | (TE::Tuple(_), _)
+            | (TE::Unit, _) => Err(Error::TypeMismatch(
+                type_instance_a.clone(),
+                type_instance_b.clone(),
+            )),
         }
     }
+}
 
 /* Generalization */
 
@@ -501,7 +521,7 @@ impl Context {
                 GlobalTypeDeclExpr::type_var(sk_type_var_name)
             }
         });
-        GlobalTypeDecl::new( type_decl_expr )
+        GlobalTypeDecl::new(type_decl_expr)
     }
 }
 

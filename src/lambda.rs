@@ -1,8 +1,8 @@
 /* Lambda calculus (curried) expressions. This also covers internalized type expressions. */
 
+use crate::global_type_decl::GlobalTypeDecl;
 use crate::names;
 use crate::syntax;
-use crate::global_type_decl::GlobalTypeDecl;
 use std::rc::Rc;
 
 pub type LocalName = names::Name<LocalNamePhantom>;

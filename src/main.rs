@@ -1,4 +1,5 @@
 mod checker;
+mod global_type_decl;
 mod import;
 mod lambda;
 mod names;
@@ -7,7 +8,6 @@ mod syntax;
 mod tokenizer;
 mod type_expr;
 mod type_logic;
-mod global_type_decl;
 
 use crate::global_type_decl::GlobalTypeDecl;
 use std::collections::HashMap;
@@ -52,7 +52,7 @@ impl Env {
 enum Error {
     AttemptToRedefine(ValueName),
     Import(import::Error),
-    Checker(checker::Error)
+    Checker(checker::Error),
 }
 
 impl std::fmt::Debug for Error {
@@ -60,7 +60,7 @@ impl std::fmt::Debug for Error {
         match self {
             Error::AttemptToRedefine(var_name) => write!(f, "Attempt to redefine: {:?}", var_name),
             Error::Import(import_error) => write!(f, "Import Error: {:#?}", import_error),
-            Error::Checker(checker_error) => write!(f, "Checker Error: {:#?}", checker_error)
+            Error::Checker(checker_error) => write!(f, "Checker Error: {:#?}", checker_error),
         }
     }
 }
@@ -105,10 +105,11 @@ fn process_value_decl(
     match value_decl_case {
         VDC::DefOnly { def_expr } => {
             let def_expr = import::import_expr(env, def_expr).map_err(Error::Import)?;
-            let type_decl = checker::check_value_definition(value_name, None, &def_expr).map_err(Error::Checker)?;
+            let type_decl = checker::check_value_definition(value_name, None, &def_expr)
+                .map_err(Error::Checker)?;
             env.define_global_value(value_name, type_decl.clone())?;
             Ok(type_decl)
-        },
+        }
         VDC::TypeOnly { type_expr } => {
             let type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
             env.define_global_value(value_name, type_decl.clone())?;
@@ -120,7 +121,9 @@ fn process_value_decl(
         } => {
             let def_type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
             let def_expr = import::import_expr(env, def_expr).map_err(Error::Import)?;
-            let r_type_decl = checker::check_value_definition(value_name, Some(&def_type_decl), &def_expr).map_err(Error::Checker)?;
+            let r_type_decl =
+                checker::check_value_definition(value_name, Some(&def_type_decl), &def_expr)
+                    .map_err(Error::Checker)?;
             env.define_global_value(value_name, r_type_decl.clone())?;
             Ok(r_type_decl)
         }

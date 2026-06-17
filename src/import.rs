@@ -77,25 +77,25 @@ impl<'e, E: EnvLookup> Context<'e, E> {
     Lambda calculus form.  */
 
     fn import_expr(&mut self, expr: &S::Expr) -> Result<L::Expr, Error> {
-        use S::Expr as E;
+        use S::Expr as SE;
         match expr {
-            E::Parens(sub_expr) => self.import_expr(sub_expr),
-            E::Var(var_name) => self.import_var(var_name),
-            E::Const(type_name) => self.import_const(type_name),
-            E::Apply(apply_expr) => self.import_apply(&apply_expr.func_expr, &apply_expr.arg_exprs),
-            E::Let(let_expr) => self.import_let(
-                &let_expr.pattern,
+            SE::Parens(sub_expr) => self.import_expr(sub_expr),
+            SE::Var(var_name) => self.import_var(var_name),
+            SE::Const(type_name) => self.import_const(type_name),
+            SE::Apply(apply_expr) => self.import_apply(&apply_expr.func_expr, &apply_expr.arg_exprs),
+            SE::Let(let_expr) => self.import_let(
+                &let_expr.var_name,
                 &let_expr.opt_type_expr,
                 &let_expr.def_expr,
                 &let_expr.body_expr,
             ),
-            E::Lambda(lambda_expr) => {
+            SE::Lambda(lambda_expr) => {
                 self.import_lambda(&lambda_expr.param_names, &lambda_expr.body_expr)
             }
-            E::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
-            E::Do(sub_expr) => self.import_expr(sub_expr),
-            E::Unit => Ok(L::Expr::Unit),
-            E::Tuple(elements) => self.import_tuple(elements),
+            SE::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
+            SE::Do(sub_expr) => self.import_expr(sub_expr),
+            SE::Unit => Ok(L::Expr::Unit),
+            SE::Tuple(elements) => self.import_tuple(elements),
         }
     }
 
@@ -133,29 +133,24 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 
     fn import_let(
         &mut self,
-        pattern: &S::Pattern,
+        var_name: &S::ValueName,
         opt_type_expr: &Option<S::TypeExpr>,
         def_expr: &S::Expr,
         body_expr: &S::Expr,
     ) -> Result<L::Expr, Error> {
-        let def_pattern = self.import_pattern(pattern)?;
         let opt_global_type_decl = opt_type_expr
             .as_ref()
             .map(|td| self.import_global_type_decl(td))
             .transpose()?;
         let def_expr =
-            self.with_pattern_vars(&def_pattern, |inner_ctx2| inner_ctx2.import_expr(def_expr))?;
-        let body_expr = self.with_pattern_vars(&def_pattern, |ctx| ctx.import_expr(body_expr))?;
-        if let Some(var_name) = def_pattern.to_simple_var() {
-            Ok(L::Expr::let_var(
-                var_name,
-                opt_global_type_decl,
-                def_expr,
-                body_expr,
-            ))
-        } else {
-            Err(Error::PatternsAreNotSupportedInLet(pattern.clone()))
-        }
+            self.with_active_local_value_name(var_name, |inner_ctx2| inner_ctx2.import_expr(def_expr))?;
+        let body_expr = self.with_active_local_value_name(var_name, |ctx| ctx.import_expr(body_expr))?;
+        Ok(L::Expr::let_var(
+            L::LocalName::from_value_name(var_name),
+            opt_global_type_decl,
+            def_expr,
+            body_expr,
+        ))
     }
 
     fn import_tuple(&mut self, elements: &[S::Expr]) -> Result<L::Expr, Error> {
@@ -215,20 +210,6 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         self.with_active_local_value_names(std::slice::from_ref(var_name), inner)
     }
 
-    fn with_pattern_vars<X, F>(&mut self, pattern: &L::Pattern, inner: F) -> Result<X, Error>
-    where
-        F: Fn(&mut Self) -> Result<X, Error>,
-    {
-        self.with_active_local_value_names(
-            &pattern
-                .vars
-                .iter()
-                .map(L::LocalName::as_value_name)
-                .collect::<Vec<S::ValueName>>(),
-            inner,
-        )
-    }
-
     fn with_active_local_value_names<X, F>(
         &mut self,
         var_names: &[S::ValueName],
@@ -247,43 +228,6 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         let rx = inner(self);
         self.active_local_value_names.truncate(old_height);
         rx
-    }
-
-    fn import_pattern(&mut self, pattern: &S::Pattern) -> Result<L::Pattern, Error> {
-        let mut pat_vars = Vec::new();
-        let root_element = self.import_pattern_element(&mut pat_vars, pattern)?;
-        Ok(L::Pattern {
-            vars: Box::from(pat_vars),
-            root_element,
-        })
-    }
-
-    fn import_pattern_element(
-        &mut self,
-        pat_vars: &mut Vec<L::LocalName>,
-        pattern: &S::Pattern,
-    ) -> Result<L::PatternElement, Error> {
-        match pattern {
-            S::Pattern::Blank(_) => Ok(L::PatternElement::blank()),
-            S::Pattern::Unit => Ok(L::PatternElement::unit()),
-            S::Pattern::Parens(sub_pat) => self.import_pattern_element(pat_vars, sub_pat),
-            S::Pattern::Tuple(elements) => {
-                let imported_elements = elements
-                    .iter()
-                    .map(|element| self.import_pattern_element(pat_vars, element))
-                    .collect::<Result<Vec<L::PatternElement>, Error>>()?;
-                Ok(L::PatternElement::tuple(&imported_elements))
-            }
-            S::Pattern::Var(var_name) => {
-                let local_var_name = L::LocalName::from_value_name(var_name);
-                if pat_vars.contains(&local_var_name) {
-                    Err(Error::RepeatedVariableInPattern(var_name.clone()))
-                } else {
-                    pat_vars.push(local_var_name.clone());
-                    Ok(L::PatternElement::var(local_var_name))
-                }
-            }
-        }
     }
 }
 

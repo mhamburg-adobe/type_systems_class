@@ -276,7 +276,7 @@ pub struct ApplyExpr {
 
 #[derive(Debug, Clone)]
 pub struct LetExpr {
-    pub pattern: Pattern,
+    pub var_name: ValueName,
     pub opt_type_expr: Option<TypeExpr>,
     pub def_expr: Expr,
     pub body_expr: Expr,
@@ -316,14 +316,14 @@ impl Parenthesized for Expr {
 
 impl Expr {
     fn let_expr(
-        pattern: Pattern,
+        var_name: ValueName,
         opt_type_expr: Option<TypeExpr>,
         def_expr: Expr,
         body_expr: Expr,
     ) -> Self {
         Self::Let(
             LetExpr {
-                pattern,
+                var_name,
                 opt_type_expr,
                 def_expr,
                 body_expr,
@@ -967,7 +967,7 @@ fn require_selector_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a
 fn expect_let_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
     parse_guarded(outer, |tokens| {
         expect_token(tokens, TkLet)?;
-        let pattern = require_pattern(tokens)?;
+        let var_name = require_value_name(tokens)?;
         let opt_type_expr = if match_token(tokens, TkColon) {
             let type_expr = require_type_expr(tokens)?;
             Some(type_expr)
@@ -978,7 +978,7 @@ fn expect_let_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
         let def_expr = require_let_def_expr(tokens)?;
         require_token(tokens, TkSemicolon)?;
         let body_expr = require_block_expr(tokens)?;
-        Ok(Expr::let_expr(pattern, opt_type_expr, def_expr, body_expr))
+        Ok(Expr::let_expr(var_name, opt_type_expr, def_expr, body_expr))
     })
 }
 

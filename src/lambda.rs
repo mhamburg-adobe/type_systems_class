@@ -39,7 +39,6 @@ impl GlobalName {
 /* For types and type variables, we just use the types defined in syntax. */
 
 use syntax::TypeName;
-use syntax::TypeVarName;
 
 #[derive(Debug, Clone)]
 pub enum Expr {
@@ -132,9 +131,6 @@ impl Expr {
         Self::Const(type_name)
     }
 }
-
-#[derive(Clone, Debug)]
-pub struct TVar(pub TypeVarName);
 
 /* Patterns call out their variables so that we can check them once for duplicates and
 use them without other concerns. */

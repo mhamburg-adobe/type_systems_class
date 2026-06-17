@@ -167,12 +167,15 @@ This structure is opaque to the client. */
 #[derive(Clone)]
 pub struct ActiveTypeVarEntry {
     type_var_name: TypeVarName,
-    meta_var: MetaVar
+    meta_var: MetaVar,
 }
 
 impl ActiveTypeVarEntry {
     fn new(type_var_name: &TypeVarName, meta_var: &MetaVar) -> Self {
-        ActiveTypeVarEntry{ type_var_name: type_var_name.clone(), meta_var: meta_var.clone() }
+        ActiveTypeVarEntry {
+            type_var_name: type_var_name.clone(),
+            meta_var: meta_var.clone(),
+        }
     }
 }
 
@@ -180,12 +183,15 @@ impl ActiveTypeVarEntry {
 search but the stack is likely short. This searches the stack from
 the end.  */
 
-fn find_type_var_replacement(replacements: &[ActiveTypeVarEntry], type_var_name: &TypeVarName) -> Option<MetaVar>
-{
-                        replacements.iter()
-                    .rev()
-                    .find(|entry| entry.type_var_name == *type_var_name)
-                    .map(|entry| entry.meta_var.clone())
+fn find_type_var_replacement(
+    replacements: &[ActiveTypeVarEntry],
+    type_var_name: &TypeVarName,
+) -> Option<MetaVar> {
+    replacements
+        .iter()
+        .rev()
+        .find(|entry| entry.type_var_name == *type_var_name)
+        .map(|entry| entry.meta_var.clone())
 }
 
 /* We wrap want types so that we can apply special treatment.  Note that this
@@ -209,7 +215,7 @@ pub struct Context {
     current_scope_depth: ScopeDepth,
     inferences: Vec<InferenceEntry>,
     skolems: Vec<SkolemEntry>,
-    active_type_vars: Vec<ActiveTypeVarEntry>
+    active_type_vars: Vec<ActiveTypeVarEntry>,
 }
 
 impl Context {
@@ -218,7 +224,7 @@ impl Context {
             current_scope_depth: 0,
             skolems: Vec::new(),
             inferences: Vec::with_capacity(16),
-            active_type_vars: Vec::with_capacity(8)
+            active_type_vars: Vec::with_capacity(8),
         }
     }
 }
@@ -586,9 +592,14 @@ not on the active type vars stack as free and replacing those that are on the st
 their replacement value. */
 
 impl Context {
-    pub fn with_active_type_vars<R,F>( &mut self, new_active_type_vars: &[ActiveTypeVarEntry], inner: F ) -> R
-        where F : FnOnce(&mut Self) -> R
-     {
+    pub fn with_active_type_vars<R, F>(
+        &mut self,
+        new_active_type_vars: &[ActiveTypeVarEntry],
+        inner: F,
+    ) -> R
+    where
+        F: FnOnce(&mut Self) -> R,
+    {
         let old_active_type_vars_height = self.active_type_vars.len();
         for entry in new_active_type_vars.iter() {
             self.active_type_vars.push(entry.clone());
@@ -598,7 +609,7 @@ impl Context {
         r
     }
 
-    fn find_active_type_var_replacement(&self, type_var_name: &TypeVarName ) -> Option<MetaVar> {
+    fn find_active_type_var_replacement(&self, type_var_name: &TypeVarName) -> Option<MetaVar> {
         find_type_var_replacement(&self.active_type_vars, type_var_name)
     }
 }
@@ -707,7 +718,8 @@ impl Context {
         let mut variable_replacements: Vec<ActiveTypeVarEntry> = Vec::new();
         let type_instance = type_decl.type_expr.map(&mut |ex| match ex {
             DeclExtension::TypeVar(type_var_name) => {
-                let opt_replacement = find_type_var_replacement(&variable_replacements, type_var_name);
+                let opt_replacement =
+                    find_type_var_replacement(&variable_replacements, type_var_name);
                 match opt_replacement {
                     Some(rep) => rep.clone(),
                     None => {
@@ -807,15 +819,18 @@ impl Context {
     /* We can also import a GlobalTypeDecl as a lexical TypeDecl using a stack
     of active type variables to bind as many free type variables as possible. */
 
-    pub fn import_global_type_decl_as_lexical_type_decl(&self,
-    global_type_decl: &GlobalTypeDecl) -> TypeDecl {
-        let type_decl_expr =
-            global_type_decl.type_expr().bind(&mut |type_var_name|
-                match self.find_active_type_var_replacement(type_var_name)
-            {
-                Some(replacement) => TypeDeclExpr::meta_var(replacement),
-                None => TypeDeclExpr::type_var(type_var_name.clone())
-            });
+    pub fn import_global_type_decl_as_lexical_type_decl(
+        &self,
+        global_type_decl: &GlobalTypeDecl,
+    ) -> TypeDecl {
+        let type_decl_expr = global_type_decl
+            .type_expr()
+            .bind(
+                &mut |type_var_name| match self.find_active_type_var_replacement(type_var_name) {
+                    Some(replacement) => TypeDeclExpr::meta_var(replacement),
+                    None => TypeDeclExpr::type_var(type_var_name.clone()),
+                },
+            );
         TypeDecl::new(type_decl_expr)
     }
 }

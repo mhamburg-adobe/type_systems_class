@@ -2,7 +2,7 @@
 
 use crate::global_type_decl::GlobalTypeDecl;
 use crate::lambda;
-use crate::syntax::{TypeName};
+use crate::syntax::TypeName;
 use crate::type_logic;
 use lambda::Expr;
 use lambda::LocalName;
@@ -86,9 +86,7 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-use type_logic::{
-    TypeDecl, TypeInstance, UnresolvedInference, WantTypeInstance,
-};
+use type_logic::{TypeDecl, TypeInstance, UnresolvedInference, WantTypeInstance};
 
 /* Most of our checking handles both a check path and an inference path. They
 use much the same logic but the inference path potentially exploits the fact
@@ -180,8 +178,13 @@ impl Context {
     /* We can also convert a lexical GlobalTypeDecl into a TypeDecl replacing any type
     variables already in scope with their current binding. */
 
-    fn import_global_type_decl_as_lexical_type_decl(&mut self, global_type_decl: &GlobalTypeDecl) -> TypeDecl {
-        self.type_logic_context.get_mut().import_global_type_decl_as_lexical_type_decl(global_type_decl)
+    fn import_global_type_decl_as_lexical_type_decl(
+        &mut self,
+        global_type_decl: &GlobalTypeDecl,
+    ) -> TypeDecl {
+        self.type_logic_context
+            .get_mut()
+            .import_global_type_decl_as_lexical_type_decl(global_type_decl)
     }
 
     /* We now have the pieces we need in order to handle variable instantiation. */
@@ -356,7 +359,8 @@ impl Context {
     ) -> Result<(), Error> {
         match opt_type_decl {
             Some(var_type_decl) => {
-                let var_type_decl = self.import_global_type_decl_as_lexical_type_decl(var_type_decl);
+                let var_type_decl =
+                    self.import_global_type_decl_as_lexical_type_decl(var_type_decl);
                 let body_var_type = VariableType::Declaration(var_type_decl.clone());
                 match check_type {
                     CheckType::Infer(_) => {
@@ -594,12 +598,16 @@ impl Context {
 
     /* Push type variables. */
 
-    fn with_active_type_vars<R, F>(&mut self, new_active_type_vars: &[type_logic::ActiveTypeVarEntry], inner: F) -> R
+    fn with_active_type_vars<R, F>(
+        &mut self,
+        new_active_type_vars: &[type_logic::ActiveTypeVarEntry],
+        inner: F,
+    ) -> R
     where
         F: FnOnce(&mut Self) -> R,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_active_type_vars(new_active_type_vars,|_| inner(self))
+        type_logic_context.with_active_type_vars(new_active_type_vars, |_| inner(self))
     }
 
     /* Split a type instance expression into a parameter and a result type instance.

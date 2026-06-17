@@ -79,6 +79,15 @@ impl std::fmt::Debug for TypeParam {
     }
 }
 
+impl std::fmt::Display for TypeParam {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match &self.opt_param_kind {
+            Some(param_kind) => write!(f, "( {:#?} : {:#?} )", self.param_name.0, param_kind),
+            None => write!(f, "{:#?}", self.param_name.0),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum TypeKind {
     Base,

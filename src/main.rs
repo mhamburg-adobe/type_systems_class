@@ -103,63 +103,92 @@ fn process_value_decl(
     value_decl_case: &syntax::ValueDeclCase,
 ) -> Result<GlobalTypeDecl, Error> {
     use syntax::ValueDeclCase as VDC;
-    let result_type_decl =
-        match value_decl_case {
-            VDC::DefOnly { def_expr } => {
-                let def_expr =
-                    import::import_global_expr(env, value_name, def_expr).map_err(Error::Import)?;
-                checker::check_value_definition(value_name, None, &def_expr)
-                    .map_err(Error::Checker)
-            }
-            VDC::TypeOnly { type_expr } => {
-                import::import_type_decl(env, type_expr).map_err(Error::Import)
-            }
-            VDC::TypeAndDef {
-                type_expr,
-                def_expr,
-            } => {
-                let def_type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
-                let def_expr =
-                    import::import_global_expr(env, value_name, def_expr).map_err(Error::Import)?;
-                checker::check_value_definition(value_name, Some(&def_type_decl), &def_expr)
-                        .map_err(Error::Checker)
-            }
-        }?;
-        env.define_global_value(value_name, result_type_decl.clone())?;
-        Ok(result_type_decl)
+    let result_type_decl = match value_decl_case {
+        VDC::DefOnly { def_expr } => {
+            let def_expr =
+                import::import_global_expr(env, value_name, def_expr).map_err(Error::Import)?;
+            checker::check_value_definition(value_name, None, &def_expr).map_err(Error::Checker)
+        }
+        VDC::TypeOnly { type_expr } => {
+            import::import_type_decl(env, type_expr).map_err(Error::Import)
+        }
+        VDC::TypeAndDef {
+            type_expr,
+            def_expr,
+        } => {
+            let def_type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
+            let def_expr =
+                import::import_global_expr(env, value_name, def_expr).map_err(Error::Import)?;
+            checker::check_value_definition(value_name, Some(&def_type_decl), &def_expr)
+                .map_err(Error::Checker)
+        }
+    }?;
+    env.define_global_value(value_name, result_type_decl.clone())?;
+    Ok(result_type_decl)
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
-            Error::AttemptToRedefine(value_name) =>
-                write!(f, "Attempt to redefine {}", value_name ),
-            Error::Checker(checker::Error::CyclicResolution) =>
-                write!(f, "Cyclic type resolution" ),
-            Error::Checker(checker::Error::SkolemEscape(skolem_index, type_var_name)) =>
-                write!(f, "Insufficient polymorphsm. The rigid type (skolem) {}:{} escaped its context.",
-                        type_var_name, skolem_index ),
-            Error::Checker(checker::Error::TupleSizeMismatch(size_a, size_b)) =>
-                write!(f, "Could not unify tuples of sizes {} and {}.", size_a, size_b ),
-            Error::Checker(checker::Error::TypeNameMismatch(type_name_a, type_name_b )) =>
-                write!(f, "Could not unify types with names {} and {}.", type_name_a, type_name_b ),
-            Error::Checker(checker::Error::SkolemMismatch(skolem_index_a, skolem_type_var_name_a, skolem_index_b, skolem_type_var_name_b )) =>
-                write!(f, "Could not unify the rigid types (skolems) with {}:{} and {}:{}.", skolem_type_var_name_a, skolem_index_a, skolem_type_var_name_b, skolem_index_b ),
-            Error::Checker(checker::Error::TypeMismatch(type_instance_a, type_instance_b )) =>
-                write!(f, "Could not unify the types {:#?} and {:#?}.", type_instance_a, type_instance_b ),
-            Error::Checker(checker::Error::Ext(checker::ErrorExt::IllegalRecursion(value_name))) =>
-                write!(f, "Illegal recursive definition for {}", value_name ),
-            Error::Checker(checker::Error::Ext(checker::ErrorExt::Internal(checker::InternalError::VariableNotFound(var_name)))) =>
-                write!(f, "(Internal Error) No defintion was found for local name {}", var_name ),
-            Error::Import(import::Error::LambdasMustHaveParameters) =>
-                write!(f, "Lambdas must have parameters" ),
-            Error::Import(import::Error::UndefinedVariable(var_name)) =>
-                write!(f, "No definition was found for {}", var_name ),
-            Error::Import(import::Error::RepeatedVariableInPattern(var_name)) =>
-                write!(f, "The variable {} appears twice within the pattern", var_name ),
-            Error::Import(import::Error::PatternsAreNotSupportedInLet(_)) =>
-                write!(f, "(Not Yet Implemented) Patterns are not supported in let statements" ),
+            Error::AttemptToRedefine(value_name) => write!(f, "Attempt to redefine {}", value_name),
+            Error::Checker(checker::Error::CyclicResolution) => write!(f, "Cyclic type resolution"),
+            Error::Checker(checker::Error::SkolemEscape(skolem_index, type_var_name)) => write!(
+                f,
+                "Insufficient polymorphsm. The rigid type (skolem) {}:{} escaped its context.",
+                type_var_name, skolem_index
+            ),
+            Error::Checker(checker::Error::TupleSizeMismatch(size_a, size_b)) => write!(
+                f,
+                "Could not unify tuples of sizes {} and {}.",
+                size_a, size_b
+            ),
+            Error::Checker(checker::Error::TypeNameMismatch(type_name_a, type_name_b)) => write!(
+                f,
+                "Could not unify types with names {} and {}.",
+                type_name_a, type_name_b
+            ),
+            Error::Checker(checker::Error::SkolemMismatch(
+                skolem_index_a,
+                skolem_type_var_name_a,
+                skolem_index_b,
+                skolem_type_var_name_b,
+            )) => write!(
+                f,
+                "Could not unify the rigid types (skolems) with {}:{} and {}:{}.",
+                skolem_type_var_name_a, skolem_index_a, skolem_type_var_name_b, skolem_index_b
+            ),
+            Error::Checker(checker::Error::TypeMismatch(type_instance_a, type_instance_b)) => {
+                write!(
+                    f,
+                    "Could not unify the types {:#?} and {:#?}.",
+                    type_instance_a, type_instance_b
+                )
+            }
+            Error::Checker(checker::Error::Ext(checker::ErrorExt::IllegalRecursion(
+                value_name,
+            ))) => write!(f, "Illegal recursive definition for {}", value_name),
+            Error::Checker(checker::Error::Ext(checker::ErrorExt::Internal(
+                checker::InternalError::VariableNotFound(var_name),
+            ))) => write!(
+                f,
+                "(Internal Error) No defintion was found for local name {}",
+                var_name
+            ),
+            Error::Import(import::Error::LambdasMustHaveParameters) => {
+                write!(f, "Lambdas must have parameters")
+            }
+            Error::Import(import::Error::UndefinedVariable(var_name)) => {
+                write!(f, "No definition was found for {}", var_name)
+            }
+            Error::Import(import::Error::RepeatedVariableInPattern(var_name)) => write!(
+                f,
+                "The variable {} appears twice within the pattern",
+                var_name
+            ),
+            Error::Import(import::Error::PatternsAreNotSupportedInLet(_)) => write!(
+                f,
+                "(Not Yet Implemented) Patterns are not supported in let statements"
+            ),
         }
     }
 }
-

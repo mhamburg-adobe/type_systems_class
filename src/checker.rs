@@ -573,7 +573,7 @@ impl Context {
     ) -> Result<(), Error> {
         self.type_logic_context
             .get_mut()
-            .resolve_inference(unresolved_inference, resolution)
+            .resolve_unresolved_inference(unresolved_inference, resolution)
     }
 
     /* Take a local type decl and convert it int a type instance by skolemizing the

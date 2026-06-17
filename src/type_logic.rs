@@ -15,6 +15,7 @@ pub enum Error<E> {
     TypeNameMismatch(TypeName, TypeName),
     SkolemMismatch(usize, TypeVarName, usize, TypeVarName),
     TypeMismatch(TypeInstance, TypeInstance),
+    InternalErrorUnresolvedAlreadyResolved,
     Ext(E),
 }
 
@@ -260,6 +261,19 @@ impl Context {
     }
 }
 
+/* When we resolve an inference, we can succeed, we can fail because the resolution fails,
+or we can fail because the target inference is already resolved. The last case would represent
+a type system failure for UnresolvedInferences because the whole point of unresolved inferences
+is that they get eaten when we resolve the inference or when we turn them into meta variable
+type instances which would be eligible for unification. On the other hand, for unification,
+this last case just means that we should unify more deeply. */
+
+enum ResolutionResult<E> {
+    Success,
+    BadResolution(Error<E>),
+    AlreadyResolved(TypeInstance)
+}
+
 /* Inference variables */
 
 impl Context {
@@ -282,6 +296,14 @@ impl Context {
         TypeInstance::meta_var(self.create_inference_variable_meta_var())
     }
 
+    fn get_opt_resolution(&self, inference_id: InferenceId) -> Option<TypeInstance> {
+        self.inferences[inference_id.id].opt_resolution.clone()
+    }
+
+    fn get_reachable_from_depth(&self, inference_id: InferenceId) -> ScopeDepth {
+        self.inferences[inference_id.id].reachable_from_depth
+    }
+
     pub fn with_unresolved_inference<E, F>(&mut self, inner: F) -> Result<TypeInstance, E>
     where
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), E>,
@@ -289,92 +311,105 @@ impl Context {
         let inference_id = self.create_inference_id();
         inner(self, UnresolvedInference { inference_id })?;
         // Do a little pruning in case this inference existed only to be resolved.
-        match self.inferences[inference_id.id].opt_resolution.clone() {
+        match self.get_opt_resolution(inference_id) {
             Some(resolution) => Ok(resolution),
             None => Ok(TypeInstance::ext(MetaVar::Inference(inference_id))),
         }
     }
 
-    /* Resolve an inference. */
-    pub fn resolve_inference<E>(
+    pub fn resolve_unresolved_inference<E>(
         &mut self,
         unresolved_inference: UnresolvedInference,
-        resolution: TypeInstance,
+        proposed_resolution: TypeInstance,
     ) -> Result<(), Error<E>> {
-        if let TypeInstance::Ext(MetaVar::Inference(resolution_inference_id)) = resolution {
-            match self.inferences[resolution_inference_id.id]
-                .opt_resolution
-                .clone()
-            {
-                Some(inner_resolution) => {
-                    // Recurse with the inner resolution.
-                    self.resolve_inference(unresolved_inference, inner_resolution)
-                }
-                None => {
-                    // Equal id's require no work otherwise we resolve the deeper inference with the shallower inference.
-                    if unresolved_inference.inference_id.id != resolution_inference_id.id {
-                        let inference_depth = self.inferences[unresolved_inference.inference_id.id]
-                            .reachable_from_depth;
-                        let resolution_inference_depth =
-                            self.inferences[resolution_inference_id.id].reachable_from_depth;
-                        if resolution_inference_depth <= inference_depth {
-                            self.inferences[unresolved_inference.inference_id.id].opt_resolution =
-                                Some(resolution);
-                        } else {
-                            // We checked above that we are in the None case for the resolution
-                            self.inferences[resolution_inference_id.id].opt_resolution = Some(
-                                unresolved_inference.convert_to_inference_variable_type_instance(),
-                            );
-                        }
-                    };
-                    Ok(())
-                }
-            }
-        } else {
-            /* Make sure we do not have cycles or skolem escapes. We actually know that we don't have
-            cycles because the id has never been realized as a meta var. But we check anyway because
-            we may want to use this for other cases. */
-
-            let inference_depth =
-                self.inferences[unresolved_inference.inference_id.id].reachable_from_depth;
-
-            self.pruned_iter_type_instance(&resolution)
-                .try_for_each(|mv| match mv {
-                    MetaVar::Inference(leaf_inference_id) => {
-                        if *leaf_inference_id == unresolved_inference.inference_id {
-                            Err(Error::CyclicResolution)
-                        } else {
-                            Ok(())
-                        }
-                    }
-                    MetaVar::Skolem(leaf_skolem_id) => {
-                        if inference_depth < self.skolems[leaf_skolem_id.id].depth {
-                            Err(Error::SkolemEscape(
-                                leaf_skolem_id.id,
-                                self.skolems[leaf_skolem_id.id].type_var_name.clone(),
-                            ))
-                        } else {
-                            Ok(())
-                        }
-                    }
-                })?;
-
-            /* Tests pass. Lower the depth on the resolution if appropriate and do the resolution.
-            Because we can access the resolution, we know it has to be reachable from a depth of
-            at most the current depth because otherwise it would belong to the world below. Hence,
-            we only need to adjust the depth if the target inference has a depth less than the
-            current depth. */
-
-            if inference_depth < self.current_scope_depth {
-                self.reduce_reachable_from_depth_for_type_instance(inference_depth, &resolution);
-            };
-
-            self.inferences[unresolved_inference.inference_id.id].opt_resolution =
-                Some(resolution.clone());
-
-            Ok(())
+        match self.try_resolve_inference( unresolved_inference.inference_id, &proposed_resolution ) {
+            ResolutionResult::Success => Ok(()),
+            ResolutionResult::BadResolution(error) => Err(error),
+            ResolutionResult::AlreadyResolved(_) => Err(Error::InternalErrorUnresolvedAlreadyResolved)
         }
     }
+
+    /* Try to resolve an inference. */
+
+    fn try_resolve_inference<E>(
+        &mut self,
+        target_inference_id: InferenceId,
+        proposed_resolution: &TypeInstance ) -> ResolutionResult<E>
+    {
+        // Exit fast if the target is already resolved.
+
+        if let Some(existing_resolution) = self.get_opt_resolution(target_inference_id) {
+            return ResolutionResult::AlreadyResolved(existing_resolution.clone());
+        }
+
+        // Handle resolution with another inference specially.
+
+        if let TypeInstance::Ext(MetaVar::Inference(resolution_inference_id_ref)) = proposed_resolution {
+            let resolution_inference_id = *resolution_inference_id_ref;
+
+            // Matching id's succeed automatically.
+            if target_inference_id == resolution_inference_id {
+                return ResolutionResult::Success
+            }
+
+            // If the proposed resolution inference is already resolved, then use that instead.
+            if let Some(resolution_resolution) = self.get_opt_resolution(resolution_inference_id) {
+                return self.try_resolve_inference( target_inference_id, &resolution_resolution )
+            }
+
+            // If the target inference has a lower reachability depth than the proposed resolution,
+            // we flip them so that we do not make other depth changes.
+            if self.get_reachable_from_depth(target_inference_id) < self.get_reachable_from_depth(resolution_inference_id) {
+                return self.try_resolve_inference( resolution_inference_id, &TypeInstance::meta_var(MetaVar::Inference(target_inference_id)))
+            }
+
+            // Otherwise we fall through...
+        } 
+
+        // Check for cyclic errors and skolem exposure.
+
+        let target_reachable_from_depth = self.get_reachable_from_depth(target_inference_id);
+
+        for mv in self.pruned_iter_type_instance(proposed_resolution) {
+            match mv {
+                MetaVar::Inference(leaf_inference_id) => {
+                    if *leaf_inference_id == target_inference_id {
+                        return ResolutionResult::BadResolution(Error::CyclicResolution);
+                    }
+                }
+                MetaVar::Skolem(leaf_skolem_id) => {
+                    if target_reachable_from_depth < self.skolems[leaf_skolem_id.id].depth {
+                        return ResolutionResult::BadResolution(Error::SkolemEscape(
+                            leaf_skolem_id.id,
+                            self.skolems[leaf_skolem_id.id].type_var_name.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Reduce reachability for the proposed resolution.
+
+        self.reduce_reachable_from_depth_for_type_instance(
+            target_reachable_from_depth,
+            proposed_resolution
+        );
+
+        // We should not have mutated the target inference entry, but the reduce
+        // reachability call has changed other fields, so we check again.
+        // FIXME: Multiple vectors so that we can choose not to change the
+        // resolutions?
+
+
+        match self.get_opt_resolution(target_inference_id) {
+            Some(existing_resolution) => ResolutionResult::AlreadyResolved(existing_resolution),
+            None => {
+                self.inferences[target_inference_id.id].opt_resolution = Some(proposed_resolution.clone());
+                ResolutionResult::Success
+            }
+        }
+    }
+
 
     fn reduce_reachable_from_depth_for_type_instance(
         &mut self,
@@ -382,11 +417,10 @@ impl Context {
         type_instance: &TypeInstance,
     ) {
         type_instance.iter().for_each(|mv| match mv {
-            MetaVar::Inference(inference_id) => {
-                if new_depth < self.inferences[inference_id.id].reachable_from_depth {
-                    if let Some(resolution) =
-                        self.inferences[inference_id.id].opt_resolution.clone()
-                    {
+            MetaVar::Inference(inference_id_ref) => {
+                let inference_id = *inference_id_ref;
+                if new_depth < self.get_reachable_from_depth(inference_id) {
+                    if let Some(resolution) = self.get_opt_resolution(inference_id) {
                         self.reduce_reachable_from_depth_for_type_instance(new_depth, &resolution)
                     }
                     self.inferences[inference_id.id].reachable_from_depth = new_depth;
@@ -474,41 +508,34 @@ impl Context {
         type_instance_a: &TypeInstance,
         type_instance_b: &TypeInstance,
     ) -> Result<(), Error<E>> {
-        use TypeExpr as TE;
+        use TypeInstance as TI;
         match (type_instance_a, type_instance_b) {
-            (TE::Ext(MetaVar::Inference(inference_id_a)), _) => {
-                match self.inferences[inference_id_a.id].opt_resolution.clone() {
-                    Some(resolution_a) => self.unify(&resolution_a, type_instance_b),
-                    None => {
-                        /* We just figured out that this is an unresolved inference. Since creating
-                        the meta variable would have consumed the previous unresolved inference,
-                        it is safe to create a new one here which we will then promptly consume
-                        as we resolve it. */
-                        let unresolved_inference_a = UnresolvedInference {
-                            inference_id: *inference_id_a,
-                        };
-                        self.resolve_inference(unresolved_inference_a, type_instance_b.clone())
-                    }
+            (TI::Ext(MetaVar::Inference(inference_id_a)), _) => {
+                match self.try_resolve_inference(*inference_id_a, type_instance_b) {
+                    ResolutionResult::Success => Ok(()),
+                    ResolutionResult::AlreadyResolved(existing_resolution) =>
+                        self.unify(&existing_resolution, type_instance_b ),
+                    ResolutionResult::BadResolution(error) => Err(error)
                 }
             }
-            (_, TE::Ext(MetaVar::Inference(_))) => {
+            (_, TI::Ext(MetaVar::Inference(_))) => {
                 /* Unify is symmetric, so we just swap the roles of a and b and recurse to hit the
                 first branch case.  */
                 self.unify(type_instance_b, type_instance_a)
             }
-            (TE::Unit, TE::Unit) => Ok(()),
-            (TE::Func(fn_type_expr_a), TE::Func(fn_type_expr_b)) => {
+            (TI::Unit, TI::Unit) => Ok(()),
+            (TI::Func(fn_type_expr_a), TI::Func(fn_type_expr_b)) => {
                 self.unify(&fn_type_expr_a.param, &fn_type_expr_b.param)?;
                 self.unify(&fn_type_expr_a.result, &fn_type_expr_b.result)
             }
-            (TE::Apply(apply_type_expr_a), TE::Apply(apply_type_expr_b)) => {
+            (TI::Apply(apply_type_expr_a), TI::Apply(apply_type_expr_b)) => {
                 self.unify(
                     &apply_type_expr_a.constructor,
                     &apply_type_expr_b.constructor,
                 )?;
                 self.unify(&apply_type_expr_a.arg, &apply_type_expr_b.arg)
             }
-            (TE::Tuple(elements_a), TE::Tuple(elements_b)) => {
+            (TI::Tuple(elements_a), TI::Tuple(elements_b)) => {
                 let len_a = elements_a.len();
                 let len_b = elements_b.len();
                 if len_a == len_b {
@@ -520,7 +547,7 @@ impl Context {
                     Err(Error::TupleSizeMismatch(len_a, len_b))
                 }
             }
-            (TE::Named(type_name_a), TE::Named(type_name_b)) => {
+            (TI::Named(type_name_a), TI::Named(type_name_b)) => {
                 if type_name_a == type_name_b {
                     Ok(())
                 } else {
@@ -530,7 +557,7 @@ impl Context {
                     ))
                 }
             }
-            (TE::Ext(MetaVar::Skolem(skolem_id_a)), TE::Ext(MetaVar::Skolem(skolem_id_b))) => {
+            (TI::Ext(MetaVar::Skolem(skolem_id_a)), TI::Ext(MetaVar::Skolem(skolem_id_b))) => {
                 if skolem_id_a == skolem_id_b {
                     Ok(())
                 } else {
@@ -542,12 +569,12 @@ impl Context {
                     ))
                 }
             }
-            (TE::Ext(MetaVar::Skolem(_)), _)
-            | (TE::Named(_), _)
-            | (TE::Func(_), _)
-            | (TE::Apply(_), _)
-            | (TE::Tuple(_), _)
-            | (TE::Unit, _) => Err(Error::TypeMismatch(
+            (TI::Ext(MetaVar::Skolem(_)), _)
+            | (TI::Named(_), _)
+            | (TI::Func(_), _)
+            | (TI::Apply(_), _)
+            | (TI::Tuple(_), _)
+            | (TI::Unit, _) => Err(Error::TypeMismatch(
                 type_instance_a.clone(),
                 type_instance_b.clone(),
             )),

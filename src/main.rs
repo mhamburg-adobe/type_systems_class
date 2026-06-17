@@ -189,6 +189,9 @@ impl std::fmt::Display for Error {
                 f,
                 "(Not Yet Implemented) Patterns are not supported in let statements"
             ),
+            Error::Checker(checker::Error::InternalErrorUnresolvedAlreadyResolved) => write!(
+                f, "Internal Error: We failed to prevent multiple resolutions of a type inference variable"
+            )
         }
     }
 }

@@ -358,7 +358,3 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         }
     }
 }
-
-fn unwrap_opt_boxed_slice<T>(opt_boxed: &Option<Box<[T]>>) -> &[T] {
-    opt_boxed.as_ref().map(|boxed| &**boxed).unwrap_or_default()
-}

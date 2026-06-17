@@ -90,7 +90,7 @@ fn main() {
                     Ok(type_decl) => {
                         println!("def {}: {}", value_name, type_decl.type_expr())
                     }
-                    Err(err) => println!("Failed: {} -- {:#?}", value_name, err),
+                    Err(err) => println!("Failed: {} -- {}", value_name, err),
                 },
             }
         }

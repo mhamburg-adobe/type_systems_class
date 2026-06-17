@@ -1,10 +1,8 @@
 mod checker;
-mod display;
 mod global_type_decl;
 mod import;
 mod lambda;
 mod names;
-mod never;
 mod syntax;
 mod tokenizer;
 mod type_expr;

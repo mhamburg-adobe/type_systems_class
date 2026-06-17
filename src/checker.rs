@@ -353,87 +353,45 @@ impl Context {
         &mut self,
         check_type: CheckType,
         var_name: LocalName,
-        opt_type_decl: &Option<GlobalTypeDecl>,
+        opt_var_global_type_decl: &Option<GlobalTypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
     ) -> Result<(), Error> {
-        match opt_type_decl {
-            Some(var_type_decl) => {
-                let var_type_decl =
-                    self.import_global_type_decl_as_lexical_type_decl(var_type_decl);
+        let opt_var_type_decl =
+            opt_var_global_type_decl.as_ref().map(|global_type_decl| self.import_global_type_decl_as_lexical_type_decl( global_type_decl) );
+
+        /* In the cases where we are checking while having a declared type, we could check the body first
+        to make maximal use of the declared type. We choose not to in order to keep consistent data flow.
+        This means that the only decisions are around whether we have a defined var type and whether or
+        not we allow recursion. */ 
+
+        match ( opt_var_type_decl, allow_recursion( def_expr ) ) {
+            ( Some( var_type_decl ), false ) => {
+                // Type declaration. Non-recursive.
+                // We could choose in the checking case to process the body first in order to push
+                // more information up stream, but we choose to be consistent in order of processing
+                // for definitions.
                 let body_var_type = VariableType::Declaration(var_type_decl.clone());
-                match check_type {
-                    CheckType::Infer(_) => {
-                        // When inferring, we flow def to body.
-                        self.check_declared_var(var_name.clone(), var_type_decl, def_expr)?;
-                        self.with_var_check_expr(var_name, body_var_type, check_type, body_expr)
-                    }
-                    CheckType::Check(_) => {
-                        // When checking we check the body before the def to make best use of the want_type.
-                        self.with_var_check_expr(
-                            var_name.clone(),
-                            body_var_type,
-                            check_type,
-                            body_expr,
-                        )?;
-                        self.check_declared_var(var_name, var_type_decl, def_expr)
-                    }
-                }
+                self.with_var_check_expr_type_decl(var_name.clone(), VariableType::IllegalRecursion, var_type_decl, def_expr  )?;
+                self.with_var_check_expr( var_name, body_var_type, check_type, body_expr )
             }
-            None => {
-                match check_type {
-                    CheckType::Infer(_) => {
-                        // Inferring both sides, so we proceed definition to body.
-                        if allow_recursion(def_expr) {
-                            // Recursive, so we need to create a variable type to share on both branches.
-                            let var_type_instance = self.create_inference_variable_type_instance();
-                            let var_type = VariableType::Instance(var_type_instance.clone());
-                            self.with_var_check_expr_type(
-                                var_name.clone(),
-                                var_type.clone(),
-                                var_type_instance.clone(),
-                                def_expr,
-                            )?;
-                            self.with_var_check_expr(var_name, var_type, check_type, body_expr)
-                        } else {
-                            // Non-recursive, so we infer the type from the definition and pass it to the body side.
-                            let var_type_instance = self.with_var_infer_expr_type(
-                                var_name.clone(),
-                                VariableType::IllegalRecursion,
-                                def_expr,
-                            )?;
-                            self.with_var_check_expr(
-                                var_name,
-                                VariableType::Instance(var_type_instance),
-                                check_type,
-                                body_expr,
-                            )
-                        }
-                    }
-                    CheckType::Check(_) => {
-                        // We are going to check the body which creates information that will flow back to
-                        // the definition via the variable type.
-                        let var_type_instance = self.create_inference_variable_type_instance();
-                        let body_var_type = VariableType::Instance(var_type_instance.clone());
-                        let def_var_type = if allow_recursion(def_expr) {
-                            body_var_type.clone()
-                        } else {
-                            VariableType::IllegalRecursion
-                        };
-                        self.with_var_check_expr(
-                            var_name.clone(),
-                            body_var_type,
-                            check_type,
-                            body_expr,
-                        )?;
-                        self.with_var_check_expr_type(
-                            var_name,
-                            def_var_type,
-                            var_type_instance,
-                            def_expr,
-                        )
-                    }
-                }
+            ( Some( var_type_decl ), true ) => {
+                // Type declaration. Recursive.
+                let var_type = VariableType::Declaration(var_type_decl.clone());
+                self.with_var_check_expr_type_decl(var_name.clone(), var_type.clone(), var_type_decl, def_expr  )?;
+                self.with_var_check_expr( var_name, var_type, check_type, body_expr )
+            }
+            ( None, false ) => {
+                // No type declaration. Non-recursive.
+                let inferred_var_type = self.with_var_infer_expr_type( var_name.clone(), VariableType::IllegalRecursion, def_expr )?;
+                self.with_var_check_expr( var_name, VariableType::Instance(inferred_var_type), check_type, body_expr )
+            }
+            ( None, true ) => {
+                // No type declaration. Recursive.
+                let var_type_instance = self.create_inference_variable_type_instance();
+                let var_type = VariableType::Instance(var_type_instance.clone());
+                self.with_var_check_expr_type(var_name.clone(), var_type.clone(),var_type_instance, def_expr )?;
+                self.with_var_check_expr(var_name, var_type, check_type, body_expr )
             }
         }
     }
@@ -473,17 +431,14 @@ impl Context {
         })
     }
 
-    fn check_declared_var(
+    fn with_var_check_expr_type_decl(
         &mut self,
         var_name: LocalName,
+        variable_type: VariableType,
         type_decl: TypeDecl,
         def_expr: &Expr,
-    ) -> Result<(), Error> {
-        let variable_type = if allow_recursion(def_expr) {
-            VariableType::Declaration(type_decl.clone())
-        } else {
-            VariableType::IllegalRecursion
-        };
+    ) -> Result<(), Error>
+    {
         self.with_var(var_name, variable_type, |inner_ctx| {
             inner_ctx.with_skolemized_type_decl(
                 &type_decl,

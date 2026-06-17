@@ -271,7 +271,7 @@ this last case just means that we should unify more deeply. */
 enum ResolutionResult<E> {
     Success,
     BadResolution(Error<E>),
-    AlreadyResolved(TypeInstance)
+    AlreadyResolved(TypeInstance),
 }
 
 /* Inference variables */
@@ -322,10 +322,12 @@ impl Context {
         unresolved_inference: UnresolvedInference,
         proposed_resolution: TypeInstance,
     ) -> Result<(), Error<E>> {
-        match self.try_resolve_inference( unresolved_inference.inference_id, &proposed_resolution ) {
+        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution) {
             ResolutionResult::Success => Ok(()),
             ResolutionResult::BadResolution(error) => Err(error),
-            ResolutionResult::AlreadyResolved(_) => Err(Error::InternalErrorUnresolvedAlreadyResolved)
+            ResolutionResult::AlreadyResolved(_) => {
+                Err(Error::InternalErrorUnresolvedAlreadyResolved)
+            }
         }
     }
 
@@ -334,8 +336,8 @@ impl Context {
     fn try_resolve_inference<E>(
         &mut self,
         target_inference_id: InferenceId,
-        proposed_resolution: &TypeInstance ) -> ResolutionResult<E>
-    {
+        proposed_resolution: &TypeInstance,
+    ) -> ResolutionResult<E> {
         // Exit fast if the target is already resolved.
 
         if let Some(existing_resolution) = self.get_opt_resolution(target_inference_id) {
@@ -344,27 +346,34 @@ impl Context {
 
         // Handle resolution with another inference specially.
 
-        if let TypeInstance::Ext(MetaVar::Inference(resolution_inference_id_ref)) = proposed_resolution {
+        if let TypeInstance::Ext(MetaVar::Inference(resolution_inference_id_ref)) =
+            proposed_resolution
+        {
             let resolution_inference_id = *resolution_inference_id_ref;
 
             // Matching id's succeed automatically.
             if target_inference_id == resolution_inference_id {
-                return ResolutionResult::Success
+                return ResolutionResult::Success;
             }
 
             // If the proposed resolution inference is already resolved, then use that instead.
             if let Some(resolution_resolution) = self.get_opt_resolution(resolution_inference_id) {
-                return self.try_resolve_inference( target_inference_id, &resolution_resolution )
+                return self.try_resolve_inference(target_inference_id, &resolution_resolution);
             }
 
             // If the target inference has a lower reachability depth than the proposed resolution,
             // we flip them so that we do not make other depth changes.
-            if self.get_reachable_from_depth(target_inference_id) < self.get_reachable_from_depth(resolution_inference_id) {
-                return self.try_resolve_inference( resolution_inference_id, &TypeInstance::meta_var(MetaVar::Inference(target_inference_id)))
+            if self.get_reachable_from_depth(target_inference_id)
+                < self.get_reachable_from_depth(resolution_inference_id)
+            {
+                return self.try_resolve_inference(
+                    resolution_inference_id,
+                    &TypeInstance::meta_var(MetaVar::Inference(target_inference_id)),
+                );
             }
 
             // Otherwise we fall through...
-        } 
+        }
 
         // Check for cyclic errors and skolem exposure.
 
@@ -392,7 +401,7 @@ impl Context {
 
         self.reduce_reachable_from_depth_for_type_instance(
             target_reachable_from_depth,
-            proposed_resolution
+            proposed_resolution,
         );
 
         // We should not have mutated the target inference entry, but the reduce
@@ -400,16 +409,15 @@ impl Context {
         // FIXME: Multiple vectors so that we can choose not to change the
         // resolutions?
 
-
         match self.get_opt_resolution(target_inference_id) {
             Some(existing_resolution) => ResolutionResult::AlreadyResolved(existing_resolution),
             None => {
-                self.inferences[target_inference_id.id].opt_resolution = Some(proposed_resolution.clone());
+                self.inferences[target_inference_id.id].opt_resolution =
+                    Some(proposed_resolution.clone());
                 ResolutionResult::Success
             }
         }
     }
-
 
     fn reduce_reachable_from_depth_for_type_instance(
         &mut self,
@@ -513,9 +521,10 @@ impl Context {
             (TI::Ext(MetaVar::Inference(inference_id_a)), _) => {
                 match self.try_resolve_inference(*inference_id_a, type_instance_b) {
                     ResolutionResult::Success => Ok(()),
-                    ResolutionResult::AlreadyResolved(existing_resolution) =>
-                        self.unify(&existing_resolution, type_instance_b ),
-                    ResolutionResult::BadResolution(error) => Err(error)
+                    ResolutionResult::AlreadyResolved(existing_resolution) => {
+                        self.unify(&existing_resolution, type_instance_b)
+                    }
+                    ResolutionResult::BadResolution(error) => Err(error),
                 }
             }
             (_, TI::Ext(MetaVar::Inference(_))) => {

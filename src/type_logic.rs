@@ -150,10 +150,6 @@ impl TypeDecl {
     pub fn new(type_expr: TypeDeclExpr) -> Self {
         Self { type_expr }
     }
-
-    pub fn type_expr(&self) -> &TypeDeclExpr {
-        &self.type_expr
-    }
 }
 
 #[derive(Clone)]

@@ -365,7 +365,7 @@ impl Context {
                 match check_type {
                     CheckType::Infer(_) => {
                         // When inferring, we flow def to body.
-                        self.check_declared_var(var_name.clone(), &var_type_decl, def_expr)?;
+                        self.check_declared_var(var_name.clone(), var_type_decl, def_expr)?;
                         self.with_var_check_expr(var_name, body_var_type, check_type, body_expr)
                     }
                     CheckType::Check(_) => {
@@ -376,7 +376,7 @@ impl Context {
                             check_type,
                             body_expr,
                         )?;
-                        self.check_declared_var(var_name, &var_type_decl, def_expr)
+                        self.check_declared_var(var_name, var_type_decl, def_expr)
                     }
                 }
             }
@@ -476,7 +476,7 @@ impl Context {
     fn check_declared_var(
         &mut self,
         var_name: LocalName,
-        type_decl: &TypeDecl,
+        type_decl: TypeDecl,
         def_expr: &Expr,
     ) -> Result<(), Error> {
         let variable_type = if allow_recursion(def_expr) {
@@ -486,7 +486,7 @@ impl Context {
         };
         self.with_var(var_name, variable_type, |inner_ctx| {
             inner_ctx.with_skolemized_type_decl(
-                type_decl,
+                &type_decl,
                 |inner_ctx2, skolemized_var_type_instance| {
                     inner_ctx2.check_expr_type(skolemized_var_type_instance, def_expr)
                 },

@@ -594,8 +594,8 @@ impl Context {
 /* Generalization */
 
 impl Context {
-    pub fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> GlobalTypeDecl {
-        let pruned = self.prune_resolved_inferences(instance_type);
+    pub fn generalize_type_instance(&mut self, instance_type: TypeInstance) -> GlobalTypeDecl {
+        let pruned = self.prune_resolved_inferences(&instance_type);
         let mut synthetic_variables: HashMap<InferenceId, GlobalTypeDeclExpr> = HashMap::new();
         let mut synthetic_counter = 0;
         let type_decl_expr = pruned.bind(&mut |mv| match &mv {
@@ -832,24 +832,6 @@ impl Context {
             global_type_decl,
         );
         type_instance
-    }
-
-    pub fn with_skolemized_global_type_decl<E, F>(
-        &mut self,
-        global_type_decl: &GlobalTypeDecl,
-        inner: F,
-    ) -> Result<(), Error<E>>
-    where
-        F: FnOnce(&mut Self, &[ActiveTypeVarEntry], TypeInstance) -> Result<(), Error<E>>,
-    {
-        self.with_nested_scope(|inner_ctx| {
-            let (variable_replacements, skolemized_type_instance) = inner_ctx
-                .replace_global_type_decl_type_vars(
-                    |inner_ctx2, type_var_name| inner_ctx2.create_skolem(type_var_name.clone()),
-                    global_type_decl,
-                );
-            inner(inner_ctx, &variable_replacements, skolemized_type_instance)
-        })
     }
 
     /* We can also import a GlobalTypeDecl as a lexical TypeDecl using a stack

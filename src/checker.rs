@@ -39,44 +39,30 @@ pub fn check_value_definition(
     opt_global_type_decl: Option<&GlobalTypeDecl>,
     def_expr: &Expr,
 ) -> Result<GlobalTypeDecl, Error> {
-    let local_name = LocalName::from_value_name(value_name);
     let mut ctx = Context::new();
-    match opt_global_type_decl {
-        Some(global_type_decl) => {
-            let variable_type = if allow_recursion(def_expr) {
-                VariableType::GlobalDeclaration(global_type_decl.clone())
-            } else {
-                VariableType::IllegalRecursion
-            };
-            ctx.with_skolemized_global_type_decl(
-                global_type_decl,
-                |inner_ctx, variable_replacements, skolemized_type_instance| {
-                    inner_ctx.with_active_type_vars(variable_replacements, |inner_ctx2| {
-                        inner_ctx2.with_var_check_expr_type(
-                            local_name,
-                            variable_type,
-                            skolemized_type_instance,
-                            def_expr,
-                        )
-                    })
-                },
-            )?;
-            Ok(global_type_decl.clone())
+
+    let var_name = LocalName::from_value_name(value_name);
+
+    match (opt_global_type_decl, allow_recursion(def_expr)) {
+        ( Some(global_type_decl), true ) => {
+            let local_type_decl = ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
+            let var_type = VariableType::Declaration(local_type_decl.clone());
+            ctx.with_var_check_expr_type_decl(var_name, var_type, local_type_decl, def_expr)?;
+            Ok(global_type_decl.clone() )
         }
-        None => {
-            let inferred_variable_type_instance = if allow_recursion(def_expr) {
-                let inference_variable = ctx.create_inference_variable_type_instance();
-                ctx.with_var_check_expr_type(
-                    local_name,
-                    VariableType::Instance(inference_variable.clone()),
-                    inference_variable.clone(),
-                    def_expr,
-                )?;
-                inference_variable
-            } else {
-                ctx.with_var_infer_expr_type(local_name, VariableType::IllegalRecursion, def_expr)?
-            };
-            Ok(ctx.generalize_type_instance(&inferred_variable_type_instance))
+        ( Some(global_type_decl), false ) => {
+            let local_type_decl = ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
+            ctx.with_var_check_expr_type_decl(var_name, VariableType::IllegalRecursion, local_type_decl, def_expr)?;
+            Ok(global_type_decl.clone() )
+        }
+        ( None, false ) => {
+            let inferred_type = ctx.with_var_infer_expr_type(var_name, VariableType::IllegalRecursion, def_expr )?;
+            Ok(ctx.generalize_type_instance(inferred_type))
+        }
+        ( None, true ) => {
+            let var_type_instance = ctx.create_inference_variable_type_instance();
+            ctx.with_var_check_expr_type( var_name, VariableType::Instance(var_type_instance.clone()), var_type_instance.clone(), def_expr)?;
+            Ok(ctx.generalize_type_instance(var_type_instance))
         }
     }
 }
@@ -131,7 +117,6 @@ signaling an illegal recursion. */
 enum VariableType {
     Instance(TypeInstance),
     Declaration(TypeDecl),
-    GlobalDeclaration(GlobalTypeDecl),
     IllegalRecursion,
 }
 
@@ -209,9 +194,6 @@ impl Context {
             Some(VariableType::Instance(instance)) => Ok(instance),
             Some(VariableType::Declaration(type_decl)) => {
                 Ok(self.instantiate_type_decl(&type_decl))
-            }
-            Some(VariableType::GlobalDeclaration(global_type_decl)) => {
-                Ok(self.instantiate_global_type_decl(&global_type_decl))
             }
             Some(VariableType::IllegalRecursion) => {
                 Err(Error::Ext(ErrorExt::IllegalRecursion(local_name.clone())))
@@ -638,28 +620,9 @@ impl Context {
             .instantiate_global_type_decl(global_type_decl)
     }
 
-    /* Skolemize a global type decl.  */
-
-    fn with_skolemized_global_type_decl<F>(
-        &mut self,
-        global_type_decl: &GlobalTypeDecl,
-        inner: F,
-    ) -> Result<(), Error>
-    where
-        F: FnOnce(&mut Self, &[type_logic::ActiveTypeVarEntry], TypeInstance) -> Result<(), Error>,
-    {
-        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_skolemized_global_type_decl(
-            global_type_decl,
-            |_, variable_replacements, skolemized_type_instance| {
-                inner(self, variable_replacements, skolemized_type_instance)
-            },
-        )
-    }
-
     /* Convert back from a type instance to a global type declaration */
 
-    fn generalize_type_instance(&mut self, instance_type: &TypeInstance) -> GlobalTypeDecl {
+    fn generalize_type_instance(&mut self, instance_type: TypeInstance) -> GlobalTypeDecl {
         self.type_logic_context
             .get_mut()
             .generalize_type_instance(instance_type)

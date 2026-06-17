@@ -63,7 +63,6 @@ pub trait EnvLookup {
 struct Context<'e, E: EnvLookup> {
     env: &'e E,
     active_local_value_names: Vec<S::ValueName>,
-    active_type_vars: Vec<S::TypeVarName>,
 }
 
 impl<'e, E: EnvLookup> Context<'e, E> {
@@ -71,7 +70,6 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         Self {
             env,
             active_local_value_names: Vec::new(),
-            active_type_vars: Vec::new(),
         }
     }
 
@@ -145,14 +143,8 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             .as_ref()
             .map(|td| self.import_global_type_decl(td))
             .transpose()?;
-        let free_type_vars = opt_global_type_decl
-            .as_ref()
-            .map(GlobalTypeDecl::free_type_vars)
-            .map(|v| v.as_slice())
-            .unwrap_or_default();
-        let def_expr = self.with_active_type_vars(free_type_vars, |inner_ctx| {
-            inner_ctx.with_pattern_vars(&def_pattern, |inner_ctx2| inner_ctx2.import_expr(def_expr))
-        })?;
+        let def_expr =
+            self.with_pattern_vars(&def_pattern, |inner_ctx2| inner_ctx2.import_expr(def_expr))?;
         let body_expr = self.with_pattern_vars(&def_pattern, |ctx| ctx.import_expr(body_expr))?;
         if let Some(var_name) = def_pattern.to_simple_var() {
             Ok(L::Expr::let_var(
@@ -254,23 +246,6 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         }
         let rx = inner(self);
         self.active_local_value_names.truncate(old_height);
-        rx
-    }
-
-    fn with_active_type_vars<X, F>(
-        &mut self,
-        type_vars: &[S::TypeVarName],
-        inner: F,
-    ) -> Result<X, Error>
-    where
-        F: Fn(&mut Self) -> Result<X, Error>,
-    {
-        let old_height = self.active_type_vars.len();
-        for type_var_name in type_vars.iter() {
-            self.active_type_vars.push(type_var_name.clone());
-        }
-        let rx = inner(self);
-        self.active_type_vars.truncate(old_height);
         rx
     }
 

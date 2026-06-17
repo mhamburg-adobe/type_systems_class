@@ -78,10 +78,10 @@ fn main() {
             use syntax::Statement;
             match statement {
                 Statement::TypeDecl {
-                    type_name,
-                    opt_type_params,
-                    opt_type_kind,
-                    opt_type_def,
+                    type_name: _,
+                    opt_type_params: _,
+                    opt_type_kind: _,
+                    opt_type_def: _,
                 } => (),
                 Statement::ValueDecl {
                     value_name,

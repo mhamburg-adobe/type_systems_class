@@ -89,3 +89,24 @@ def select_broken =
             false_branch
         end
     end
+
+def pair_up_bad : List a -> List ( (a, a), (a, a) ) =
+    lam list =>
+        let map_one : a -> ( a, a ) = lam x => ( x, x ) end;
+        let paired = list_map map_one list;
+        list_map map_one paired
+    end
+
+def pair_up_also_bad : List a -> List ( (a, a), (a, a) ) =
+    lam list =>
+        let map_one = lam x => ( x, x ) end;
+        let paired = list_map map_one list;
+        list_map map_one paired
+    end
+
+def pair_up_good : List a -> List ( (a, a), (a, a) ) =
+    lam list =>
+        let map_one : b -> ( b, b ) = lam x => ( x, x ) end;
+        let paired = list_map map_one list;
+        list_map map_one paired
+    end

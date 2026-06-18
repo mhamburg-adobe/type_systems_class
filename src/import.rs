@@ -36,7 +36,7 @@ pub enum Error {
     LetThatDoesNotDefineVariablesIsNotUseful,
     LambdasMustHaveParameters,
     UnitNotAllowedInLetTuple,
-    NestedTuplesNotAllowedInLetTuple
+    NestedTuplesNotAllowedInLetTuple,
 }
 
 /* We need to look up values in the global environment containing previously defined
@@ -129,16 +129,25 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         match pattern {
             S::Pattern::Blank(_) => Err(Error::LetThatDoesNotDefineVariablesIsNotUseful),
             S::Pattern::Unit => Err(Error::LetUnitIsNonSensical),
-            S::Pattern::Parens(subpat) => self.import_let(subpat, opt_type_expr, def_expr, body_expr),
-            S::Pattern::Var(var_name) => self.import_let_var(var_name, opt_type_expr, def_expr, body_expr),
-            S::Pattern::Tuple(subpats) => self.import_let_tuple(subpats,opt_type_expr, def_expr, body_expr)
+            S::Pattern::Parens(subpat) => {
+                self.import_let(subpat, opt_type_expr, def_expr, body_expr)
+            }
+            S::Pattern::Var(var_name) => {
+                self.import_let_var(var_name, opt_type_expr, def_expr, body_expr)
+            }
+            S::Pattern::Tuple(subpats) => {
+                self.import_let_tuple(subpats, opt_type_expr, def_expr, body_expr)
+            }
         }
     }
 
-    fn import_let_var( &mut self, var_name: &S::ValueName, opt_type_expr: &Option<S::TypeExpr>,
+    fn import_let_var(
+        &mut self,
+        var_name: &S::ValueName,
+        opt_type_expr: &Option<S::TypeExpr>,
         def_expr: &S::Expr,
-        body_expr: &S::Expr ) -> Result<L::Expr, Error>
-    {
+        body_expr: &S::Expr,
+    ) -> Result<L::Expr, Error> {
         let opt_global_type_decl = opt_type_expr
             .as_ref()
             .map(|td| self.import_global_type_decl(td))
@@ -156,29 +165,40 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         ))
     }
 
-    fn import_let_tuple( &mut self, subpats: &[S::Pattern], opt_type_expr: &Option<S::TypeExpr>,
+    fn import_let_tuple(
+        &mut self,
+        subpats: &[S::Pattern],
+        opt_type_expr: &Option<S::TypeExpr>,
         s_def_expr: &S::Expr,
-        s_body_expr: &S::Expr ) -> Result<L::Expr, Error>
-    {
-        let element_value_names : Vec<Option<S::ValueName>> =
-             subpats.iter().map(|element| self.import_tuple_pat_element(element)).collect::<Result<Vec<_>,Error>>()?;
+        s_body_expr: &S::Expr,
+    ) -> Result<L::Expr, Error> {
+        let element_value_names: Vec<Option<S::ValueName>> = subpats
+            .iter()
+            .map(|element| self.import_tuple_pat_element(element))
+            .collect::<Result<Vec<_>, Error>>()?;
 
         if element_value_names.is_empty() {
-            return Err(Error::LetUnitIsNonSensical)
+            return Err(Error::LetUnitIsNonSensical);
         }
 
-        let element_names = element_value_names.iter().map(|opt_value_name| opt_value_name.as_ref().map(L::LocalName::from_value_name) ).collect::<Vec<_>>();
-        
-        let filtered_element_value_names = element_value_names.into_iter().flatten().collect::<Vec<_>>();
+        let element_names = element_value_names
+            .iter()
+            .map(|opt_value_name| opt_value_name.as_ref().map(L::LocalName::from_value_name))
+            .collect::<Vec<_>>();
+
+        let filtered_element_value_names = element_value_names
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
 
         if filtered_element_value_names.is_empty() {
-            return Err(Error::LetThatDoesNotDefineVariablesIsNotUseful)
+            return Err(Error::LetThatDoesNotDefineVariablesIsNotUseful);
         }
 
         for i in 0..filtered_element_value_names.len() {
             let value_name = &filtered_element_value_names[i];
             if filtered_element_value_names[0..i].contains(value_name) {
-                return Err(Error::RepeatedVariableNameInTuple(value_name.clone()))
+                return Err(Error::RepeatedVariableNameInTuple(value_name.clone()));
             }
         }
 
@@ -187,12 +207,15 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             .map(|td| self.import_global_type_decl(td))
             .transpose()?;
 
-        let def_expr = self.with_active_local_value_names(&filtered_element_value_names, |inner_ctx2| {
-            inner_ctx2.import_expr(s_def_expr)
-        })?;
+        let def_expr = self
+            .with_active_local_value_names(&filtered_element_value_names, |inner_ctx2| {
+                inner_ctx2.import_expr(s_def_expr)
+            })?;
 
-        let body_expr =
-            self.with_active_local_value_names(&filtered_element_value_names, |ctx| ctx.import_expr(s_body_expr))?;
+        let body_expr = self
+            .with_active_local_value_names(&filtered_element_value_names, |ctx| {
+                ctx.import_expr(s_body_expr)
+            })?;
 
         Ok(L::Expr::let_tuple(
             &element_names,
@@ -202,18 +225,20 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         ))
     }
 
-fn import_tuple_pat_element(&self, pattern: &S::Pattern) -> Result<Option<S::ValueName>, Error>
-{
-    match pattern {
-        S::Pattern::Blank(..) => Ok(None),
-        S::Pattern::Var(var_name) => Ok(Some(var_name.clone())),
-        S::Pattern::Parens(subpat) => self.import_tuple_pat_element(subpat),
-        S::Pattern::Unit => Err(Error::UnitNotAllowedInLetTuple),
-        S::Pattern::Tuple(_) => Err(Error::NestedTuplesNotAllowedInLetTuple),
+    fn import_tuple_pat_element(
+        &self,
+        pattern: &S::Pattern,
+    ) -> Result<Option<S::ValueName>, Error> {
+        match pattern {
+            S::Pattern::Blank(..) => Ok(None),
+            S::Pattern::Var(var_name) => Ok(Some(var_name.clone())),
+            S::Pattern::Parens(subpat) => self.import_tuple_pat_element(subpat),
+            S::Pattern::Unit => Err(Error::UnitNotAllowedInLetTuple),
+            S::Pattern::Tuple(_) => Err(Error::NestedTuplesNotAllowedInLetTuple),
+        }
     }
-}
 
-fn import_tuple(&mut self, elements: &[S::Expr]) -> Result<L::Expr, Error> {
+    fn import_tuple(&mut self, elements: &[S::Expr]) -> Result<L::Expr, Error> {
         let imported_elements = elements
             .iter()
             .map(|e| self.import_expr(e))

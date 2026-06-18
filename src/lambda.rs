@@ -1,50 +1,17 @@
 /* Lambda calculus (curried) expressions. This also covers internalized type expressions. */
 
 use crate::global_type_decl::GlobalTypeDecl;
-use crate::names;
-use crate::syntax;
+use crate::names::{ TypeName, ValueName };
 use std::rc::Rc;
-
-pub type LocalName = names::Name<LocalNamePhantom>;
-pub type GlobalName = names::Name<GlobalNamePhantom>;
-
-pub struct LocalNamePhantom {}
-pub struct GlobalNamePhantom {}
-
-/* We can construct local names from value names and convert local names back to value names. */
-
-impl LocalName {
-    pub fn from_value_name(value_name: &syntax::ValueName) -> Self {
-        Self::new_from_rc(value_name.0.clone())
-    }
-
-    pub fn as_value_name(&self) -> syntax::ValueName {
-        syntax::ValueName::new_from_rc(self.0.clone())
-    }
-}
-
-/* We can construct global names from value names. We can convert global
-names to local names for use in checking recursive definitions. */
-
-impl GlobalName {
-    pub fn from_value_name(value_name: &syntax::ValueName) -> Self {
-        Self::new_from_rc(value_name.0.clone())
-    }
-
-    pub fn as_local_name(&self) -> LocalName {
-        LocalName::new_from_rc(self.0.clone())
-    }
-}
 
 /* For types and type variables, we just use the types defined in syntax. */
 
-use syntax::TypeName;
 
 #[derive(Debug, Clone)]
 pub enum Expr {
-    Local(LocalName),
+    Local(ValueName),
     Const(TypeName),
-    Global(GlobalName, Rc<GlobalTypeDecl>),
+    Global(ValueName, Rc<GlobalTypeDecl>),
     Apply(Box<ApplyExpr>),
     Lambda(Box<LambdaExpr>),
     LetVar(Box<LetVarExpr>),
@@ -62,13 +29,13 @@ pub struct ApplyExpr {
 
 #[derive(Debug, Clone)]
 pub struct LambdaExpr {
-    pub param_name: LocalName,
+    pub param_name: ValueName,
     pub body_expr: Expr,
 }
 
 #[derive(Debug, Clone)]
 pub struct LetVarExpr {
-    pub var_name: LocalName,
+    pub var_name: ValueName,
     pub opt_type_decl: Option<GlobalTypeDecl>,
     pub def_expr: Expr,
     pub body_expr: Expr,
@@ -76,7 +43,7 @@ pub struct LetVarExpr {
 
 #[derive(Debug, Clone)]
 pub struct LetTupleExpr {
-    pub element_names: Box<[Option<LocalName>]>,
+    pub element_names: Box<[Option<ValueName>]>,
     pub opt_type_decl: Option<GlobalTypeDecl>,
     pub def_expr: Expr,
     pub body_expr: Expr,
@@ -106,7 +73,7 @@ impl Expr {
     }
 
     pub fn let_var(
-        var_name: LocalName,
+        var_name: ValueName,
         opt_type_decl: Option<GlobalTypeDecl>,
         def_expr: Expr,
         body_expr: Expr,
@@ -123,7 +90,7 @@ impl Expr {
     }
 
     pub fn let_tuple(
-        element_names: &[Option<LocalName>],
+        element_names: &[Option<ValueName>],
         opt_type_decl: Option<GlobalTypeDecl>,
         def_expr: Expr,
         body_expr: Expr,
@@ -139,7 +106,7 @@ impl Expr {
         )
     }
 
-    pub fn lambda(param_name: LocalName, body_expr: Expr) -> Self {
+    pub fn lambda(param_name: ValueName, body_expr: Expr) -> Self {
         Self::Lambda(
             LambdaExpr {
                 param_name,

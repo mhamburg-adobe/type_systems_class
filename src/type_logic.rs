@@ -1,5 +1,5 @@
 use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
-use crate::syntax::{TypeName, TypeVarName};
+use crate::names::{TypeName, TypeVarName};
 use crate::type_expr::TypeExpr;
 use std::collections::HashMap;
 use std::rc::Rc;

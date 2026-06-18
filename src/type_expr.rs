@@ -3,7 +3,7 @@ separate because it requires extensibility for semantically-irrelevant items lik
 and any other syntactic sugar we might want to add. We basically treat type variables as
 a hook point that can be filled by other constructs like inference variables or skolems.  */
 
-use crate::syntax::TypeName;
+use crate::names::TypeName;
 use std::rc::Rc;
 
 #[derive(Clone)]

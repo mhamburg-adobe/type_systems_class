@@ -61,3 +61,15 @@ impl<T> std::hash::Hash for Name<T> {
         self.0.hash(state)
     }
 }
+
+/* Specific types of names. We might want to add phantoms to make these distinct. */
+
+pub type ValueName = Name<ValueNamePhantom>;
+pub type TypeVarName = Name<TypeVarNamePhantom>;
+pub type TypeName = Name<TypeNamePhantom>;
+
+pub struct ValueNamePhantom {}
+
+pub struct TypeVarNamePhantom {}
+
+pub struct TypeNamePhantom {}

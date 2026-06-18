@@ -1,16 +1,4 @@
-use crate::names::Name;
-
-/* Specific types of names. We might want to add phantoms to make these distinct. */
-
-pub type ValueName = Name<ValueNamePhantom>;
-pub type TypeVarName = Name<TypeVarNamePhantom>;
-pub type TypeName = Name<TypeNamePhantom>;
-
-pub struct ValueNamePhantom {}
-
-pub struct TypeVarNamePhantom {}
-
-pub struct TypeNamePhantom {}
+use crate::names::{ Name, ValueName, TypeName, TypeVarName };
 
 /* FIXME? The let syntax probably has nesting problems unless we recognize
 expressions without lets as terminal to blocks.

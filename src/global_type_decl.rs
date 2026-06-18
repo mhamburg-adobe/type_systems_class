@@ -1,6 +1,6 @@
 /* We have support for global type declarations. */
 
-use crate::syntax::TypeVarName;
+use crate::names::TypeVarName;
 use crate::type_expr::TypeExpr;
 
 pub type GlobalTypeDeclExpr = TypeExpr<TypeVarName>;

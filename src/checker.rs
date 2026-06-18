@@ -2,10 +2,9 @@
 
 use crate::global_type_decl::GlobalTypeDecl;
 use crate::lambda;
-use crate::syntax::TypeName;
+use crate::names::{ValueName, TypeName};
 use crate::type_logic;
 use lambda::Expr;
-use lambda::LocalName;
 use std::rc::Rc;
 
 /* We set up our error type based on an extension of the type logic. This way we can call into scoped logic
@@ -18,7 +17,7 @@ pub type Error = type_logic::Error<ErrorExt>;
 
 #[derive(Debug)]
 pub enum ErrorExt {
-    IllegalRecursion(LocalName),
+    IllegalRecursion(ValueName),
     Internal(InternalError),
 }
 
@@ -29,33 +28,31 @@ testing experience, it may be worthwhile to convert these into panics. */
 
 #[derive(Debug)]
 pub enum InternalError {
-    VariableNotFound(LocalName),
+    VariableNotFound(ValueName),
 }
 
 /* The primary entry point checks a value definition. */
 
 pub fn check_value_definition(
-    value_name: &crate::syntax::ValueName,
+    value_name: &ValueName,
     opt_global_type_decl: Option<&GlobalTypeDecl>,
     def_expr: &Expr,
 ) -> Result<GlobalTypeDecl, Error> {
     let mut ctx = Context::new();
-
-    let var_name = LocalName::from_value_name(value_name);
 
     match (opt_global_type_decl, allow_recursion(def_expr)) {
         (Some(global_type_decl), true) => {
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
             let var_type = VariableType::Declaration(local_type_decl.clone());
-            ctx.with_var_check_expr_type_decl(var_name, var_type, local_type_decl, def_expr)?;
+            ctx.with_var_check_expr_type_decl(value_name.clone(), var_type, local_type_decl, def_expr)?;
             Ok(global_type_decl.clone())
         }
         (Some(global_type_decl), false) => {
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
             ctx.with_var_check_expr_type_decl(
-                var_name,
+                value_name.clone(),
                 VariableType::IllegalRecursion,
                 local_type_decl,
                 def_expr,
@@ -64,13 +61,13 @@ pub fn check_value_definition(
         }
         (None, false) => {
             let inferred_type =
-                ctx.with_var_infer_expr_type(var_name, VariableType::IllegalRecursion, def_expr)?;
+                ctx.with_var_infer_expr_type(value_name.clone(), VariableType::IllegalRecursion, def_expr)?;
             Ok(ctx.generalize_type_instance(inferred_type))
         }
         (None, true) => {
             let var_type_instance = ctx.create_inference_variable_type_instance();
             ctx.with_var_check_expr_type(
-                var_name,
+                value_name.clone(),
                 VariableType::Instance(var_type_instance.clone()),
                 var_type_instance.clone(),
                 def_expr,
@@ -157,7 +154,7 @@ enum VariableType {
 
 struct Context {
     type_logic_context: std::cell::UnsafeCell<type_logic::Context>,
-    vars: Vec<(LocalName, VariableType)>,
+    vars: Vec<(ValueName, VariableType)>,
 }
 
 impl Context {
@@ -187,7 +184,7 @@ impl Context {
 
     /* We now have the pieces we need in order to handle variable instantiation. */
 
-    fn instantiate_local(&mut self, local_name: &LocalName) -> Result<TypeInstance, Error> {
+    fn instantiate_local(&mut self, local_name: &ValueName) -> Result<TypeInstance, Error> {
         // Ugh: We use cloned below to get the borrow checker to stop thinking
         // that self is in use. If we just leave opt_var_type as a reference,
         // then it could be a reference inside self which means that it is
@@ -317,7 +314,7 @@ impl Context {
     fn check_lambda(
         &mut self,
         check_type: CheckType,
-        param_name: &LocalName,
+        param_name: &ValueName,
         body_expr: &Expr,
     ) -> Result<(), Error> {
         match check_type {
@@ -354,7 +351,7 @@ impl Context {
     fn check_let_var(
         &mut self,
         check_type: CheckType,
-        var_name: LocalName,
+        var_name: ValueName,
         opt_var_global_type_decl: &Option<GlobalTypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
@@ -440,8 +437,8 @@ impl Context {
     fn build_variable_bindings_tuple_type_decl(
         &mut self,
         tuple_type_decl: TypeDecl,
-        element_names: &[Option<LocalName>],
-    ) -> Result<Vec<(LocalName, VariableType)>, Error> {
+        element_names: &[Option<ValueName>],
+    ) -> Result<Vec<(ValueName, VariableType)>, Error> {
         let element_type_decls =
             self.split_type_decl_tuple(element_names.len(), tuple_type_decl)?;
         let element_names_and_types = element_type_decls
@@ -461,8 +458,8 @@ impl Context {
 
     fn create_inference_variables_for_element_names(
         &mut self,
-        element_names: &[Option<LocalName>],
-    ) -> Vec<(Option<LocalName>, TypeInstance)> {
+        element_names: &[Option<ValueName>],
+    ) -> Vec<(Option<ValueName>, TypeInstance)> {
         element_names
             .iter()
             .map(|opt_element_name| {
@@ -479,7 +476,7 @@ impl Context {
     fn check_let_tuple(
         &mut self,
         check_type: CheckType,
-        element_names: &[Option<LocalName>],
+        element_names: &[Option<ValueName>],
         opt_tuple_global_type_decl: &Option<GlobalTypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
@@ -525,7 +522,7 @@ impl Context {
                 let element_names_and_inference_vars =
                     self.create_inference_variables_for_element_names(element_names);
                 let def_type = create_def_tuple(&element_names_and_inference_vars);
-                let var_names_and_types: Vec<(LocalName, VariableType)> =
+                let var_names_and_types: Vec<(ValueName, VariableType)> =
                     element_names_and_inference_vars
                         .iter()
                         .filter_map(|(opt_var_name, type_instance)| {
@@ -551,7 +548,7 @@ impl Context {
                 let element_names_and_inference_vars =
                     self.create_inference_variables_for_element_names(element_names);
                 let def_type = create_def_tuple(&element_names_and_inference_vars);
-                let var_names_and_types: Vec<(LocalName, VariableType)> =
+                let var_names_and_types: Vec<(ValueName, VariableType)> =
                     element_names_and_inference_vars
                         .iter()
                         .filter_map(|(opt_var_name, type_instance)| {
@@ -571,7 +568,7 @@ impl Context {
 
     fn with_var_check_expr(
         &mut self,
-        var_name: LocalName,
+        var_name: ValueName,
         var_type: VariableType,
         check_type: CheckType,
         expr: &Expr,
@@ -583,7 +580,7 @@ impl Context {
 
     fn with_vars_check_expr(
         &mut self,
-        var_names_and_types: &[(LocalName, VariableType)],
+        var_names_and_types: &[(ValueName, VariableType)],
         check_type: CheckType,
         expr: &Expr,
     ) -> Result<(), Error> {
@@ -594,7 +591,7 @@ impl Context {
 
     fn with_var_infer_expr_type(
         &mut self,
-        var_name: LocalName,
+        var_name: ValueName,
         var_type: VariableType,
         expr: &Expr,
     ) -> Result<TypeInstance, Error> {
@@ -611,7 +608,7 @@ impl Context {
 
     fn with_vars_check_expr_type(
         &mut self,
-        var_names_and_types: &[(LocalName, VariableType)],
+        var_names_and_types: &[(ValueName, VariableType)],
         expr_type_instance: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
@@ -622,7 +619,7 @@ impl Context {
 
     fn with_var_check_expr_type(
         &mut self,
-        var_name: LocalName,
+        var_name: ValueName,
         var_type: VariableType,
         expr_type_instance: TypeInstance,
         expr: &Expr,
@@ -634,7 +631,7 @@ impl Context {
 
     fn with_vars_check_expr_type_decl(
         &mut self,
-        var_names_and_types: &[(LocalName, VariableType)],
+        var_names_and_types: &[(ValueName, VariableType)],
         type_decl: TypeDecl,
         expr: &Expr,
     ) -> Result<(), Error> {
@@ -645,7 +642,7 @@ impl Context {
 
     fn with_var_check_expr_type_decl(
         &mut self,
-        var_name: LocalName,
+        var_name: ValueName,
         variable_type: VariableType,
         type_decl: TypeDecl,
         expr: &Expr,
@@ -677,7 +674,7 @@ impl Context {
 
     fn with_var<F, X>(
         &mut self,
-        var_name: LocalName,
+        var_name: ValueName,
         var_type: VariableType,
         inner: F,
     ) -> Result<X, Error>
@@ -693,7 +690,7 @@ impl Context {
 
     fn with_vars<F, X>(
         &mut self,
-        var_names_and_types: &[(LocalName, VariableType)],
+        var_names_and_types: &[(ValueName, VariableType)],
         inner: F,
     ) -> Result<X, Error>
     where
@@ -892,15 +889,15 @@ fn allow_tuple_recursion(expr: &Expr) -> bool {
 }
 
 fn disallow_recursion(
-    body_var_names_and_types: &[(LocalName, VariableType)],
-) -> Vec<(LocalName, VariableType)> {
+    body_var_names_and_types: &[(ValueName, VariableType)],
+) -> Vec<(ValueName, VariableType)> {
     body_var_names_and_types
         .iter()
         .map(|(var_name, _)| (var_name.clone(), VariableType::IllegalRecursion))
         .collect::<Vec<_>>()
 }
 
-fn create_def_tuple(element_names_and_types: &[(Option<LocalName>, TypeInstance)]) -> TypeInstance {
+fn create_def_tuple(element_names_and_types: &[(Option<ValueName>, TypeInstance)]) -> TypeInstance {
     let tuple_elements = element_names_and_types
         .iter()
         .map(|(_, type_instance)| type_instance.clone())

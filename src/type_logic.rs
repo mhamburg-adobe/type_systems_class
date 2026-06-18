@@ -797,6 +797,11 @@ impl Context {
     pub fn bool_type_instance(&mut self) -> TypeInstance {
         self.instantiate_const(&TypeName::new("Bool"))
     }
+
+    /* We need unit because we want it to be independent of the empty tuple. */
+    pub fn unit_type_instance(&mut self) -> TypeInstance {
+        TypeInstance::Unit
+    }
 }
 
 /* TypeDecl instantiation and skolemization. Skolemization also creates a nested

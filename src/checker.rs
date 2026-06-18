@@ -250,7 +250,10 @@ impl Context {
                 let instantiated = self.instantiate_global_type_decl(global_type_decl);
                 self.check_have_type(check_type, instantiated)
             }
-            E::Unit => self.check_have_type(check_type, TypeInstance::Unit),
+            E::Unit => {
+                let unit_type_instance = self.unit_type_instance();
+                self.check_have_type(check_type, unit_type_instance)
+            }
             E::Tuple(element_exprs) => self.check_tuple(check_type, element_exprs),
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
@@ -261,8 +264,7 @@ impl Context {
             }
             E::Apply(apply_expr) => check_type.eval_with_type_instance(|result_type_instance| {
                 let param_type_instance = self.create_inference_variable_type_instance();
-                let fn_type_instance =
-                    TypeInstance::func(param_type_instance.clone(), result_type_instance);
+                let fn_type_instance = self.create_func_type_instance(param_type_instance.clone(), result_type_instance );
                 self.check_expr_type(fn_type_instance, &apply_expr.fn_expr)?;
                 self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
             }),
@@ -293,10 +295,10 @@ impl Context {
                     .iter()
                     .map(|element_expr| self.infer_expr_type(element_expr))
                     .collect::<Result<Vec<TypeInstance>, Error>>()?;
+                let tuple_type_instance = self.create_tuple_type_instance(inferred_element_type_instances);
                 self.resolve_inference_variable(
                     unresolved_inference,
-                    TypeInstance::Tuple(inferred_element_type_instances.into()),
-                )
+                    tuple_type_instance)
             }
             CheckType::Check(want_type_instance) => {
                 self.with_split_want_tuple(
@@ -334,10 +336,10 @@ impl Context {
                     VariableType::Instance(param_type_instance.clone()),
                     body_expr,
                 )?;
+                let func_type_instance = self.create_func_type_instance(param_type_instance, result_type_instance);
                 self.resolve_inference_variable(
                     unresolved_inference,
-                    TypeInstance::func(param_type_instance, result_type_instance),
-                )
+                    func_type_instance)
             }
             CheckType::Check(want_type_instance) => {
                 // We split the want type as a function and then check its logic.
@@ -529,7 +531,7 @@ impl Context {
                 // types from definition to body.
                 let element_names_and_inference_vars =
                     self.create_inference_variables_for_element_names(element_names);
-                let def_type = create_def_tuple(&element_names_and_inference_vars);
+                let def_type = self.create_def_tuple(&element_names_and_inference_vars);
                 let var_names_and_types: Vec<(ValueName, VariableType)> =
                     element_names_and_inference_vars
                         .iter()
@@ -555,7 +557,7 @@ impl Context {
                 // the definition and the body.
                 let element_names_and_inference_vars =
                     self.create_inference_variables_for_element_names(element_names);
-                let def_type = create_def_tuple(&element_names_and_inference_vars);
+                let def_type = self.create_def_tuple(&element_names_and_inference_vars);
                 let var_names_and_types: Vec<(ValueName, VariableType)> =
                     element_names_and_inference_vars
                         .iter()
@@ -572,6 +574,14 @@ impl Context {
                 self.with_vars_check_expr(&var_names_and_types, check_type, body_expr)
             }
         }
+    }
+
+    fn create_def_tuple(&self, element_names_and_types: &[(Option<ValueName>, TypeInstance)]) -> TypeInstance {
+        let tuple_elements = element_names_and_types
+            .iter()
+            .map(|(_, type_instance)| type_instance.clone())
+            .collect::<Vec<_>>();
+        self.create_tuple_type_instance(tuple_elements)
     }
 
     fn with_var_check_expr(
@@ -716,9 +726,47 @@ impl Context {
     }
 }
 
+/* Functions that do not require the context */
+
+/* Do we want to allow recursive definitions for this variant on
+definition expressions. In the simple case, we allow this for lambda
+expressions. */
+
+fn allow_recursion(expr: &Expr) -> bool {
+    matches!(expr, Expr::Lambda(..))
+}
+
+/* When dealing with tuples, we allow recursion if the expression is
+a tuple of expressions that allow recursion. */
+
+fn allow_tuple_recursion(expr: &Expr) -> bool {
+    if let Expr::Tuple(elements) = expr {
+        elements.iter().all(allow_recursion)
+    } else {
+        false
+    }
+}
+
+fn disallow_recursion(
+    body_var_names_and_types: &[(ValueName, VariableType)],
+) -> Vec<(ValueName, VariableType)> {
+    body_var_names_and_types
+        .iter()
+        .map(|(var_name, _)| (var_name.clone(), VariableType::IllegalRecursion))
+        .collect::<Vec<_>>()
+}
+
 /* Type Logic Context bridge code */
 
 impl Context {
+    fn create_func_type_instance( &self, param_type_instance: TypeInstance, result_type_instance: TypeInstance ) -> TypeInstance  {
+        TypeInstance::func( param_type_instance,result_type_instance )
+    }
+
+    fn create_tuple_type_instance( &self, elements: Vec<TypeInstance> ) -> TypeInstance  {
+        TypeInstance::tuple( elements )
+    }
+
     fn with_want_type_instance<F>(
         &mut self,
         type_instance: TypeInstance,
@@ -850,6 +898,10 @@ impl Context {
         self.type_logic_context.get_mut().bool_type_instance()
     }
 
+    fn unit_type_instance(&mut self) -> TypeInstance {
+        self.type_logic_context.get_mut().unit_type_instance()
+    }
+
     pub fn check_want_have(
         &mut self,
         want_type_instance: WantTypeInstance,
@@ -875,40 +927,4 @@ impl Context {
             .get_mut()
             .generalize_type_instance(instance_type)
     }
-}
-
-/* Do we want to allow recursive definitions for this variant on
-definition expressions. In the simple case, we allow this for lambda
-expressions. */
-
-fn allow_recursion(expr: &Expr) -> bool {
-    matches!(expr, Expr::Lambda(..))
-}
-
-/* When dealing with tuples, we allow recursion if the expression is
-a tuple of expressions that allow recursion. */
-
-fn allow_tuple_recursion(expr: &Expr) -> bool {
-    if let Expr::Tuple(elements) = expr {
-        elements.iter().all(allow_recursion)
-    } else {
-        false
-    }
-}
-
-fn disallow_recursion(
-    body_var_names_and_types: &[(ValueName, VariableType)],
-) -> Vec<(ValueName, VariableType)> {
-    body_var_names_and_types
-        .iter()
-        .map(|(var_name, _)| (var_name.clone(), VariableType::IllegalRecursion))
-        .collect::<Vec<_>>()
-}
-
-fn create_def_tuple(element_names_and_types: &[(Option<ValueName>, TypeInstance)]) -> TypeInstance {
-    let tuple_elements = element_names_and_types
-        .iter()
-        .map(|(_, type_instance)| type_instance.clone())
-        .collect::<Vec<_>>();
-    TypeInstance::tuple(tuple_elements)
 }

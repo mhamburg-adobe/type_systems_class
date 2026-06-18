@@ -77,13 +77,13 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                 &let_expr.def_expr,
                 &let_expr.body_expr,
             ),
-            E::Lambda(lambda_expr) => {
+            SE::Lambda(lambda_expr) => {
                 self.import_lambda(&lambda_expr.param_names, &lambda_expr.body_expr)
             }
-            E::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
-            E::Do(sub_expr) => self.import_expr(sub_expr),
-            E::Unit => Ok(L::Expr::Unit),
-            E::Tuple(elements) => self.import_tuple(elements),
+            SE::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
+            SE::Do(sub_expr) => self.import_expr(sub_expr),
+            SE::Unit => Ok(L::Expr::Unit),
+            SE::Tuple(elements) => self.import_tuple(elements),
         }
     }
 
@@ -127,15 +127,15 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         body_expr: &S::Expr,
     ) -> Result<L::Expr, Error> {
         match pattern {
-            S::Pattern::Blank(name) => Err(Error::LetShouldNotAssignToBlanks),
-            S::Pattern::Unit => Err(Error::LetShouldNotAssignToUnit),
+            S::Pattern::Blank(_) => Err(Error::LetThatDoesNotDefineVariablesIsNotUseful),
+            S::Pattern::Unit => Err(Error::LetUnitIsNonSensical),
             S::Pattern::Parens(subpat) => self.import_let(subpat, opt_type_expr, def_expr, body_expr),
             S::Pattern::Var(var_name) => self.import_let_var(var_name, opt_type_expr, def_expr, body_expr),
             S::Pattern::Tuple(subpats) => self.import_let_tuple(subpats,opt_type_expr, def_expr, body_expr)
         }
     }
 
-    fn import_let_var( &self, var_name: ValueName, opt_type_expr: &Option<S::TypeExpr>,
+    fn import_let_var( &mut self, var_name: &S::ValueName, opt_type_expr: &Option<S::TypeExpr>,
         def_expr: &S::Expr,
         body_expr: &S::Expr ) -> Result<L::Expr, Error>
     {
@@ -268,20 +268,6 @@ fn import_tuple(&mut self, elements: &[S::Expr]) -> Result<L::Expr, Error> {
         F: Fn(&mut Self) -> Result<X, Error>,
     {
         self.with_active_local_value_names(std::slice::from_ref(var_name), inner)
-    }
-
-    fn with_pattern_vars<X, F>(&mut self, pattern: &L::Pattern, inner: F) -> Result<X, Error>
-    where
-        F: Fn(&mut Self) -> Result<X, Error>,
-    {
-        self.with_active_local_value_names(
-            &pattern
-                .vars
-                .iter()
-                .map(L::LocalName::as_value_name)
-                .collect::<Vec<S::ValueName>>(),
-            inner,
-        )
     }
 
     fn with_active_local_value_names<X, F>(

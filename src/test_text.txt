@@ -110,3 +110,31 @@ def pair_up_good : List a -> List ( (a, a), (a, a) ) =
         let paired = list_map map_one list;
         list_map map_one paired
     end
+
+def test_pair =
+    let x = #Int;
+    ( x, list_cons x list_empty )
+
+def test_let_pair_fst =
+    let ( y, _ ) = test_pair;
+    y
+
+def test_let_pair_snd =
+    let ( _, y ) = test_pair;
+    y
+
+def add : Int -> Int -> Int
+
+def snd =
+    lam p =>
+        let ( q, r ) = p;
+        r
+    end
+
+def test_mutual_rec =
+    let ( f, g ) = ( lam x => add x (snd (g x x)) end, lam y z => ( f y, f z ) end );
+    g
+
+def test_rep_tuple_var_failure =
+    let ( f, g, f ) = ( #Int, #Int, #Int );
+    g

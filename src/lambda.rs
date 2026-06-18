@@ -122,6 +122,23 @@ impl Expr {
         )
     }
 
+    pub fn let_tuple(
+        element_names: &[Option<LocalName>],
+        opt_type_decl: Option<GlobalTypeDecl>,
+        def_expr: Expr,
+        body_expr: Expr,
+    ) -> Self {
+        Self::LetTuple(
+            LetTupleExpr {
+                element_names: element_names.into(),
+                opt_type_decl,
+                def_expr,
+                body_expr,
+            }
+            .into(),
+        )
+    }
+
     pub fn lambda(param_name: LocalName, body_expr: Expr) -> Self {
         Self::Lambda(
             LambdaExpr {

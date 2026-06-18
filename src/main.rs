@@ -173,13 +173,22 @@ impl std::fmt::Display for Error {
             Error::Import(import::Error::UndefinedVariable(var_name)) => {
                 write!(f, "No definition was found for {}", var_name)
             }
-            Error::Import(import::Error::RepeatedVariableInTuple(var_name)) => write!(
+            Error::Import(import::Error::RepeatedVariableNameInTuple(var_name)) => write!(
                 f,
                 "The variable {} appears multiple times within the tuple",
                 var_name
             ),
             Error::Import(import::Error::LetUnitIsNonSensical) => {
                 write!(f, "let () is non-sensical because it defines no variables")
+            }
+            Error::Import(import::Error::LetThatDoesNotDefineVariablesIsNotUseful) => {
+                write!(f, "let that does not define variables is not useful")
+            }
+            Error::Import(import::Error::NestedTuplesNotAllowedInLetTuple) => {
+                write!(f, "Nested tuples are not allowed in let statements")
+            }
+            Error::Import(import::Error::UnitNotAllowedInLetTuple) => {
+                write!(f, "Unit is not allowed in let tuples")
             }
             Error::Checker(checker::Error::InternalErrorUnresolvedAlreadyResolved) => write!(
                 f,

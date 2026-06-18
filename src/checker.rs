@@ -258,6 +258,13 @@ impl Context {
                 &let_var_expr.def_expr,
                 &let_var_expr.body_expr,
             ),
+            E::LetTuple(let_tuple_expr) => self.check_let_tuple(
+                check_type,
+                &let_tuple_expr.element_names,
+                &let_tuple_expr.opt_type_decl,
+                &let_tuple_expr.def_expr,
+                &let_tuple_expr.body_expr,
+            ),
         }
     }
 
@@ -378,6 +385,90 @@ impl Context {
         }
     }
 
+    fn split_type_decl_tuple(&mut self, count: usize, type_decl: TypeDecl) -> Result<Vec<TypeDecl>, Error> {
+        self.type_logic_context.get_mut().split_type_decl_tuple( count, type_decl )
+    }
+
+    /* Given a type declaration for a tuple and a vector of element names (including optional names), build
+    a vector of names paired with type declarations encapsulated as variable types. For missing names, we
+    drop them from the vector.. */
+
+    fn build_variable_bindings_tuple_type_decl(&mut self, tuple_type_decl: TypeDecl, element_names: &[Option<LocalName>] )
+        -> Result<Vec<(LocalName, VariableType)>, Error>
+    {
+                let element_type_decls = self.split_type_decl_tuple(element_names.len(), tuple_type_decl)?;
+                let element_names_and_types =
+                    element_type_decls.iter().zip(element_names)
+                    .filter_map(|(type_decl, opt_name)|
+                            opt_name.as_ref().map(|var_name| (var_name.clone(), VariableType::Declaration(type_decl.clone()))))
+                    .collect::<Vec<_>>();
+                Ok(element_names_and_types)
+    }
+
+    fn create_inference_variables_for_element_names(&mut self, element_names: &[Option<LocalName>]) -> Vec<(Option<LocalName>, TypeInstance)>
+    {
+        element_names
+            .iter()
+            .map(|opt_element_name| (opt_element_name.clone(), self.create_inference_variable_type_instance()))
+            .collect::<Vec<_>>()
+    }
+
+    /* The let tuple case is pretty much the same as let_var except that we never infer but always check.  */
+
+    fn check_let_tuple(
+        &mut self,
+        check_type: CheckType,
+        element_names: &[Option<LocalName>],
+        opt_tuple_global_type_decl: &Option<GlobalTypeDecl>,
+        def_expr: &Expr,
+        body_expr: &Expr,
+    ) -> Result<(), Error> {
+        let opt_tuple_type_decl =
+            opt_tuple_global_type_decl.as_ref().map(|global_type_decl| self.import_global_type_decl_as_lexical_type_decl( global_type_decl) );
+
+        /* In the cases where we are checking while having a declared type, we could check the body first
+        to make maximal use of the declared type. We choose not to in order to keep consistent data flow.
+        This means that the only decisions are around whether we have a defined var type and whether or
+        not we allow recursion. */ 
+
+        match ( opt_tuple_type_decl, allow_tuple_recursion( def_expr ) ) {
+            ( Some( tuple_type_decl ), false ) => {
+                let var_names_and_types = self.build_variable_bindings_tuple_type_decl(tuple_type_decl.clone(), element_names)?;
+                self.with_vars_check_expr_type_decl(&disallow_recursion( &var_names_and_types ), tuple_type_decl, def_expr  )?;
+                self.with_vars_check_expr( &var_names_and_types, check_type, body_expr )
+            }
+            ( Some( tuple_type_decl ), true ) => {
+                // Type declaration. Recursive.
+                let var_names_and_types = self.build_variable_bindings_tuple_type_decl(tuple_type_decl.clone(), element_names)?;
+                self.with_vars_check_expr_type_decl(&var_names_and_types, tuple_type_decl, def_expr  )?;
+                self.with_vars_check_expr( &var_names_and_types, check_type, body_expr )
+            }
+            ( None, false ) => {
+                // No type declaration. Non-recursive. Use type instances to create def_type and transfer
+                // types from definition to body.
+                let element_names_and_inference_vars = self.create_inference_variables_for_element_names(element_names);
+                let def_type = create_def_tuple(&element_names_and_inference_vars);
+                let var_names_and_types : Vec<(LocalName, VariableType)> = 
+                    element_names_and_inference_vars.iter().filter_map(|(opt_var_name, type_instance)|
+opt_var_name.as_ref().map(|var_name|(var_name.clone(), VariableType::Instance(type_instance.clone())))).collect::<Vec<_>>();
+                self.with_vars_check_expr_type( &disallow_recursion(&var_names_and_types), def_type, def_expr )?;
+                self.with_vars_check_expr( &var_names_and_types, check_type, body_expr )
+            }
+            ( None, true ) => {
+                // No type declaration. Recursive.
+                // Same as the non-recursive case but we use the same variable types for
+                // the definition and the body.
+                let element_names_and_inference_vars = self.create_inference_variables_for_element_names(element_names);
+                let def_type = create_def_tuple(&element_names_and_inference_vars);
+                let var_names_and_types : Vec<(LocalName, VariableType)> = 
+                    element_names_and_inference_vars.iter().filter_map(|(opt_var_name, type_instance)|
+opt_var_name.as_ref().map(|var_name|(var_name.clone(), VariableType::Instance(type_instance.clone())))).collect::<Vec<_>>();
+                self.with_vars_check_expr_type( &var_names_and_types, def_type, def_expr )?;
+                self.with_vars_check_expr( &var_names_and_types, check_type, body_expr )
+            }
+        }
+    }
+
     fn with_var_check_expr(
         &mut self,
         var_name: LocalName,
@@ -386,6 +477,17 @@ impl Context {
         expr: &Expr,
     ) -> Result<(), Error> {
         self.with_var(var_name, var_type, |inner_ctx| {
+            inner_ctx.check_expr(check_type, expr)
+        })
+    }
+
+    fn with_vars_check_expr(
+        &mut self,
+        var_names_and_types: &[(LocalName, VariableType)],
+        check_type: CheckType,
+        expr: &Expr,
+    ) -> Result<(), Error> {
+        self.with_vars(var_names_and_types, |inner_ctx| {
             inner_ctx.check_expr(check_type, expr)
         })
     }
@@ -401,6 +503,27 @@ impl Context {
         })
     }
 
+    fn check_expr_type_decl( &mut self, type_decl: TypeDecl,
+        def_expr: &Expr) -> Result<(), Error>
+    {
+            self.with_skolemized_type_decl(
+                &type_decl,
+                |inner_ctx2, skolemized_var_type_instance|
+                    inner_ctx2.check_expr_type(skolemized_var_type_instance, def_expr)
+            )
+    }
+
+    fn with_vars_check_expr_type(
+        &mut self,
+        var_names_and_types: &[(LocalName,VariableType)],
+        expr_type_instance: TypeInstance,
+        expr: &Expr,
+    ) -> Result<(), Error> {
+        self.with_vars(var_names_and_types, |inner_ctx| {
+            inner_ctx.check_expr_type(expr_type_instance, expr)
+        })
+    }
+
     fn with_var_check_expr_type(
         &mut self,
         var_name: LocalName,
@@ -413,22 +536,29 @@ impl Context {
         })
     }
 
+    fn with_vars_check_expr_type_decl(
+        &mut self,
+        var_names_and_types: &[(LocalName,VariableType)],
+        type_decl: TypeDecl,
+        expr: &Expr,
+    ) -> Result<(), Error>
+    {
+        self.with_vars(var_names_and_types, |inner_ctx|
+            inner_ctx.check_expr_type_decl( type_decl, expr )
+        )
+    }
+
     fn with_var_check_expr_type_decl(
         &mut self,
         var_name: LocalName,
         variable_type: VariableType,
         type_decl: TypeDecl,
-        def_expr: &Expr,
+        expr: &Expr,
     ) -> Result<(), Error>
     {
-        self.with_var(var_name, variable_type, |inner_ctx| {
-            inner_ctx.with_skolemized_type_decl(
-                &type_decl,
-                |inner_ctx2, skolemized_var_type_instance| {
-                    inner_ctx2.check_expr_type(skolemized_var_type_instance, def_expr)
-                },
-            )
-        })
+        self.with_var(var_name, variable_type, |inner_ctx|
+            inner_ctx.check_expr_type_decl( type_decl, expr )
+        )
     }
 
     fn check_bool(&mut self, expr: &Expr) -> Result<(), Error> {
@@ -464,6 +594,25 @@ impl Context {
         self.vars.push((var_name, var_type));
         let rx = inner(self);
         self.vars.truncate(old_height);
+        rx
+    }
+
+    fn with_vars<F, X>(
+        &mut self,
+        var_names_and_types: &[(LocalName, VariableType)],
+        inner: F,
+    ) -> Result<X, Error>
+    where
+        F: FnOnce(&mut Self) -> Result<X, Error>,
+    {
+        let old_height = self.vars.len();
+        for (var_name, var_type) in var_names_and_types.iter() {
+        self.vars.push((var_name.clone(), var_type.clone()));
+        }
+        let rx = inner(self);
+
+        self.vars.truncate(old_height);
+
         rx
     }
 }
@@ -630,19 +779,38 @@ impl Context {
 }
 
 /* Do we want to allow recursive definitions for this variant on
-definition expressions. */
+definition expressions. In the simple case, we allow this for lambda
+expressions. */
 
 fn allow_recursion(expr: &Expr) -> bool {
-    use Expr as E;
-    match expr {
-        E::Lambda(..) => true,
-        E::Apply(..) => false,
-        E::IfThenElse(..) => false,
-        E::LetVar(..) => false,
-        E::Const(..) => false,
-        E::Tuple(..) => false,
-        E::Local(..) => false,
-        E::Global(..) => false,
-        E::Unit => false,
+    matches!(expr, Expr::Lambda(..))
+}
+
+/* When dealing with tuples, we allow recursion if the expression is
+a tuple of expressions that allow recursion. */
+
+fn allow_tuple_recursion(expr: &Expr) -> bool {
+    if let Expr::Tuple(elements) = expr {
+        elements.iter().all(allow_recursion)
+    } else {
+        false
     }
+}
+
+fn disallow_recursion(body_var_names_and_types: &[(LocalName, VariableType)]) -> Vec<(LocalName, VariableType)>
+{
+    body_var_names_and_types
+        .iter()
+        .map(|(var_name, _)| ( var_name.clone(), VariableType::IllegalRecursion ) )
+        .collect::<Vec<_>>()
+}
+
+fn create_def_tuple(element_names_and_types: &[(Option<LocalName>, TypeInstance)]) -> TypeInstance
+{
+    let tuple_elements =
+    element_names_and_types
+        .iter()
+        .map(|(_, type_instance)| type_instance.clone())
+        .collect::<Vec<_>>();
+    TypeInstance::tuple(tuple_elements)
 }

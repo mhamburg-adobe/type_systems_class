@@ -48,6 +48,7 @@ pub enum Expr {
     Apply(Box<ApplyExpr>),
     Lambda(Box<LambdaExpr>),
     LetVar(Box<LetVarExpr>),
+    LetTuple(Box<LetTupleExpr>),
     IfThenElse(Box<IfThenElseExpr>),
     Unit,
     Tuple(Box<[Expr]>),
@@ -68,6 +69,14 @@ pub struct LambdaExpr {
 #[derive(Debug, Clone)]
 pub struct LetVarExpr {
     pub var_name: LocalName,
+    pub opt_type_decl: Option<GlobalTypeDecl>,
+    pub def_expr: Expr,
+    pub body_expr: Expr,
+}
+
+#[derive(Debug, Clone)]
+pub struct LetTupleExpr {
+    pub element_names: Box<[Option<LocalName>]>,
     pub opt_type_decl: Option<GlobalTypeDecl>,
     pub def_expr: Expr,
     pub body_expr: Expr,

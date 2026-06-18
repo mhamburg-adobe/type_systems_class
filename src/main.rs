@@ -54,16 +54,6 @@ enum Error {
     Checker(checker::Error),
 }
 
-impl std::fmt::Debug for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
-        match self {
-            Error::AttemptToRedefine(var_name) => write!(f, "Attempt to redefine: {:?}", var_name),
-            Error::Import(import_error) => write!(f, "Import Error: {:#?}", import_error),
-            Error::Checker(checker_error) => write!(f, "Checker Error: {:#?}", checker_error),
-        }
-    }
-}
-
 const TEST_TEXT: &str = include_str!("test_text.txt");
 fn main() {
     let mut tokens = Vec::new();
@@ -137,6 +127,11 @@ impl std::fmt::Display for Error {
                 "Insufficient polymorphsm. The rigid type (skolem) {}:{} escaped its context.",
                 type_var_name, skolem_index
             ),
+            Error::Checker(checker::Error::NotATupleDeclaration(type_decl)) => write!(
+                f,
+                "{} does not declare a tuple.",
+                type_decl
+            ),
             Error::Checker(checker::Error::TupleSizeMismatch(size_a, size_b)) => write!(
                 f,
                 "Could not unify tuples of sizes {} and {}.",
@@ -180,14 +175,14 @@ impl std::fmt::Display for Error {
             Error::Import(import::Error::UndefinedVariable(var_name)) => {
                 write!(f, "No definition was found for {}", var_name)
             }
-            Error::Import(import::Error::RepeatedVariableInPattern(var_name)) => write!(
+            Error::Import(import::Error::RepeatedVariableInTuple(var_name)) => write!(
                 f,
-                "The variable {} appears twice within the pattern",
+                "The variable {} appears multiple times within the tuple",
                 var_name
             ),
-            Error::Import(import::Error::PatternsAreNotSupportedInLet(_)) => write!(
+            Error::Import(import::Error::LetUnitIsNonSensical) => write!(
                 f,
-                "(Not Yet Implemented) Patterns are not supported in let statements"
+                "let () is non-sensical because it defines no variables"
             ),
             Error::Checker(checker::Error::InternalErrorUnresolvedAlreadyResolved) => write!(
                 f,

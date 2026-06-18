@@ -31,26 +31,9 @@ such usage does not represent an illegal recursion.  */
 
 pub enum Error {
     UndefinedVariable(S::ValueName),
-    RepeatedVariableInPattern(S::ValueName),
+    RepeatedVariableInTuple(S::ValueName),
+    LetUnitIsNonSensical,
     LambdasMustHaveParameters,
-    PatternsAreNotSupportedInLet(S::Pattern),
-}
-
-impl std::fmt::Debug for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
-        match self {
-            Error::UndefinedVariable(var_name) => {
-                write!(f, "Illegal undefined variable: {:#?}", var_name)
-            }
-            Error::RepeatedVariableInPattern(var_name) => {
-                write!(f, "Illegal repeated variable in pattern: {:#?}", var_name)
-            }
-            Error::LambdasMustHaveParameters => write!(f, "Lambda must have parameters"),
-            Error::PatternsAreNotSupportedInLet(pattern) => {
-                write!(f, "Patterns are not yet supported in let: {:#?}", pattern)
-            }
-        }
-    }
 }
 
 /* We need to look up values in the global environment containing previously defined

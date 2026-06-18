@@ -11,6 +11,7 @@ extending with other errors. This supports nested use of the type logic context.
 pub enum Error<E> {
     CyclicResolution,
     SkolemEscape(usize, TypeVarName),
+    NotATupleDeclaration(TypeDecl),
     TupleSizeMismatch(usize, usize),
     TypeNameMismatch(TypeName, TypeName),
     SkolemMismatch(usize, TypeVarName, usize, TypeVarName),
@@ -65,6 +66,15 @@ impl TypeInstance {
 pub enum MetaVar {
     Inference(InferenceId),
     Skolem(SkolemId),
+}
+
+impl std::fmt::Display for MetaVar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+            Self::Inference(inference_id) => write!(f, "?{}", inference_id.id),
+            Self::Skolem(skolem_id) => write!(f, "sk_{}", skolem_id.id),
+        }
+    }
 }
 
 impl std::fmt::Debug for MetaVar {
@@ -153,10 +163,44 @@ impl TypeDecl {
     }
 }
 
+impl std::fmt::Display for TypeDecl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        write!(f, "{}", self.type_expr)
+    }
+}
+
+impl std::fmt::Debug for TypeDecl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        write!(f, "{:#?}", self.type_expr)
+    }
+}
+
 #[derive(Clone)]
 pub enum DeclExtension {
     TypeVar(TypeVarName),
     MetaVar(MetaVar),
+}
+
+impl std::fmt::Display for DeclExtension {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+            DeclExtension::TypeVar(type_var_name) =>
+                write!(f, "{}", type_var_name ),
+            DeclExtension::MetaVar(mv) =>
+                write!(f, "{}", mv )
+        }
+    }
+}
+
+impl std::fmt::Debug for DeclExtension {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+            DeclExtension::TypeVar(type_var_name) =>
+                write!(f, "{:#?}", type_var_name ),
+            DeclExtension::MetaVar(mv) =>
+                write!(f, "{:#?}", mv )
+        }
+    }
 }
 
 /* To support lexical type scoping, we employ a stack of active type vars.
@@ -722,6 +766,20 @@ impl Context {
             &new_tuple_type_instance,
         )?;
         inner(self, elements_rc)
+    }
+
+    pub fn split_type_decl_tuple<E>(&mut self, count: usize, type_decl: TypeDecl) -> Result<Vec<TypeDecl>, Error<E>> {
+        if let TypeExpr::Tuple(elements) = type_decl.type_expr {
+            if elements.len() == count {
+                let element_type_decls =
+                    elements.iter().map(|type_decl_expr| TypeDecl::new(type_decl_expr.clone())).collect::<Vec<_>>();
+                Ok(element_type_decls)
+            } else {
+                Err(Error::TupleSizeMismatch(count, elements.len()))
+            }
+        } else {
+            Err(Error::NotATupleDeclaration(type_decl))
+        }
     }
 }
 

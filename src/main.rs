@@ -9,9 +9,9 @@ mod type_expr;
 mod type_logic;
 
 use crate::global_type_decl::GlobalTypeDecl;
+use names::ValueName;
 use std::collections::HashMap;
 use std::rc::Rc;
-use names::ValueName;
 
 /* We maintain the definition environment as a dictionary that we can
 grow as we process value definitions.   */

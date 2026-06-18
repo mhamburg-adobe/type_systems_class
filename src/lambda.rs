@@ -1,11 +1,10 @@
 /* Lambda calculus (curried) expressions. This also covers internalized type expressions. */
 
 use crate::global_type_decl::GlobalTypeDecl;
-use crate::names::{ TypeName, ValueName };
+use crate::names::{TypeName, ValueName};
 use std::rc::Rc;
 
 /* For types and type variables, we just use the types defined in syntax. */
-
 
 #[derive(Debug, Clone)]
 pub enum Expr {

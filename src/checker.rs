@@ -2,7 +2,7 @@
 
 use crate::global_type_decl::GlobalTypeDecl;
 use crate::lambda;
-use crate::names::{ValueName, TypeName};
+use crate::names::{TypeName, ValueName};
 use crate::type_logic;
 use lambda::Expr;
 use std::rc::Rc;
@@ -45,7 +45,12 @@ pub fn check_value_definition(
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
             let var_type = VariableType::Declaration(local_type_decl.clone());
-            ctx.with_var_check_expr_type_decl(value_name.clone(), var_type, local_type_decl, def_expr)?;
+            ctx.with_var_check_expr_type_decl(
+                value_name.clone(),
+                var_type,
+                local_type_decl,
+                def_expr,
+            )?;
             Ok(global_type_decl.clone())
         }
         (Some(global_type_decl), false) => {
@@ -60,8 +65,11 @@ pub fn check_value_definition(
             Ok(global_type_decl.clone())
         }
         (None, false) => {
-            let inferred_type =
-                ctx.with_var_infer_expr_type(value_name.clone(), VariableType::IllegalRecursion, def_expr)?;
+            let inferred_type = ctx.with_var_infer_expr_type(
+                value_name.clone(),
+                VariableType::IllegalRecursion,
+                def_expr,
+            )?;
             Ok(ctx.generalize_type_instance(inferred_type))
         }
         (None, true) => {

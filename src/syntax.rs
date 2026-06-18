@@ -1,4 +1,4 @@
-use crate::names::{ Name, ValueName, TypeName, TypeVarName };
+use crate::names::{Name, TypeName, TypeVarName, ValueName};
 
 /* FIXME? The let syntax probably has nesting problems unless we recognize
 expressions without lets as terminal to blocks.

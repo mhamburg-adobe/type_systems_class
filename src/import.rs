@@ -2,8 +2,8 @@
 
 use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::lambda as L;
+use crate::names::{TypeName, ValueName};
 use crate::syntax as S;
-use crate::names::{ValueName,TypeName};
 use std::rc::Rc;
 
 /* The primary function provided by this module converts "external" syntax
@@ -94,10 +94,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             Ok(L::Expr::Local(value_name.clone()))
         } else {
             match self.env.lookup_global_value(value_name) {
-                Some(type_decl) => Ok(L::Expr::Global(
-                    value_name.clone(),
-                    type_decl,
-                )),
+                Some(type_decl) => Ok(L::Expr::Global(value_name.clone(), type_decl)),
                 None => Err(Error::UndefinedVariable(value_name.clone())),
             }
         }
@@ -215,17 +212,14 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             })?;
 
         Ok(L::Expr::let_tuple(
-        &element_value_names,
+            &element_value_names,
             opt_global_type_decl,
             def_expr,
             body_expr,
         ))
     }
 
-    fn import_tuple_pat_element(
-        &self,
-        pattern: &S::Pattern,
-    ) -> Result<Option<ValueName>, Error> {
+    fn import_tuple_pat_element(&self, pattern: &S::Pattern) -> Result<Option<ValueName>, Error> {
         match pattern {
             S::Pattern::Blank(..) => Ok(None),
             S::Pattern::Var(var_name) => Ok(Some(var_name.clone())),
@@ -260,10 +254,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                     ctx.import_lambda(remaining_params, body_expr)
                 }
             })?;
-            Ok(L::Expr::lambda(
-                var_name.clone(),
-                inner_expr,
-            ))
+            Ok(L::Expr::lambda(var_name.clone(), inner_expr))
         }
     }
 

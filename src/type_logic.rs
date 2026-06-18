@@ -184,10 +184,8 @@ pub enum DeclExtension {
 impl std::fmt::Display for DeclExtension {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
-            DeclExtension::TypeVar(type_var_name) =>
-                write!(f, "{}", type_var_name ),
-            DeclExtension::MetaVar(mv) =>
-                write!(f, "{}", mv )
+            DeclExtension::TypeVar(type_var_name) => write!(f, "{}", type_var_name),
+            DeclExtension::MetaVar(mv) => write!(f, "{}", mv),
         }
     }
 }
@@ -195,10 +193,8 @@ impl std::fmt::Display for DeclExtension {
 impl std::fmt::Debug for DeclExtension {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
-            DeclExtension::TypeVar(type_var_name) =>
-                write!(f, "{:#?}", type_var_name ),
-            DeclExtension::MetaVar(mv) =>
-                write!(f, "{:#?}", mv )
+            DeclExtension::TypeVar(type_var_name) => write!(f, "{:#?}", type_var_name),
+            DeclExtension::MetaVar(mv) => write!(f, "{:#?}", mv),
         }
     }
 }
@@ -768,11 +764,17 @@ impl Context {
         inner(self, elements_rc)
     }
 
-    pub fn split_type_decl_tuple<E>(&mut self, count: usize, type_decl: TypeDecl) -> Result<Vec<TypeDecl>, Error<E>> {
+    pub fn split_type_decl_tuple<E>(
+        &mut self,
+        count: usize,
+        type_decl: TypeDecl,
+    ) -> Result<Vec<TypeDecl>, Error<E>> {
         if let TypeExpr::Tuple(elements) = type_decl.type_expr {
             if elements.len() == count {
-                let element_type_decls =
-                    elements.iter().map(|type_decl_expr| TypeDecl::new(type_decl_expr.clone())).collect::<Vec<_>>();
+                let element_type_decls = elements
+                    .iter()
+                    .map(|type_decl_expr| TypeDecl::new(type_decl_expr.clone()))
+                    .collect::<Vec<_>>();
                 Ok(element_type_decls)
             } else {
                 Err(Error::TupleSizeMismatch(count, elements.len()))

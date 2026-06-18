@@ -127,11 +127,9 @@ impl std::fmt::Display for Error {
                 "Insufficient polymorphsm. The rigid type (skolem) {}:{} escaped its context.",
                 type_var_name, skolem_index
             ),
-            Error::Checker(checker::Error::NotATupleDeclaration(type_decl)) => write!(
-                f,
-                "{} does not declare a tuple.",
-                type_decl
-            ),
+            Error::Checker(checker::Error::NotATupleDeclaration(type_decl)) => {
+                write!(f, "{} does not declare a tuple.", type_decl)
+            }
             Error::Checker(checker::Error::TupleSizeMismatch(size_a, size_b)) => write!(
                 f,
                 "Could not unify tuples of sizes {} and {}.",
@@ -180,10 +178,9 @@ impl std::fmt::Display for Error {
                 "The variable {} appears multiple times within the tuple",
                 var_name
             ),
-            Error::Import(import::Error::LetUnitIsNonSensical) => write!(
-                f,
-                "let () is non-sensical because it defines no variables"
-            ),
+            Error::Import(import::Error::LetUnitIsNonSensical) => {
+                write!(f, "let () is non-sensical because it defines no variables")
+            }
             Error::Checker(checker::Error::InternalErrorUnresolvedAlreadyResolved) => write!(
                 f,
                 "Internal Error: We failed to prevent multiple resolutions of a type inference variable"

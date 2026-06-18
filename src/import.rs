@@ -65,7 +65,9 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             SE::Parens(sub_expr) => self.import_expr(sub_expr),
             SE::Var(var_name) => self.import_var(var_name),
             SE::Const(type_name) => self.import_const(type_name),
-            SE::Apply(apply_expr) => self.import_apply(&apply_expr.func_expr, &apply_expr.arg_exprs),
+            SE::Apply(apply_expr) => {
+                self.import_apply(&apply_expr.func_expr, &apply_expr.arg_exprs)
+            }
             SE::Let(let_expr) => self.import_let(
                 &let_expr.var_name,
                 &let_expr.opt_type_expr,
@@ -125,9 +127,11 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             .as_ref()
             .map(|td| self.import_global_type_decl(td))
             .transpose()?;
-        let def_expr =
-            self.with_active_local_value_name(var_name, |inner_ctx2| inner_ctx2.import_expr(def_expr))?;
-        let body_expr = self.with_active_local_value_name(var_name, |ctx| ctx.import_expr(body_expr))?;
+        let def_expr = self.with_active_local_value_name(var_name, |inner_ctx2| {
+            inner_ctx2.import_expr(def_expr)
+        })?;
+        let body_expr =
+            self.with_active_local_value_name(var_name, |ctx| ctx.import_expr(body_expr))?;
         Ok(L::Expr::let_var(
             L::LocalName::from_value_name(var_name),
             opt_global_type_decl,

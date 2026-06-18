@@ -1,7 +1,8 @@
 /* Convert external syntax to internal forms. */
 
 use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
-use crate::lambda as L;
+use crate::expr;
+use expr::Expr;
 use crate::names::{TypeName, ValueName};
 use crate::syntax as S;
 use std::rc::Rc;
@@ -13,7 +14,7 @@ pub fn import_global_expr<E: EnvLookup>(
     env: &E,
     value_name: &ValueName,
     expr: &S::Expr,
-) -> Result<L::Expr, Error> {
+) -> Result<Expr, Error> {
     Context::new(env)
         .with_active_local_value_name(value_name, |inner_ctx| inner_ctx.import_expr(expr))
 }
@@ -63,7 +64,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
     /* The core recursive loop for converting external expression syntax to curried
     Lambda calculus form.  */
 
-    fn import_expr(&mut self, expr: &S::Expr) -> Result<L::Expr, Error> {
+    fn import_expr(&mut self, expr: &S::Expr) -> Result<Expr, Error> {
         use S::Expr as SE;
         match expr {
             SE::Parens(sub_expr) => self.import_expr(sub_expr),
@@ -83,36 +84,36 @@ impl<'e, E: EnvLookup> Context<'e, E> {
             }
             SE::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
             SE::Do(sub_expr) => self.import_expr(sub_expr),
-            SE::Unit => Ok(L::Expr::Unit),
+            SE::Unit => Ok(Expr::Unit),
             SE::Tuple(elements) => self.import_tuple(elements),
         }
     }
 
-    fn import_var(&mut self, value_name: &ValueName) -> Result<L::Expr, Error> {
+    fn import_var(&mut self, value_name: &ValueName) -> Result<Expr, Error> {
         // When we import a value name, we check whether it is a local, global, or undefined.
         if self.active_local_value_names.contains(value_name) {
-            Ok(L::Expr::Local(value_name.clone()))
+            Ok(Expr::Local(value_name.clone()))
         } else {
             match self.env.lookup_global_value(value_name) {
-                Some(type_decl) => Ok(L::Expr::Global(value_name.clone(), type_decl)),
+                Some(type_decl) => Ok(Expr::Global(value_name.clone(), type_decl)),
                 None => Err(Error::UndefinedVariable(value_name.clone())),
             }
         }
     }
 
-    fn import_const(&mut self, type_name: &TypeName) -> Result<L::Expr, Error> {
-        Ok(L::Expr::const_expr(type_name.clone()))
+    fn import_const(&mut self, type_name: &TypeName) -> Result<Expr, Error> {
+        Ok(Expr::const_expr(type_name.clone()))
     }
 
     fn import_apply(
         &mut self,
         func_expr: &S::Expr,
         arg_exprs: &[S::Expr],
-    ) -> Result<L::Expr, Error> {
+    ) -> Result<Expr, Error> {
         let mut final_expr = self.import_expr(func_expr)?;
         for arg_expr in arg_exprs.iter() {
             let imported_arg_expr = self.import_expr(arg_expr)?;
-            final_expr = L::Expr::apply(final_expr, imported_arg_expr);
+            final_expr = Expr::apply(final_expr, imported_arg_expr);
         }
         Ok(final_expr)
     }
@@ -123,7 +124,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         opt_type_expr: &Option<S::TypeExpr>,
         def_expr: &S::Expr,
         body_expr: &S::Expr,
-    ) -> Result<L::Expr, Error> {
+    ) -> Result<Expr, Error> {
         match pattern {
             S::Pattern::Blank(_) => Err(Error::LetThatDoesNotDefineVariablesIsNotUseful),
             S::Pattern::Unit => Err(Error::LetUnitIsNonSensical),
@@ -145,7 +146,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         opt_type_expr: &Option<S::TypeExpr>,
         def_expr: &S::Expr,
         body_expr: &S::Expr,
-    ) -> Result<L::Expr, Error> {
+    ) -> Result<Expr, Error> {
         let opt_global_type_decl = opt_type_expr
             .as_ref()
             .map(|td| self.import_global_type_decl(td))
@@ -155,7 +156,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         })?;
         let body_expr =
             self.with_active_local_value_name(&var_name, |ctx| ctx.import_expr(body_expr))?;
-        Ok(L::Expr::let_var(
+        Ok(Expr::let_var(
             var_name,
             opt_global_type_decl,
             def_expr,
@@ -169,7 +170,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         opt_type_expr: &Option<S::TypeExpr>,
         s_def_expr: &S::Expr,
         s_body_expr: &S::Expr,
-    ) -> Result<L::Expr, Error> {
+    ) -> Result<Expr, Error> {
         let element_value_names: Vec<Option<ValueName>> = subpats
             .iter()
             .map(|element| self.import_tuple_pat_element(element))
@@ -181,9 +182,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 
         let filtered_element_value_names = element_value_names
             .iter()
-            .flatten()
-            .map(|value_name_ref| value_name_ref.clone())
-            .collect::<Vec<_>>();
+            .flatten().cloned().collect::<Vec<_>>();
 
         if filtered_element_value_names.is_empty() {
             return Err(Error::LetThatDoesNotDefineVariablesIsNotUseful);
@@ -211,7 +210,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                 ctx.import_expr(s_body_expr)
             })?;
 
-        Ok(L::Expr::let_tuple(
+        Ok(Expr::let_tuple(
             &element_value_names,
             opt_global_type_decl,
             def_expr,
@@ -229,19 +228,19 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         }
     }
 
-    fn import_tuple(&mut self, elements: &[S::Expr]) -> Result<L::Expr, Error> {
+    fn import_tuple(&mut self, elements: &[S::Expr]) -> Result<Expr, Error> {
         let imported_elements = elements
             .iter()
             .map(|e| self.import_expr(e))
-            .collect::<Result<Vec<L::Expr>, Error>>()?;
-        Ok(L::Expr::tuple(&imported_elements))
+            .collect::<Result<Vec<Expr>, Error>>()?;
+        Ok(Expr::tuple(&imported_elements))
     }
 
     fn import_lambda(
         &mut self,
         param_names: &[ValueName],
         body_expr: &S::Expr,
-    ) -> Result<L::Expr, Error> {
+    ) -> Result<Expr, Error> {
         if param_names.is_empty() {
             Err(Error::LambdasMustHaveParameters)
         } else {
@@ -254,7 +253,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                     ctx.import_lambda(remaining_params, body_expr)
                 }
             })?;
-            Ok(L::Expr::lambda(var_name.clone(), inner_expr))
+            Ok(Expr::lambda(var_name.clone(), inner_expr))
         }
     }
 
@@ -262,12 +261,12 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         &mut self,
         branches: &[S::IfBranch],
         else_expr: &S::Expr,
-    ) -> Result<L::Expr, Error> {
+    ) -> Result<Expr, Error> {
         let mut final_expr = self.import_expr(else_expr)?;
         for branch in branches.iter().rev() {
             let cond_expr = self.import_expr(&branch.cond_expr)?;
             let consequent_expr = self.import_expr(&branch.consequent_expr)?;
-            final_expr = L::Expr::if_then_else(cond_expr, consequent_expr, final_expr)
+            final_expr = Expr::if_then_else(cond_expr, consequent_expr, final_expr)
         }
         Ok(final_expr)
     }

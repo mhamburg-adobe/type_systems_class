@@ -1,10 +1,10 @@
 /* Type Checker */
 
 use crate::global_type_decl::GlobalTypeDecl;
-use crate::lambda;
+use crate::expr;
 use crate::names::{TypeName, ValueName};
 use crate::type_logic;
-use lambda::Expr;
+use expr::Expr;
 use std::rc::Rc;
 
 /* We set up our error type based on an extension of the type logic. This way we can call into scoped logic
@@ -236,7 +236,7 @@ impl Context {
     }
 
     fn check_expr(&mut self, check_type: CheckType, expr: &Expr) -> Result<(), Error> {
-        use crate::lambda::Expr as E;
+        use Expr as E;
         match expr {
             E::Local(local_name) => {
                 let instantiated = self.instantiate_local(local_name)?;

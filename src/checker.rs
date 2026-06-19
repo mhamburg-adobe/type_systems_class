@@ -60,7 +60,10 @@ pub fn check_value_definition(
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
             ctx.with_pattern_element_vars_check_expr_type_decl(
-                &[(PatternElement::Var(value_name.clone()),VariableType::IllegalRecursion)],
+                &[(
+                    PatternElement::Var(value_name.clone()),
+                    VariableType::IllegalRecursion,
+                )],
                 local_type_decl,
                 def_expr,
             )?;
@@ -68,7 +71,10 @@ pub fn check_value_definition(
         }
         (None, false) => {
             let inferred_type = ctx.with_pattern_element_vars_infer_expr_type(
-                &[(PatternElement::Var(value_name.clone()),VariableType::IllegalRecursion)],
+                &[(
+                    PatternElement::Var(value_name.clone()),
+                    VariableType::IllegalRecursion,
+                )],
                 def_expr,
             )?;
             Ok(ctx.generalize_type_instance(inferred_type))
@@ -76,8 +82,10 @@ pub fn check_value_definition(
         (None, true) => {
             let var_type_instance = ctx.create_inference_variable_type_instance();
             ctx.with_pattern_element_vars_check_expr_type(
-                &[(PatternElement::Var(value_name.clone()),
-                VariableType::Instance(var_type_instance.clone()))],
+                &[(
+                    PatternElement::Var(value_name.clone()),
+                    VariableType::Instance(var_type_instance.clone()),
+                )],
                 var_type_instance.clone(),
                 def_expr,
             )?;
@@ -339,8 +347,10 @@ impl Context {
                 // We create the param and result types and then use inference to fill them in.
                 let param_type_instance = self.create_inference_variable_type_instance();
                 let result_type_instance = self.with_pattern_element_vars_infer_expr_type(
-                    &[(PatternElement::Var(param_name.clone()),
-                    VariableType::Instance(param_type_instance.clone()))],
+                    &[(
+                        PatternElement::Var(param_name.clone()),
+                        VariableType::Instance(param_type_instance.clone()),
+                    )],
                     body_expr,
                 )?;
                 let func_type_instance =
@@ -353,8 +363,10 @@ impl Context {
                     want_type_instance,
                     |inner_ctx, param_type_instance, result_type_instance| {
                         inner_ctx.with_pattern_element_vars_check_expr_type(
-                            &[(PatternElement::Var(param_name.clone()),
-                            VariableType::Instance(param_type_instance))],
+                            &[(
+                                PatternElement::Var(param_name.clone()),
+                                VariableType::Instance(param_type_instance),
+                            )],
                             result_type_instance,
                             body_expr,
                         )
@@ -384,7 +396,7 @@ impl Context {
                 };
                 // Check body before definition because we have a global type.
                 self.with_pattern_element_vars_check_expr(
-                    &[(pattern_element.clone(),body_var_type)],
+                    &[(pattern_element.clone(), body_var_type)],
                     check_type,
                     body_expr,
                 )?;
@@ -406,7 +418,7 @@ impl Context {
                     var_type
                 } else {
                     let inferred_type = self.with_pattern_element_vars_infer_expr_type(
-                        &[(pattern_element.clone(),VariableType::IllegalRecursion)],
+                        &[(pattern_element.clone(), VariableType::IllegalRecursion)],
                         def_expr,
                     )?;
                     VariableType::Instance(inferred_type)
@@ -634,14 +646,14 @@ fn pattern_element_to_opt_var_name(pattern_element: &PatternElement) -> Option<V
 fn check_pattern_for_duplicate_names(pattern: &Pattern) -> Result<(), Error> {
     let mut existing_names = Vec::with_capacity(8);
     pattern.iter_vars().try_for_each(|var_name| {
-            if existing_names.contains(var_name) {
-                Err(Error::Ext(ErrorExt::RepeatedVariableNameInTuple(
-                    var_name.clone(),
-                )))
-            } else {
-                existing_names.push(var_name.clone());
-                Ok(())
-            }
+        if existing_names.contains(var_name) {
+            Err(Error::Ext(ErrorExt::RepeatedVariableNameInTuple(
+                var_name.clone(),
+            )))
+        } else {
+            existing_names.push(var_name.clone());
+            Ok(())
+        }
     })
 }
 

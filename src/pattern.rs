@@ -54,8 +54,8 @@ impl<'a> core::iter::Iterator for VarIter<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         while let Some(top_element) = self.stack.pop() {
             match top_element {
-                PatternElement::Var(var_name) => { return Some(var_name) }
-                PatternElement::Blank(_) => ()
+                PatternElement::Var(var_name) => return Some(var_name),
+                PatternElement::Blank(_) => (),
             }
         }
         None
@@ -65,9 +65,13 @@ impl<'a> core::iter::Iterator for VarIter<'a> {
 impl Pattern {
     pub fn iter_vars(&self) -> VarIter<'_> {
         match self {
-            Pattern::Unit => VarIter{ stack: vec![] },
-            Pattern::Simple(pattern_element) => VarIter{ stack: vec![pattern_element] },
-            Pattern::Tuple(pattern_elements) => VarIter{ stack: pattern_elements.iter().collect() }
+            Pattern::Unit => VarIter { stack: vec![] },
+            Pattern::Simple(pattern_element) => VarIter {
+                stack: vec![pattern_element],
+            },
+            Pattern::Tuple(pattern_elements) => VarIter {
+                stack: pattern_elements.iter().collect(),
+            },
         }
     }
 }

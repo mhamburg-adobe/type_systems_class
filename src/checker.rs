@@ -715,31 +715,7 @@ fn pattern_element_to_opt_var_name(pattern_element: &PatternElement) -> Option<V
 
 fn check_pattern_for_duplicate_names(pattern: &Pattern) -> Result<(), Error> {
     let mut existing_names = Vec::with_capacity(8);
-    do_check_pattern_for_duplicate_names(&mut existing_names, pattern)
-}
-
-fn do_check_pattern_for_duplicate_names(
-    existing_names: &mut Vec<ValueName>,
-    pattern: &Pattern,
-) -> Result<(), Error> {
-    match pattern {
-        Pattern::Unit => Ok(()),
-        Pattern::Simple(pattern_element) => {
-            do_check_pattern_element_for_duplicate_names(existing_names, pattern_element)
-        }
-        Pattern::Tuple(pattern_elements) => pattern_elements.iter().try_for_each(|element| {
-            do_check_pattern_element_for_duplicate_names(existing_names, element)
-        }),
-    }
-}
-
-fn do_check_pattern_element_for_duplicate_names(
-    existing_names: &mut Vec<ValueName>,
-    pattern_element: &PatternElement,
-) -> Result<(), Error> {
-    match pattern_element {
-        PatternElement::Blank(_) => Ok(()),
-        PatternElement::Var(var_name) => {
+    pattern.iter_vars().try_for_each(|var_name| {
             if existing_names.contains(var_name) {
                 Err(Error::Ext(ErrorExt::RepeatedVariableNameInTuple(
                     var_name.clone(),
@@ -748,8 +724,7 @@ fn do_check_pattern_element_for_duplicate_names(
                 existing_names.push(var_name.clone());
                 Ok(())
             }
-        }
-    }
+    })
 }
 
 /* Type Logic Context bridge code */

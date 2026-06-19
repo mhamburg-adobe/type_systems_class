@@ -1,10 +1,10 @@
 /* Convert external syntax to internal forms. */
 
-use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::expr;
-use expr::Expr;
+use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::names::{TypeName, ValueName};
 use crate::syntax as S;
+use expr::Expr;
 use std::rc::Rc;
 
 /* The primary function provided by this module converts "external" syntax
@@ -105,11 +105,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         Ok(Expr::const_expr(type_name.clone()))
     }
 
-    fn import_apply(
-        &mut self,
-        func_expr: &S::Expr,
-        arg_exprs: &[S::Expr],
-    ) -> Result<Expr, Error> {
+    fn import_apply(&mut self, func_expr: &S::Expr, arg_exprs: &[S::Expr]) -> Result<Expr, Error> {
         let mut final_expr = self.import_expr(func_expr)?;
         for arg_expr in arg_exprs.iter() {
             let imported_arg_expr = self.import_expr(arg_expr)?;
@@ -182,7 +178,9 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 
         let filtered_element_value_names = element_value_names
             .iter()
-            .flatten().cloned().collect::<Vec<_>>();
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>();
 
         if filtered_element_value_names.is_empty() {
             return Err(Error::LetThatDoesNotDefineVariablesIsNotUseful);
@@ -257,11 +255,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         }
     }
 
-    fn import_if(
-        &mut self,
-        branches: &[S::IfBranch],
-        else_expr: &S::Expr,
-    ) -> Result<Expr, Error> {
+    fn import_if(&mut self, branches: &[S::IfBranch], else_expr: &S::Expr) -> Result<Expr, Error> {
         let mut final_expr = self.import_expr(else_expr)?;
         for branch in branches.iter().rev() {
             let cond_expr = self.import_expr(&branch.cond_expr)?;

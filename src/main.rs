@@ -1,7 +1,7 @@
 mod checker;
+mod expr;
 mod global_type_decl;
 mod import;
-mod expr;
 mod names;
 mod syntax;
 mod tokenizer;

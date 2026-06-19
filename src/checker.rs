@@ -1,7 +1,7 @@
 /* Type Checker */
 
-use crate::global_type_decl::GlobalTypeDecl;
 use crate::expr;
+use crate::global_type_decl::GlobalTypeDecl;
 use crate::names::{TypeName, ValueName};
 use crate::type_logic;
 use expr::Expr;
@@ -264,7 +264,8 @@ impl Context {
             }
             E::Apply(apply_expr) => check_type.eval_with_type_instance(|result_type_instance| {
                 let param_type_instance = self.create_inference_variable_type_instance();
-                let fn_type_instance = self.create_func_type_instance(param_type_instance.clone(), result_type_instance );
+                let fn_type_instance = self
+                    .create_func_type_instance(param_type_instance.clone(), result_type_instance);
                 self.check_expr_type(fn_type_instance, &apply_expr.fn_expr)?;
                 self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
             }),
@@ -295,10 +296,9 @@ impl Context {
                     .iter()
                     .map(|element_expr| self.infer_expr_type(element_expr))
                     .collect::<Result<Vec<TypeInstance>, Error>>()?;
-                let tuple_type_instance = self.create_tuple_type_instance(inferred_element_type_instances);
-                self.resolve_inference_variable(
-                    unresolved_inference,
-                    tuple_type_instance)
+                let tuple_type_instance =
+                    self.create_tuple_type_instance(inferred_element_type_instances);
+                self.resolve_inference_variable(unresolved_inference, tuple_type_instance)
             }
             CheckType::Check(want_type_instance) => {
                 self.with_split_want_tuple(
@@ -336,10 +336,9 @@ impl Context {
                     VariableType::Instance(param_type_instance.clone()),
                     body_expr,
                 )?;
-                let func_type_instance = self.create_func_type_instance(param_type_instance, result_type_instance);
-                self.resolve_inference_variable(
-                    unresolved_inference,
-                    func_type_instance)
+                let func_type_instance =
+                    self.create_func_type_instance(param_type_instance, result_type_instance);
+                self.resolve_inference_variable(unresolved_inference, func_type_instance)
             }
             CheckType::Check(want_type_instance) => {
                 // We split the want type as a function and then check its logic.
@@ -576,7 +575,10 @@ impl Context {
         }
     }
 
-    fn create_def_tuple(&self, element_names_and_types: &[(Option<ValueName>, TypeInstance)]) -> TypeInstance {
+    fn create_def_tuple(
+        &self,
+        element_names_and_types: &[(Option<ValueName>, TypeInstance)],
+    ) -> TypeInstance {
         let tuple_elements = element_names_and_types
             .iter()
             .map(|(_, type_instance)| type_instance.clone())
@@ -759,12 +761,16 @@ fn disallow_recursion(
 /* Type Logic Context bridge code */
 
 impl Context {
-    fn create_func_type_instance( &self, param_type_instance: TypeInstance, result_type_instance: TypeInstance ) -> TypeInstance  {
-        TypeInstance::func( param_type_instance,result_type_instance )
+    fn create_func_type_instance(
+        &self,
+        param_type_instance: TypeInstance,
+        result_type_instance: TypeInstance,
+    ) -> TypeInstance {
+        TypeInstance::func(param_type_instance, result_type_instance)
     }
 
-    fn create_tuple_type_instance( &self, elements: Vec<TypeInstance> ) -> TypeInstance  {
-        TypeInstance::tuple( elements )
+    fn create_tuple_type_instance(&self, elements: Vec<TypeInstance>) -> TypeInstance {
+        TypeInstance::tuple(elements)
     }
 
     fn with_want_type_instance<F>(

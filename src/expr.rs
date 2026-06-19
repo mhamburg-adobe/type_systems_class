@@ -14,7 +14,7 @@ pub enum Expr {
     Global(ValueName, Rc<GlobalTypeDecl>),
     Apply(Box<ApplyExpr>),
     Lambda(Box<LambdaExpr>),
-    LetPat(Box<LetPatExpr>),
+    LetPat(Box<LetExpr>),
     IfThenElse(Box<IfThenElseExpr>),
     Unit,
     Tuple(Box<[Expr]>),
@@ -33,7 +33,7 @@ pub struct LambdaExpr {
 }
 
 #[derive(Debug, Clone)]
-pub struct LetPatExpr {
+pub struct LetExpr {
     pub pattern: Pattern,
     pub opt_type_decl: Option<GlobalTypeDecl>,
     pub def_expr: Expr,
@@ -70,7 +70,7 @@ impl Expr {
         body_expr: Expr,
     ) -> Self {
         Self::LetPat(
-            LetPatExpr {
+            LetExpr {
                 pattern,
                 opt_type_decl,
                 def_expr,

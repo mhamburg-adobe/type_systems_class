@@ -21,7 +21,6 @@ pub type Error = type_logic::Error<ErrorExt>;
 pub enum ErrorExt {
     IllegalRecursion(ValueName),
     LetUnitIsNonSensical,
-    LetThatDoesNotDefineVariablesIsNotUseful,
     RepeatedVariableNameInTuple(ValueName),
     Internal(InternalError),
 }

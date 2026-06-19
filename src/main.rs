@@ -184,11 +184,6 @@ impl std::fmt::Display for Error {
             Error::Checker(checker::Error::Ext(checker::ErrorExt::LetUnitIsNonSensical)) => {
                 write!(f, "let () is non-sensical because it defines no variables")
             }
-            Error::Checker(checker::Error::Ext(
-                checker::ErrorExt::LetThatDoesNotDefineVariablesIsNotUseful,
-            )) => {
-                write!(f, "let that does not define variables is not useful")
-            }
             Error::Import(import::Error::NestedTuplesNotAllowedInLetTuple) => {
                 write!(f, "Nested tuples are not allowed in let statements")
             }

@@ -1,10 +1,10 @@
 /* Convert external syntax to internal forms. */
 
-use crate::expr;
+use crate::expr::{Expr};
+use crate::pattern::{Pattern,PatternElement};
 use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::names::{TypeName, ValueName};
 use crate::syntax as S;
-use expr::{Expr, Pattern, PatternElement};
 use std::rc::Rc;
 
 /* The primary function provided by this module converts "external" syntax

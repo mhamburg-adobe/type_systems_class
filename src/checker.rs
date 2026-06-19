@@ -4,7 +4,9 @@ use crate::expr;
 use crate::global_type_decl::GlobalTypeDecl;
 use crate::names::{TypeName, ValueName};
 use crate::type_logic;
-use expr::{Expr, Pattern, PatternElement};
+use expr::{Expr};
+use crate::pattern;
+use pattern::{Pattern, PatternElement};
 use std::rc::Rc;
 
 /* We set up our error type based on an extension of the type logic. This way we can call into scoped logic

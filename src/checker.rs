@@ -48,8 +48,8 @@ pub fn check_value_definition(
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
             let var_type = VariableType::Declaration(local_type_decl.clone());
-            ctx.with_var_check_expr_type_decl(
-                value_name.clone(),
+            ctx.with_pattern_element_check_expr_type_decl(
+                &PatternElement::Var(value_name.clone()),
                 var_type,
                 local_type_decl,
                 def_expr,
@@ -59,8 +59,8 @@ pub fn check_value_definition(
         (Some(global_type_decl), false) => {
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
-            ctx.with_var_check_expr_type_decl(
-                value_name.clone(),
+            ctx.with_pattern_element_check_expr_type_decl(
+                &PatternElement::Var(value_name.clone()),
                 VariableType::IllegalRecursion,
                 local_type_decl,
                 def_expr,
@@ -68,8 +68,8 @@ pub fn check_value_definition(
             Ok(global_type_decl.clone())
         }
         (None, false) => {
-            let inferred_type = ctx.with_var_infer_expr_type(
-                value_name.clone(),
+            let inferred_type = ctx.with_pattern_element_infer_expr_type(
+                &PatternElement::Var(value_name.clone()),
                 VariableType::IllegalRecursion,
                 def_expr,
             )?;
@@ -77,8 +77,8 @@ pub fn check_value_definition(
         }
         (None, true) => {
             let var_type_instance = ctx.create_inference_variable_type_instance();
-            ctx.with_var_check_expr_type(
-                value_name.clone(),
+            ctx.with_pattern_element_check_expr_type(
+                &PatternElement::Var(value_name.clone()),
                 VariableType::Instance(var_type_instance.clone()),
                 var_type_instance.clone(),
                 def_expr,
@@ -277,12 +277,9 @@ impl Context {
             }
             E::LetPat(let_pat_expr) => match &let_pat_expr.pattern {
                 Pattern::Unit => Err(Error::Ext(ErrorExt::LetUnitIsNonSensical)),
-                Pattern::Simple(PatternElement::Blank(_)) => Err(Error::Ext(
-                    ErrorExt::LetThatDoesNotDefineVariablesIsNotUseful,
-                )),
-                Pattern::Simple(PatternElement::Var(var_name)) => self.check_let_var(
+                Pattern::Simple(pattern_element) => self.check_let_pattern_element(
                     check_type,
-                    var_name.clone(),
+                    pattern_element,
                     &let_pat_expr.opt_type_decl,
                     &let_pat_expr.def_expr,
                     &let_pat_expr.body_expr,
@@ -340,8 +337,8 @@ impl Context {
             CheckType::Infer(unresolved_inference) => {
                 // We create the param and result types and then use inference to fill them in.
                 let param_type_instance = self.create_inference_variable_type_instance();
-                let result_type_instance = self.with_var_infer_expr_type(
-                    param_name.clone(),
+                let result_type_instance = self.with_pattern_element_infer_expr_type(
+                    &PatternElement::Var(param_name.clone()),
                     VariableType::Instance(param_type_instance.clone()),
                     body_expr,
                 )?;
@@ -354,8 +351,8 @@ impl Context {
                 self.with_split_want_function(
                     want_type_instance,
                     |inner_ctx, param_type_instance, result_type_instance| {
-                        inner_ctx.with_var_check_expr_type(
-                            param_name.clone(),
+                        inner_ctx.with_pattern_element_check_expr_type(
+                            &PatternElement::Var(param_name.clone()),
                             VariableType::Instance(param_type_instance),
                             result_type_instance,
                             body_expr,
@@ -366,127 +363,46 @@ impl Context {
         }
     }
 
-    fn check_let_var(
+    fn check_let_pattern_element(
         &mut self,
         check_type: CheckType,
-        var_name: ValueName,
-        opt_var_global_type_decl: &Option<GlobalTypeDecl>,
+        pattern_element: &PatternElement,
+        opt_global_type_decl: &Option<GlobalTypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
     ) -> Result<(), Error> {
-        let opt_var_type_decl = opt_var_global_type_decl.as_ref().map(|global_type_decl| {
-            self.import_global_type_decl_as_lexical_type_decl(global_type_decl)
-        });
-
-        /* In the cases where we are checking while having a declared type, we could check the body first
-        to make maximal use of the declared type. We choose not to in order to keep consistent data flow.
-        This means that the only decisions are around whether we have a defined var type and whether or
-        not we allow recursion. */
-
-        match (opt_var_type_decl, allow_recursion(def_expr)) {
-            (Some(var_type_decl), false) => {
-                // Type declaration. Non-recursive.
-                // We could choose in the checking case to process the body first in order to push
-                // more information up stream, but we choose to be consistent in order of processing
-                // for definitions.
-                let body_var_type = VariableType::Declaration(var_type_decl.clone());
-                self.with_var_check_expr_type_decl(
-                    var_name.clone(),
-                    VariableType::IllegalRecursion,
-                    var_type_decl,
-                    def_expr,
-                )?;
-                self.with_var_check_expr(var_name, body_var_type, check_type, body_expr)
+        match opt_global_type_decl {
+            Some(global_type_decl) => {
+                let lexical_type_decl = self.import_global_type_decl_as_lexical_type_decl(global_type_decl);
+                let body_var_type = VariableType::Declaration(lexical_type_decl.clone());
+                let def_var_type = if allow_recursion(def_expr) {
+                    body_var_type.clone()
+                } else {
+                    VariableType::IllegalRecursion
+                };
+                // Check body before definition because we have a global type.
+                self.with_pattern_element_check_expr(pattern_element,body_var_type, check_type, body_expr)?;
+                self.with_pattern_element_check_expr_type_decl(pattern_element,def_var_type, lexical_type_decl, def_expr)
             }
-            (Some(var_type_decl), true) => {
-                // Type declaration. Recursive.
-                let var_type = VariableType::Declaration(var_type_decl.clone());
-                self.with_var_check_expr_type_decl(
-                    var_name.clone(),
-                    var_type.clone(),
-                    var_type_decl,
-                    def_expr,
-                )?;
-                self.with_var_check_expr(var_name, var_type, check_type, body_expr)
-            }
-            (None, false) => {
-                // No type declaration. Non-recursive.
-                let inferred_var_type = self.with_var_infer_expr_type(
-                    var_name.clone(),
-                    VariableType::IllegalRecursion,
-                    def_expr,
-                )?;
-                self.with_var_check_expr(
-                    var_name,
-                    VariableType::Instance(inferred_var_type),
-                    check_type,
-                    body_expr,
-                )
-            }
-            (None, true) => {
-                // No type declaration. Recursive.
-                let var_type_instance = self.create_inference_variable_type_instance();
-                let var_type = VariableType::Instance(var_type_instance.clone());
-                self.with_var_check_expr_type(
-                    var_name.clone(),
-                    var_type.clone(),
-                    var_type_instance,
-                    def_expr,
-                )?;
-                self.with_var_check_expr(var_name, var_type, check_type, body_expr)
+            None => {
+                let body_var_type =
+                    if allow_recursion(def_expr) {
+                        let inference_type = self.create_inference_variable_type_instance();
+                        let var_type = VariableType::Instance(inference_type.clone());
+                        self.with_pattern_element_check_expr_type(
+                            pattern_element,
+                            var_type.clone(),
+                            inference_type,
+                            def_expr
+                        )?;
+                        var_type
+                    } else {
+                        let inferred_type = self.with_pattern_element_infer_expr_type(pattern_element, VariableType::IllegalRecursion, def_expr)?;
+                        VariableType::Instance(inferred_type)
+                    };
+                self.with_pattern_element_check_expr(pattern_element, body_var_type, check_type, body_expr )
             }
         }
-    }
-
-    fn split_type_decl_tuple(
-        &mut self,
-        count: usize,
-        type_decl: TypeDecl,
-    ) -> Result<Vec<TypeDecl>, Error> {
-        self.type_logic_context
-            .get_mut()
-            .split_type_decl_tuple(count, type_decl)
-    }
-
-    /* Given a type declaration for a tuple and a vector of element names (including optional names), build
-    a vector of names paired with type declarations encapsulated as variable types. For missing names, we
-    drop them from the vector.. */
-
-    fn build_variable_bindings_tuple_type_decl(
-        &mut self,
-        tuple_type_decl: TypeDecl,
-        element_names: &[Option<ValueName>],
-    ) -> Result<Vec<(ValueName, VariableType)>, Error> {
-        let element_type_decls =
-            self.split_type_decl_tuple(element_names.len(), tuple_type_decl)?;
-        let element_names_and_types = element_type_decls
-            .iter()
-            .zip(element_names)
-            .filter_map(|(type_decl, opt_name)| {
-                opt_name.as_ref().map(|var_name| {
-                    (
-                        var_name.clone(),
-                        VariableType::Declaration(type_decl.clone()),
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        Ok(element_names_and_types)
-    }
-
-    fn create_inference_variables_for_element_names(
-        &mut self,
-        element_names: &[Option<ValueName>],
-    ) -> Vec<(Option<ValueName>, TypeInstance)> {
-        element_names
-            .iter()
-            .map(|opt_element_name| {
-                (
-                    opt_element_name.clone(),
-                    self.create_inference_variable_type_instance(),
-                )
-            })
-            .collect::<Vec<_>>()
     }
 
     /* The let tuple case is pretty much the same as let_var except that we never infer but always check.  */
@@ -495,31 +411,17 @@ impl Context {
         &mut self,
         check_type: CheckType,
         elements: &[PatternElement],
-        opt_tuple_global_type_decl: &Option<GlobalTypeDecl>,
+        opt_global_type_decl: &Option<GlobalTypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
     ) -> Result<(), Error> {
-        let opt_tuple_type_decl = opt_tuple_global_type_decl.as_ref().map(|global_type_decl| {
-            self.import_global_type_decl_as_lexical_type_decl(global_type_decl)
-        });
-
-        let element_names: Vec<Option<ValueName>> = elements
-            .iter()
-            .map(|element| match element {
-                PatternElement::Blank(..) => None,
-                PatternElement::Var(var_name) => Some(var_name.clone()),
-            })
-            .collect::<Vec<Option<ValueName>>>();
-
-        if element_names.iter().all(Option::is_none) {
-            return Err(Error::Ext(
-                ErrorExt::LetThatDoesNotDefineVariablesIsNotUseful,
-            ));
-        }
-
+        // We could check here for failure to define any names because that's not an interesting
+        // case, but it is not the job of the type checker to keep us from writing useless code.
+        // It just needs to keep us from writing incorrect code.
+        
         // Check for duplicate names.
 
-        let variable_names = element_names.iter().flatten().cloned().collect::<Vec<_>>();
+        let variable_names : Vec<ValueName> = elements.iter().filter_map(pattern_element_to_opt_var_name).collect();
 
         for idx in 0..variable_names.len() {
             let var_name = &variable_names[idx];
@@ -530,128 +432,76 @@ impl Context {
             }
         }
 
-        /* In the cases where we are checking while having a declared type, we could check the body first
-        to make maximal use of the declared type. We choose not to in order to keep consistent data flow.
-        This means that the only decisions are around whether we have a defined var type and whether or
-        not we allow recursion. */
-
-        match (opt_tuple_type_decl, allow_tuple_recursion(def_expr)) {
-            (Some(tuple_type_decl), false) => {
-                let var_names_and_types = self.build_variable_bindings_tuple_type_decl(
-                    tuple_type_decl.clone(),
-                    &element_names,
-                )?;
-                self.with_vars_check_expr_type_decl(
-                    &disallow_recursion(&var_names_and_types),
-                    tuple_type_decl,
-                    def_expr,
-                )?;
-                self.with_vars_check_expr(&var_names_and_types, check_type, body_expr)
-            }
-            (Some(tuple_type_decl), true) => {
-                // Type declaration. Recursive.
-                let var_names_and_types = self.build_variable_bindings_tuple_type_decl(
-                    tuple_type_decl.clone(),
-                    &element_names,
-                )?;
-                self.with_vars_check_expr_type_decl(
-                    &var_names_and_types,
-                    tuple_type_decl,
-                    def_expr,
-                )?;
-                self.with_vars_check_expr(&var_names_and_types, check_type, body_expr)
-            }
-            (None, false) => {
-                // No type declaration. Non-recursive. Use type instances to create def_type and transfer
-                // types from definition to body.
-                let element_names_and_inference_vars =
-                    self.create_inference_variables_for_element_names(&element_names);
-                let def_type = self.create_def_tuple(&element_names_and_inference_vars);
-                let var_names_and_types: Vec<(ValueName, VariableType)> =
-                    element_names_and_inference_vars
-                        .iter()
-                        .filter_map(|(opt_var_name, type_instance)| {
-                            opt_var_name.as_ref().map(|var_name| {
-                                (
-                                    var_name.clone(),
-                                    VariableType::Instance(type_instance.clone()),
-                                )
-                            })
-                        })
-                        .collect::<Vec<_>>();
-                self.with_vars_check_expr_type(
-                    &disallow_recursion(&var_names_and_types),
-                    def_type,
-                    def_expr,
-                )?;
-                self.with_vars_check_expr(&var_names_and_types, check_type, body_expr)
-            }
-            (None, true) => {
-                // No type declaration. Recursive.
-                // Same as the non-recursive case but we use the same variable types for
-                // the definition and the body.
-                let element_names_and_inference_vars =
-                    self.create_inference_variables_for_element_names(&element_names);
-                let def_type = self.create_def_tuple(&element_names_and_inference_vars);
-                let var_names_and_types: Vec<(ValueName, VariableType)> =
-                    element_names_and_inference_vars
-                        .iter()
-                        .filter_map(|(opt_var_name, type_instance)| {
-                            opt_var_name.as_ref().map(|var_name| {
-                                (
-                                    var_name.clone(),
-                                    VariableType::Instance(type_instance.clone()),
-                                )
-                            })
-                        })
-                        .collect::<Vec<_>>();
-                self.with_vars_check_expr_type(&var_names_and_types, def_type, def_expr)?;
-                self.with_vars_check_expr(&var_names_and_types, check_type, body_expr)
+        match opt_global_type_decl {
+            Some(global_type_decl) => {
+                let lexical_type_decl = self.import_global_type_decl_as_lexical_type_decl(global_type_decl);
+                let element_type_decls =
+                    self.split_type_decl_tuple(elements.len(), lexical_type_decl.clone())?;
+                let body_variable_types : Vec<(PatternElement,VariableType)> =
+                elements.iter().cloned().zip(element_type_decls.into_iter().map(VariableType::Declaration))
+                .collect();
+                let def_variable_types =
+                    if allow_tuple_recursion(def_expr) {
+                        body_variable_types.clone()
+                    } else {
+                        disallow_recursion(&body_variable_types)
+                    };
+                /* When we have a declaration, we check the body first because this helps propagate information
+                back to the definition. */
+                self.with_pattern_element_vars_check_expr(&body_variable_types, check_type, body_expr )?;
+                self.with_pattern_element_vars_check_expr_type_decl(&def_variable_types, lexical_type_decl, def_expr)
+            },
+            None => {
+                let inference_variables : Vec<TypeInstance> =
+                std::iter::repeat_with(|| self.create_inference_variable_type_instance())
+            .take(elements.len())
+            .collect();
+                let def_type = self.create_tuple_type_instance(inference_variables.clone());
+                let body_variable_types : Vec<(PatternElement, VariableType)> = 
+                elements.iter().cloned().zip(inference_variables.into_iter().map(VariableType::Instance)).collect();
+                let def_variable_types =
+                    if allow_tuple_recursion(def_expr) {
+                        body_variable_types.clone()
+                    } else {
+                        disallow_recursion(&body_variable_types)
+                    };
+                /* Check the definition before the body so that we prefer left-to-right. */
+                self.with_pattern_element_vars_check_expr_type(&def_variable_types, def_type, def_expr)?;
+                self.with_pattern_element_vars_check_expr(&body_variable_types, check_type, body_expr )
+                    }
             }
         }
-    }
 
-    fn create_def_tuple(
-        &self,
-        element_names_and_types: &[(Option<ValueName>, TypeInstance)],
-    ) -> TypeInstance {
-        let tuple_elements = element_names_and_types
-            .iter()
-            .map(|(_, type_instance)| type_instance.clone())
-            .collect::<Vec<_>>();
-        self.create_tuple_type_instance(tuple_elements)
-    }
-
-    fn with_var_check_expr(
+    fn with_pattern_element_check_expr(
         &mut self,
-        var_name: ValueName,
+        pattern_element: &PatternElement,
         var_type: VariableType,
         check_type: CheckType,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_var(var_name, var_type, |inner_ctx| {
+        self.with_pattern_element(pattern_element, var_type, |inner_ctx| {
             inner_ctx.check_expr(check_type, expr)
         })
     }
 
-    fn with_vars_check_expr(
+    fn with_pattern_element_vars_check_expr(
         &mut self,
-        var_names_and_types: &[(ValueName, VariableType)],
+        pattern_elements_and_types: &[(PatternElement, VariableType)],
         check_type: CheckType,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_vars(var_names_and_types, |inner_ctx| {
+        self.with_pattern_element_vars(pattern_elements_and_types, |inner_ctx| {
             inner_ctx.check_expr(check_type, expr)
         })
     }
 
-    fn with_var_infer_expr_type(
+    fn with_pattern_element_infer_expr_type(
         &mut self,
-        var_name: ValueName,
+        pattern_element: &PatternElement,
         var_type: VariableType,
         expr: &Expr,
     ) -> Result<TypeInstance, Error> {
-        self.with_var(var_name, var_type, |inner_ctx| {
+        self.with_pattern_element(pattern_element, var_type, |inner_ctx| {
             inner_ctx.infer_expr_type(expr)
         })
     }
@@ -662,48 +512,48 @@ impl Context {
         })
     }
 
-    fn with_vars_check_expr_type(
+    fn with_pattern_element_vars_check_expr_type(
         &mut self,
-        var_names_and_types: &[(ValueName, VariableType)],
+        pattern_elements_and_types: &[(PatternElement, VariableType)],
         expr_type_instance: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_vars(var_names_and_types, |inner_ctx| {
+        self.with_pattern_element_vars(pattern_elements_and_types, |inner_ctx| {
             inner_ctx.check_expr_type(expr_type_instance, expr)
         })
     }
 
-    fn with_var_check_expr_type(
+    fn with_pattern_element_check_expr_type(
         &mut self,
-        var_name: ValueName,
+        pattern_element: &PatternElement,
         var_type: VariableType,
         expr_type_instance: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_var(var_name, var_type, |inner_ctx| {
+        self.with_pattern_element(pattern_element, var_type, |inner_ctx| {
             inner_ctx.check_expr_type(expr_type_instance, expr)
         })
     }
 
-    fn with_vars_check_expr_type_decl(
+    fn with_pattern_element_vars_check_expr_type_decl(
         &mut self,
-        var_names_and_types: &[(ValueName, VariableType)],
+        pattern_elements_and_types: &[(PatternElement, VariableType)],
         type_decl: TypeDecl,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_vars(var_names_and_types, |inner_ctx| {
+        self.with_pattern_element_vars(pattern_elements_and_types, |inner_ctx| {
             inner_ctx.check_expr_type_decl(type_decl, expr)
         })
     }
 
-    fn with_var_check_expr_type_decl(
+    fn with_pattern_element_check_expr_type_decl(
         &mut self,
-        var_name: ValueName,
+        pattern_element: &PatternElement,
         variable_type: VariableType,
         type_decl: TypeDecl,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_var(var_name, variable_type, |inner_ctx| {
+        self.with_pattern_element(pattern_element, variable_type, |inner_ctx| {
             inner_ctx.check_expr_type_decl(type_decl, expr)
         })
     }
@@ -735,26 +585,53 @@ impl Context {
         inner: F,
     ) -> Result<X, Error>
     where
-        F: FnOnce(&mut Self) -> Result<X, Error>,
+        F: FnOnce(&mut Self) -> Result<X, Error>
     {
-        let old_height = self.vars.len();
-        self.vars.push((var_name, var_type));
-        let rx = inner(self);
-        self.vars.truncate(old_height);
-        rx
+                let old_height = self.vars.len();
+                self.vars.push((var_name, var_type));
+                let rx = inner(self);
+                self.vars.truncate(old_height);
+                rx
     }
 
-    fn with_vars<F, X>(
+    /* with_pattern_element is structured to handle the case where we might have a variable
+    or we might have a sink for the value. We allow the logic to run independent
+    of the variable name up until the point where we decide whether to register it
+    as a variable. */
+
+    fn with_pattern_element<F, X>(
         &mut self,
-        var_names_and_types: &[(ValueName, VariableType)],
+        pattern_element: &PatternElement,
+        var_type: VariableType,
+        inner: F,
+    ) -> Result<X, Error>
+    where
+        F: FnOnce(&mut Self) -> Result<X, Error>,
+    {
+        match pattern_element_to_opt_var_name(pattern_element) {
+            Some(var_name) => self.with_var(var_name, var_type, inner),
+            None => inner(self)
+        }
+    }
+
+    /* with_pattern_element_vars is similar to with_pattern_element in that it makes variable names
+    optional and will simply not push absent names onto the active variables
+    stack. */
+
+    fn with_pattern_element_vars<F, X>(
+        &mut self,
+        pattern_elements_and_types: &[(PatternElement, VariableType)],
         inner: F,
     ) -> Result<X, Error>
     where
         F: FnOnce(&mut Self) -> Result<X, Error>,
     {
         let old_height = self.vars.len();
-        for (var_name, var_type) in var_names_and_types.iter() {
-            self.vars.push((var_name.clone(), var_type.clone()));
+
+        for (pattern_element, var_type) in pattern_elements_and_types.iter() {
+            if let Some(var_name) = pattern_element_to_opt_var_name(pattern_element) {
+                self.vars.push((var_name.clone(), var_type.clone()));
+            }
         }
         let rx = inner(self);
 
@@ -785,13 +662,20 @@ fn allow_tuple_recursion(expr: &Expr) -> bool {
     }
 }
 
-fn disallow_recursion(
-    body_var_names_and_types: &[(ValueName, VariableType)],
-) -> Vec<(ValueName, VariableType)> {
-    body_var_names_and_types
+fn disallow_recursion<V: Clone>(
+    body_pattern_elements_and_types: &[(V, VariableType)],
+) -> Vec<(V, VariableType)> {
+    body_pattern_elements_and_types
         .iter()
-        .map(|(var_name, _)| (var_name.clone(), VariableType::IllegalRecursion))
+        .map(|(v, _)| (v.clone(), VariableType::IllegalRecursion))
         .collect::<Vec<_>>()
+}
+
+fn pattern_element_to_opt_var_name(pattern_element: &PatternElement) -> Option<ValueName> {
+    match pattern_element {
+        PatternElement::Blank(_) => None,
+        PatternElement::Var(var_name) => Some(var_name.clone())
+    }
 }
 
 /* Type Logic Context bridge code */
@@ -920,6 +804,16 @@ impl Context {
             tuple_want_type_instance,
             |_, elements| inner(self, elements),
         )
+    }
+
+    fn split_type_decl_tuple(
+        &mut self,
+        count: usize,
+        type_decl: TypeDecl,
+    ) -> Result<Vec<TypeDecl>, Error> {
+        self.type_logic_context
+            .get_mut()
+            .split_type_decl_tuple(count, type_decl)
     }
 
     /* Convert the free type variables in a declaration to type inference variables. */

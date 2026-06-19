@@ -275,7 +275,9 @@ impl Context {
             E::Lambda(lambda_expr) => {
                 self.check_lambda(check_type, &lambda_expr.param_name, &lambda_expr.body_expr)
             }
-            E::LetPat(let_pat_expr) => match &let_pat_expr.pattern {
+            E::LetPat(let_pat_expr) => {
+                check_pattern_for_duplicate_names(&let_pat_expr.pattern)?;
+                match &let_pat_expr.pattern {
                 Pattern::Unit => Err(Error::Ext(ErrorExt::LetUnitIsNonSensical)),
                 Pattern::Simple(pattern_element) => self.check_let_pattern_element(
                     check_type,
@@ -291,7 +293,7 @@ impl Context {
                     &let_pat_expr.def_expr,
                     &let_pat_expr.body_expr,
                 ),
-            },
+            } },
         }
     }
 
@@ -419,19 +421,6 @@ impl Context {
         // case, but it is not the job of the type checker to keep us from writing useless code.
         // It just needs to keep us from writing incorrect code.
         
-        // Check for duplicate names.
-
-        let variable_names : Vec<ValueName> = elements.iter().filter_map(pattern_element_to_opt_var_name).collect();
-
-        for idx in 0..variable_names.len() {
-            let var_name = &variable_names[idx];
-            if variable_names[0..idx].contains(var_name) {
-                return Err(Error::Ext(ErrorExt::RepeatedVariableNameInTuple(
-                    var_name.clone(),
-                )));
-            }
-        }
-
         match opt_global_type_decl {
             Some(global_type_decl) => {
                 let lexical_type_decl = self.import_global_type_decl_as_lexical_type_decl(global_type_decl);
@@ -675,6 +664,32 @@ fn pattern_element_to_opt_var_name(pattern_element: &PatternElement) -> Option<V
     match pattern_element {
         PatternElement::Blank(_) => None,
         PatternElement::Var(var_name) => Some(var_name.clone())
+    }
+}
+
+fn check_pattern_for_duplicate_names(pattern: &Pattern) -> Result<(), Error> {
+    let mut existing_names = Vec::with_capacity(8);
+    do_check_pattern_for_duplicate_names(&mut existing_names, pattern)
+}
+
+fn do_check_pattern_for_duplicate_names(existing_names: &mut Vec<ValueName>, pattern: &Pattern) -> Result<(), Error> {
+    match pattern {
+        Pattern::Unit => Ok(()),
+        Pattern::Simple(pattern_element) => do_check_pattern_element_for_duplicate_names(existing_names, pattern_element),
+        Pattern::Tuple(pattern_elements) =>
+            pattern_elements.iter().try_for_each(|element| do_check_pattern_element_for_duplicate_names(existing_names,element))
+    }
+}
+
+fn do_check_pattern_element_for_duplicate_names(existing_names: &mut Vec<ValueName>, pattern_element: &PatternElement) -> Result<(), Error> {
+    match pattern_element {
+        PatternElement::Blank(_) => Ok(()),
+        PatternElement::Var(var_name) => if existing_names.contains(var_name) {
+            Err(Error::Ext(ErrorExt::RepeatedVariableNameInTuple(var_name.clone())))
+        } else {
+            existing_names.push(var_name.clone());
+            Ok(())
+        }
     }
 }
 

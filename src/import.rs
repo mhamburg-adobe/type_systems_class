@@ -1,9 +1,9 @@
 /* Convert external syntax to internal forms. */
 
-use crate::expr::{Expr};
-use crate::pattern::{Pattern,PatternElement};
+use crate::expr::Expr;
 use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::names::{TypeName, ValueName};
+use crate::pattern::{Pattern, PatternElement};
 use crate::syntax as S;
 use std::rc::Rc;
 

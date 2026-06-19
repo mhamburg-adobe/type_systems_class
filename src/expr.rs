@@ -2,7 +2,7 @@
 
 use crate::global_type_decl::GlobalTypeDecl;
 use crate::names::{TypeName, ValueName};
-use crate::pattern::{Pattern};
+use crate::pattern::Pattern;
 use std::rc::Rc;
 
 /* For types and type variables, we just use the types defined in syntax. */

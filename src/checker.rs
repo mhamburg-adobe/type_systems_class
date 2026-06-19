@@ -3,9 +3,9 @@
 use crate::expr;
 use crate::global_type_decl::GlobalTypeDecl;
 use crate::names::{TypeName, ValueName};
-use crate::type_logic;
-use expr::{Expr};
 use crate::pattern;
+use crate::type_logic;
+use expr::Expr;
 use pattern::{Pattern, PatternElement};
 use std::rc::Rc;
 

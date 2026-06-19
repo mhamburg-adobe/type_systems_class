@@ -3,7 +3,7 @@ and we have unit, single elements, or tuples. In particular, they do not support
 would support such nesting and also things like constructor names, but for pedagogical purposes this is enough
 to work through the logic. */
 
-use crate::names::{ValueName};
+use crate::names::ValueName;
 
 #[derive(Debug, Clone)]
 pub enum PatternElement {

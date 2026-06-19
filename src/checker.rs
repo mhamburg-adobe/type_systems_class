@@ -4,7 +4,7 @@ use crate::expr;
 use crate::global_type_decl::GlobalTypeDecl;
 use crate::names::{TypeName, ValueName};
 use crate::type_logic;
-use expr::{Expr, PatternElement, Pattern};
+use expr::{Expr, Pattern, PatternElement};
 use std::rc::Rc;
 
 /* We set up our error type based on an extension of the type logic. This way we can call into scoped logic
@@ -275,13 +275,26 @@ impl Context {
             E::Lambda(lambda_expr) => {
                 self.check_lambda(check_type, &lambda_expr.param_name, &lambda_expr.body_expr)
             }
-            E::LetPat(let_pat_expr) =>
-                match &let_pat_expr.pattern {
-                    Pattern::Unit => Err(Error::Ext(ErrorExt::LetUnitIsNonSensical)),
-                    Pattern::Simple(PatternElement::Blank(_)) => Err(Error::Ext(ErrorExt::LetThatDoesNotDefineVariablesIsNotUseful)),
-                    Pattern::Simple(PatternElement::Var(var_name)) => self.check_let_var(check_type, var_name.clone(), &let_pat_expr.opt_type_decl, &let_pat_expr.def_expr, &let_pat_expr.body_expr),
-                    Pattern::Tuple(elements) => self.check_let_tuple(check_type, elements, &let_pat_expr.opt_type_decl, &let_pat_expr.def_expr, &let_pat_expr.body_expr)
-                },
+            E::LetPat(let_pat_expr) => match &let_pat_expr.pattern {
+                Pattern::Unit => Err(Error::Ext(ErrorExt::LetUnitIsNonSensical)),
+                Pattern::Simple(PatternElement::Blank(_)) => Err(Error::Ext(
+                    ErrorExt::LetThatDoesNotDefineVariablesIsNotUseful,
+                )),
+                Pattern::Simple(PatternElement::Var(var_name)) => self.check_let_var(
+                    check_type,
+                    var_name.clone(),
+                    &let_pat_expr.opt_type_decl,
+                    &let_pat_expr.def_expr,
+                    &let_pat_expr.body_expr,
+                ),
+                Pattern::Tuple(elements) => self.check_let_tuple(
+                    check_type,
+                    elements,
+                    &let_pat_expr.opt_type_decl,
+                    &let_pat_expr.def_expr,
+                    &let_pat_expr.body_expr,
+                ),
+            },
         }
     }
 
@@ -490,11 +503,18 @@ impl Context {
             self.import_global_type_decl_as_lexical_type_decl(global_type_decl)
         });
 
-        let element_names : Vec<Option<ValueName>> = elements.iter().map(|element| match element {PatternElement::Blank(..) => None,
-                                                            PatternElement::Var(var_name) => Some(var_name.clone()) }).collect::<Vec<Option<ValueName>>>();
+        let element_names: Vec<Option<ValueName>> = elements
+            .iter()
+            .map(|element| match element {
+                PatternElement::Blank(..) => None,
+                PatternElement::Var(var_name) => Some(var_name.clone()),
+            })
+            .collect::<Vec<Option<ValueName>>>();
 
         if element_names.iter().all(Option::is_none) {
-            return Err(Error::Ext(ErrorExt::LetThatDoesNotDefineVariablesIsNotUseful));
+            return Err(Error::Ext(
+                ErrorExt::LetThatDoesNotDefineVariablesIsNotUseful,
+            ));
         }
 
         // Check for duplicate names.
@@ -504,7 +524,9 @@ impl Context {
         for idx in 0..variable_names.len() {
             let var_name = &variable_names[idx];
             if variable_names[0..idx].contains(var_name) {
-                return Err(Error::Ext(ErrorExt::RepeatedVariableNameInTuple(var_name.clone())));
+                return Err(Error::Ext(ErrorExt::RepeatedVariableNameInTuple(
+                    var_name.clone(),
+                )));
             }
         }
 

@@ -106,24 +106,24 @@ to work through the logic. */
 #[derive(Debug, Clone)]
 pub enum PatternElement {
     Blank(ValueName),
-    Var(ValueName)
+    Var(ValueName),
 }
 
 impl PatternElement {
-    pub fn blank( value_name: ValueName ) -> Self {
-        Self::Blank( value_name )
+    pub fn blank(value_name: ValueName) -> Self {
+        Self::Blank(value_name)
     }
 
-    pub fn var( value_name: ValueName ) -> Self {
-        Self::Var( value_name )
+    pub fn var(value_name: ValueName) -> Self {
+        Self::Var(value_name)
     }
 }
 
 #[derive(Debug, Clone)]
-pub enum Pattern{
+pub enum Pattern {
     Unit,
     Simple(PatternElement),
-    Tuple(Box<[PatternElement]>)
+    Tuple(Box<[PatternElement]>),
 }
 
 impl Pattern {

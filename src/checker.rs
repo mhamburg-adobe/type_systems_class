@@ -49,9 +49,8 @@ pub fn check_value_definition(
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
             let var_type = VariableType::Declaration(local_type_decl.clone());
-            ctx.with_pattern_element_check_expr_type_decl(
-                &PatternElement::Var(value_name.clone()),
-                var_type,
+            ctx.with_pattern_element_vars_check_expr_type_decl(
+                &[(PatternElement::Var(value_name.clone()), var_type)],
                 local_type_decl,
                 def_expr,
             )?;
@@ -60,27 +59,25 @@ pub fn check_value_definition(
         (Some(global_type_decl), false) => {
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
-            ctx.with_pattern_element_check_expr_type_decl(
-                &PatternElement::Var(value_name.clone()),
-                VariableType::IllegalRecursion,
+            ctx.with_pattern_element_vars_check_expr_type_decl(
+                &[(PatternElement::Var(value_name.clone()),VariableType::IllegalRecursion)],
                 local_type_decl,
                 def_expr,
             )?;
             Ok(global_type_decl.clone())
         }
         (None, false) => {
-            let inferred_type = ctx.with_pattern_element_infer_expr_type(
-                &PatternElement::Var(value_name.clone()),
-                VariableType::IllegalRecursion,
+            let inferred_type = ctx.with_pattern_element_vars_infer_expr_type(
+                &[(PatternElement::Var(value_name.clone()),VariableType::IllegalRecursion)],
                 def_expr,
             )?;
             Ok(ctx.generalize_type_instance(inferred_type))
         }
         (None, true) => {
             let var_type_instance = ctx.create_inference_variable_type_instance();
-            ctx.with_pattern_element_check_expr_type(
-                &PatternElement::Var(value_name.clone()),
-                VariableType::Instance(var_type_instance.clone()),
+            ctx.with_pattern_element_vars_check_expr_type(
+                &[(PatternElement::Var(value_name.clone()),
+                VariableType::Instance(var_type_instance.clone()))],
                 var_type_instance.clone(),
                 def_expr,
             )?;
@@ -282,7 +279,7 @@ impl Context {
                     Pattern::Unit => Err(Error::Ext(ErrorExt::LetUnitIsNonSensical)),
                     Pattern::Simple(pattern_element) => self.check_let_pattern_element(
                         check_type,
-                        pattern_element,
+                        pattern_element.clone(),
                         &let_pat_expr.opt_type_decl,
                         &let_pat_expr.def_expr,
                         &let_pat_expr.body_expr,
@@ -341,9 +338,9 @@ impl Context {
             CheckType::Infer(unresolved_inference) => {
                 // We create the param and result types and then use inference to fill them in.
                 let param_type_instance = self.create_inference_variable_type_instance();
-                let result_type_instance = self.with_pattern_element_infer_expr_type(
-                    &PatternElement::Var(param_name.clone()),
-                    VariableType::Instance(param_type_instance.clone()),
+                let result_type_instance = self.with_pattern_element_vars_infer_expr_type(
+                    &[(PatternElement::Var(param_name.clone()),
+                    VariableType::Instance(param_type_instance.clone()))],
                     body_expr,
                 )?;
                 let func_type_instance =
@@ -355,9 +352,9 @@ impl Context {
                 self.with_split_want_function(
                     want_type_instance,
                     |inner_ctx, param_type_instance, result_type_instance| {
-                        inner_ctx.with_pattern_element_check_expr_type(
-                            &PatternElement::Var(param_name.clone()),
-                            VariableType::Instance(param_type_instance),
+                        inner_ctx.with_pattern_element_vars_check_expr_type(
+                            &[(PatternElement::Var(param_name.clone()),
+                            VariableType::Instance(param_type_instance))],
                             result_type_instance,
                             body_expr,
                         )
@@ -370,7 +367,7 @@ impl Context {
     fn check_let_pattern_element(
         &mut self,
         check_type: CheckType,
-        pattern_element: &PatternElement,
+        pattern_element: PatternElement,
         opt_global_type_decl: &Option<GlobalTypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
@@ -386,15 +383,13 @@ impl Context {
                     VariableType::IllegalRecursion
                 };
                 // Check body before definition because we have a global type.
-                self.with_pattern_element_check_expr(
-                    pattern_element,
-                    body_var_type,
+                self.with_pattern_element_vars_check_expr(
+                    &[(pattern_element.clone(),body_var_type)],
                     check_type,
                     body_expr,
                 )?;
-                self.with_pattern_element_check_expr_type_decl(
-                    pattern_element,
-                    def_var_type,
+                self.with_pattern_element_vars_check_expr_type_decl(
+                    &[(pattern_element, def_var_type)],
                     lexical_type_decl,
                     def_expr,
                 )
@@ -403,24 +398,21 @@ impl Context {
                 let body_var_type = if allow_recursion(def_expr) {
                     let inference_type = self.create_inference_variable_type_instance();
                     let var_type = VariableType::Instance(inference_type.clone());
-                    self.with_pattern_element_check_expr_type(
-                        pattern_element,
-                        var_type.clone(),
+                    self.with_pattern_element_vars_check_expr_type(
+                        &[(pattern_element.clone(), var_type.clone())],
                         inference_type,
                         def_expr,
                     )?;
                     var_type
                 } else {
-                    let inferred_type = self.with_pattern_element_infer_expr_type(
-                        pattern_element,
-                        VariableType::IllegalRecursion,
+                    let inferred_type = self.with_pattern_element_vars_infer_expr_type(
+                        &[(pattern_element.clone(),VariableType::IllegalRecursion)],
                         def_expr,
                     )?;
                     VariableType::Instance(inferred_type)
                 };
-                self.with_pattern_element_check_expr(
-                    pattern_element,
-                    body_var_type,
+                self.with_pattern_element_vars_check_expr(
+                    &[(pattern_element, body_var_type)],
                     check_type,
                     body_expr,
                 )
@@ -506,18 +498,6 @@ impl Context {
         }
     }
 
-    fn with_pattern_element_check_expr(
-        &mut self,
-        pattern_element: &PatternElement,
-        var_type: VariableType,
-        check_type: CheckType,
-        expr: &Expr,
-    ) -> Result<(), Error> {
-        self.with_pattern_element(pattern_element, var_type, |inner_ctx| {
-            inner_ctx.check_expr(check_type, expr)
-        })
-    }
-
     fn with_pattern_element_vars_check_expr(
         &mut self,
         pattern_elements_and_types: &[(PatternElement, VariableType)],
@@ -526,17 +506,6 @@ impl Context {
     ) -> Result<(), Error> {
         self.with_pattern_element_vars(pattern_elements_and_types, |inner_ctx| {
             inner_ctx.check_expr(check_type, expr)
-        })
-    }
-
-    fn with_pattern_element_infer_expr_type(
-        &mut self,
-        pattern_element: &PatternElement,
-        var_type: VariableType,
-        expr: &Expr,
-    ) -> Result<TypeInstance, Error> {
-        self.with_pattern_element(pattern_element, var_type, |inner_ctx| {
-            inner_ctx.infer_expr_type(expr)
         })
     }
 
@@ -557,18 +526,6 @@ impl Context {
         })
     }
 
-    fn with_pattern_element_check_expr_type(
-        &mut self,
-        pattern_element: &PatternElement,
-        var_type: VariableType,
-        expr_type_instance: TypeInstance,
-        expr: &Expr,
-    ) -> Result<(), Error> {
-        self.with_pattern_element(pattern_element, var_type, |inner_ctx| {
-            inner_ctx.check_expr_type(expr_type_instance, expr)
-        })
-    }
-
     fn with_pattern_element_vars_check_expr_type_decl(
         &mut self,
         pattern_elements_and_types: &[(PatternElement, VariableType)],
@@ -580,15 +537,13 @@ impl Context {
         })
     }
 
-    fn with_pattern_element_check_expr_type_decl(
+    fn with_pattern_element_vars_infer_expr_type(
         &mut self,
-        pattern_element: &PatternElement,
-        variable_type: VariableType,
-        type_decl: TypeDecl,
+        pattern_elements_and_types: &[(PatternElement, VariableType)],
         expr: &Expr,
-    ) -> Result<(), Error> {
-        self.with_pattern_element(pattern_element, variable_type, |inner_ctx| {
-            inner_ctx.check_expr_type_decl(type_decl, expr)
+    ) -> Result<TypeInstance, Error> {
+        self.with_pattern_element_vars(pattern_elements_and_types, |inner_ctx| {
+            inner_ctx.infer_expr_type(expr)
         })
     }
 
@@ -609,42 +564,6 @@ impl Context {
             CheckType::Check(want_type_instance) => {
                 self.check_want_have(want_type_instance, have_type_instance)
             }
-        }
-    }
-
-    fn with_var<F, X>(
-        &mut self,
-        var_name: ValueName,
-        var_type: VariableType,
-        inner: F,
-    ) -> Result<X, Error>
-    where
-        F: FnOnce(&mut Self) -> Result<X, Error>,
-    {
-        let old_height = self.vars.len();
-        self.vars.push((var_name, var_type));
-        let rx = inner(self);
-        self.vars.truncate(old_height);
-        rx
-    }
-
-    /* with_pattern_element is structured to handle the case where we might have a variable
-    or we might have a sink for the value. We allow the logic to run independent
-    of the variable name up until the point where we decide whether to register it
-    as a variable. */
-
-    fn with_pattern_element<F, X>(
-        &mut self,
-        pattern_element: &PatternElement,
-        var_type: VariableType,
-        inner: F,
-    ) -> Result<X, Error>
-    where
-        F: FnOnce(&mut Self) -> Result<X, Error>,
-    {
-        match pattern_element_to_opt_var_name(pattern_element) {
-            Some(var_name) => self.with_var(var_name, var_type, inner),
-            None => inner(self),
         }
     }
 

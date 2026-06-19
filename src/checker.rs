@@ -4,7 +4,7 @@ use crate::expr;
 use crate::global_type_decl::GlobalTypeDecl;
 use crate::names::{TypeName, ValueName};
 use crate::type_logic;
-use expr::Expr;
+use expr::{Expr, PatternElement, Pattern};
 use std::rc::Rc;
 
 /* We set up our error type based on an extension of the type logic. This way we can call into scoped logic
@@ -18,6 +18,9 @@ pub type Error = type_logic::Error<ErrorExt>;
 #[derive(Debug)]
 pub enum ErrorExt {
     IllegalRecursion(ValueName),
+    LetUnitIsNonSensical,
+    LetThatDoesNotDefineVariablesIsNotUseful,
+    RepeatedVariableNameInTuple(ValueName),
     Internal(InternalError),
 }
 
@@ -272,20 +275,13 @@ impl Context {
             E::Lambda(lambda_expr) => {
                 self.check_lambda(check_type, &lambda_expr.param_name, &lambda_expr.body_expr)
             }
-            E::LetVar(let_var_expr) => self.check_let_var(
-                check_type,
-                let_var_expr.var_name.clone(),
-                &let_var_expr.opt_type_decl,
-                &let_var_expr.def_expr,
-                &let_var_expr.body_expr,
-            ),
-            E::LetTuple(let_tuple_expr) => self.check_let_tuple(
-                check_type,
-                &let_tuple_expr.element_names,
-                &let_tuple_expr.opt_type_decl,
-                &let_tuple_expr.def_expr,
-                &let_tuple_expr.body_expr,
-            ),
+            E::LetPat(let_pat_expr) =>
+                match &let_pat_expr.pattern {
+                    Pattern::Unit => Err(Error::Ext(ErrorExt::LetUnitIsNonSensical)),
+                    Pattern::Simple(PatternElement::Blank(_)) => Err(Error::Ext(ErrorExt::LetThatDoesNotDefineVariablesIsNotUseful)),
+                    Pattern::Simple(PatternElement::Var(var_name)) => self.check_let_var(check_type, var_name.clone(), &let_pat_expr.opt_type_decl, &let_pat_expr.def_expr, &let_pat_expr.body_expr),
+                    Pattern::Tuple(elements) => self.check_let_tuple(check_type, elements, &let_pat_expr.opt_type_decl, &let_pat_expr.def_expr, &let_pat_expr.body_expr)
+                },
         }
     }
 
@@ -485,7 +481,7 @@ impl Context {
     fn check_let_tuple(
         &mut self,
         check_type: CheckType,
-        element_names: &[Option<ValueName>],
+        elements: &[PatternElement],
         opt_tuple_global_type_decl: &Option<GlobalTypeDecl>,
         def_expr: &Expr,
         body_expr: &Expr,
@@ -493,6 +489,24 @@ impl Context {
         let opt_tuple_type_decl = opt_tuple_global_type_decl.as_ref().map(|global_type_decl| {
             self.import_global_type_decl_as_lexical_type_decl(global_type_decl)
         });
+
+        let element_names : Vec<Option<ValueName>> = elements.iter().map(|element| match element {PatternElement::Blank(..) => None,
+                                                            PatternElement::Var(var_name) => Some(var_name.clone()) }).collect::<Vec<Option<ValueName>>>();
+
+        if element_names.iter().all(Option::is_none) {
+            return Err(Error::Ext(ErrorExt::LetThatDoesNotDefineVariablesIsNotUseful));
+        }
+
+        // Check for duplicate names.
+
+        let variable_names = element_names.iter().flatten().cloned().collect::<Vec<_>>();
+
+        for idx in 0..variable_names.len() {
+            let var_name = &variable_names[idx];
+            if variable_names[0..idx].contains(var_name) {
+                return Err(Error::Ext(ErrorExt::RepeatedVariableNameInTuple(var_name.clone())));
+            }
+        }
 
         /* In the cases where we are checking while having a declared type, we could check the body first
         to make maximal use of the declared type. We choose not to in order to keep consistent data flow.
@@ -503,7 +517,7 @@ impl Context {
             (Some(tuple_type_decl), false) => {
                 let var_names_and_types = self.build_variable_bindings_tuple_type_decl(
                     tuple_type_decl.clone(),
-                    element_names,
+                    &element_names,
                 )?;
                 self.with_vars_check_expr_type_decl(
                     &disallow_recursion(&var_names_and_types),
@@ -516,7 +530,7 @@ impl Context {
                 // Type declaration. Recursive.
                 let var_names_and_types = self.build_variable_bindings_tuple_type_decl(
                     tuple_type_decl.clone(),
-                    element_names,
+                    &element_names,
                 )?;
                 self.with_vars_check_expr_type_decl(
                     &var_names_and_types,
@@ -529,7 +543,7 @@ impl Context {
                 // No type declaration. Non-recursive. Use type instances to create def_type and transfer
                 // types from definition to body.
                 let element_names_and_inference_vars =
-                    self.create_inference_variables_for_element_names(element_names);
+                    self.create_inference_variables_for_element_names(&element_names);
                 let def_type = self.create_def_tuple(&element_names_and_inference_vars);
                 let var_names_and_types: Vec<(ValueName, VariableType)> =
                     element_names_and_inference_vars
@@ -555,7 +569,7 @@ impl Context {
                 // Same as the non-recursive case but we use the same variable types for
                 // the definition and the body.
                 let element_names_and_inference_vars =
-                    self.create_inference_variables_for_element_names(element_names);
+                    self.create_inference_variables_for_element_names(&element_names);
                 let def_type = self.create_def_tuple(&element_names_and_inference_vars);
                 let var_names_and_types: Vec<(ValueName, VariableType)> =
                     element_names_and_inference_vars

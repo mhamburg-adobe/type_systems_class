@@ -4,7 +4,7 @@ use crate::expr;
 use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::names::{TypeName, ValueName};
 use crate::syntax as S;
-use expr::Expr;
+use expr::{Expr, Pattern, PatternElement};
 use std::rc::Rc;
 
 /* The primary function provided by this module converts "external" syntax
@@ -33,9 +33,6 @@ such usage does not represent an illegal recursion.  */
 
 pub enum Error {
     UndefinedVariable(ValueName),
-    RepeatedVariableNameInTuple(ValueName),
-    LetUnitIsNonSensical,
-    LetThatDoesNotDefineVariablesIsNotUseful,
     LambdasMustHaveParameters,
     UnitNotAllowedInLetTuple,
     NestedTuplesNotAllowedInLetTuple,
@@ -116,113 +113,74 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 
     fn import_let(
         &mut self,
-        pattern: &S::Pattern,
-        opt_type_expr: &Option<S::TypeExpr>,
-        def_expr: &S::Expr,
-        body_expr: &S::Expr,
-    ) -> Result<Expr, Error> {
-        match pattern {
-            S::Pattern::Blank(_) => Err(Error::LetThatDoesNotDefineVariablesIsNotUseful),
-            S::Pattern::Unit => Err(Error::LetUnitIsNonSensical),
-            S::Pattern::Parens(subpat) => {
-                self.import_let(subpat, opt_type_expr, def_expr, body_expr)
-            }
-            S::Pattern::Var(var_name) => {
-                self.import_let_var(var_name.clone(), opt_type_expr, def_expr, body_expr)
-            }
-            S::Pattern::Tuple(subpats) => {
-                self.import_let_tuple(subpats, opt_type_expr, def_expr, body_expr)
-            }
-        }
-    }
-
-    fn import_let_var(
-        &mut self,
-        var_name: ValueName,
-        opt_type_expr: &Option<S::TypeExpr>,
-        def_expr: &S::Expr,
-        body_expr: &S::Expr,
-    ) -> Result<Expr, Error> {
-        let opt_global_type_decl = opt_type_expr
-            .as_ref()
-            .map(|td| self.import_global_type_decl(td))
-            .transpose()?;
-        let def_expr = self.with_active_local_value_name(&var_name, |inner_ctx2| {
-            inner_ctx2.import_expr(def_expr)
-        })?;
-        let body_expr =
-            self.with_active_local_value_name(&var_name, |ctx| ctx.import_expr(body_expr))?;
-        Ok(Expr::let_var(
-            var_name,
-            opt_global_type_decl,
-            def_expr,
-            body_expr,
-        ))
-    }
-
-    fn import_let_tuple(
-        &mut self,
-        subpats: &[S::Pattern],
+        s_pattern: &S::Pattern,
         opt_type_expr: &Option<S::TypeExpr>,
         s_def_expr: &S::Expr,
         s_body_expr: &S::Expr,
     ) -> Result<Expr, Error> {
-        let element_value_names: Vec<Option<ValueName>> = subpats
-            .iter()
-            .map(|element| self.import_tuple_pat_element(element))
-            .collect::<Result<Vec<_>, Error>>()?;
-
-        if element_value_names.is_empty() {
-            return Err(Error::LetUnitIsNonSensical);
-        }
-
-        let filtered_element_value_names = element_value_names
-            .iter()
-            .flatten()
-            .cloned()
-            .collect::<Vec<_>>();
-
-        if filtered_element_value_names.is_empty() {
-            return Err(Error::LetThatDoesNotDefineVariablesIsNotUseful);
-        }
-
-        for i in 0..filtered_element_value_names.len() {
-            let value_name = &filtered_element_value_names[i];
-            if filtered_element_value_names[0..i].contains(value_name) {
-                return Err(Error::RepeatedVariableNameInTuple(value_name.clone()));
-            }
-        }
-
+        let pattern = self.import_pattern(s_pattern)?;
         let opt_global_type_decl = opt_type_expr
             .as_ref()
             .map(|td| self.import_global_type_decl(td))
             .transpose()?;
-
-        let def_expr = self
-            .with_active_local_value_names(&filtered_element_value_names, |inner_ctx2| {
-                inner_ctx2.import_expr(s_def_expr)
-            })?;
-
-        let body_expr = self
-            .with_active_local_value_names(&filtered_element_value_names, |ctx| {
-                ctx.import_expr(s_body_expr)
-            })?;
-
-        Ok(Expr::let_tuple(
-            &element_value_names,
+        let def_expr = self.with_pattern_vars(&pattern, |inner_ctx| inner_ctx.import_expr(s_def_expr))?;
+        let body_expr = self.with_pattern_vars(&pattern, |inner_ctx| inner_ctx.import_expr(s_body_expr))?;
+        Ok(Expr::let_pat(
+            pattern,
             opt_global_type_decl,
             def_expr,
             body_expr,
         ))
     }
 
-    fn import_tuple_pat_element(&self, pattern: &S::Pattern) -> Result<Option<ValueName>, Error> {
+    fn import_pattern( &mut self, pattern: &S::Pattern ) -> Result<Pattern, Error> {
         match pattern {
-            S::Pattern::Blank(..) => Ok(None),
-            S::Pattern::Var(var_name) => Ok(Some(var_name.clone())),
-            S::Pattern::Parens(subpat) => self.import_tuple_pat_element(subpat),
-            S::Pattern::Unit => Err(Error::UnitNotAllowedInLetTuple),
+            S::Pattern::Blank(name) => Ok(Pattern::simple(PatternElement::blank(name.clone()))),
+            S::Pattern::Unit => Ok(Pattern::unit()),
+            S::Pattern::Parens(sub_pat) => self.import_pattern(sub_pat),
+            S::Pattern::Tuple(elements) => {
+                let pattern_elements : Vec<PatternElement> =
+                elements.iter().map(|element| self.import_pattern_element(element)).collect::<Result<Vec<PatternElement>,Error>>()?;
+                Ok(Pattern::tuple(pattern_elements))
+            }
+            S::Pattern::Var(var_name) => Ok(Pattern::simple(PatternElement::var(var_name.clone())))
+        }
+    }
+
+    fn import_pattern_element(&mut self, pattern_element: &S::Pattern) -> Result<PatternElement, Error>
+    {
+        match pattern_element {
+            S::Pattern::Blank(name) => Ok(PatternElement::blank(name.clone())),
+            S::Pattern::Var(var_name) => Ok(PatternElement::var(var_name.clone())),
+            S::Pattern::Parens(_) => Err(Error::NestedTuplesNotAllowedInLetTuple),
             S::Pattern::Tuple(_) => Err(Error::NestedTuplesNotAllowedInLetTuple),
+            S::Pattern::Unit => Err(Error::UnitNotAllowedInLetTuple)
+        }
+    }
+
+    fn with_pattern_vars<X, F>(&mut self, pattern: &Pattern, inner: F) -> X
+    where F : FnOnce(&mut Self) -> X {
+        let old_height = self.active_local_value_names.len();
+        self.push_pattern_vars(pattern);
+        let rx = inner(self);
+        self.active_local_value_names.truncate(old_height);
+        rx
+    }
+
+    fn push_pattern_vars(&mut self, pattern: &Pattern) {
+        match pattern {
+            Pattern::Simple(element) => self.push_pattern_element_var(element),
+            Pattern::Unit => (),
+            Pattern::Tuple(elements) => for element in elements.iter() {
+                self.push_pattern_element_var(element)
+            }
+        }
+    }
+
+    fn push_pattern_element_var(&mut self, pattern_element: &PatternElement) {
+        match pattern_element {
+            PatternElement::Var(value_name) => self.active_local_value_names.push(value_name.clone()),
+            PatternElement::Blank(_) => ()
         }
     }
 

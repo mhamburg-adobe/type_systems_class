@@ -321,7 +321,7 @@ impl Expr {
         )
     }
 
-    fn lambda(first_param_pat : Pattern, extra_param_pats: &[Pattern], body_expr: Expr) -> Self {
+    fn lambda(first_param_pat: Pattern, extra_param_pats: &[Pattern], body_expr: Expr) -> Self {
         Self::Lambda(
             LambdaExpr {
                 first_param_pat,

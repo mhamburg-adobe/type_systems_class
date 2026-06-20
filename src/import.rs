@@ -75,9 +75,11 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                 &let_expr.def_expr,
                 &let_expr.body_expr,
             ),
-            SE::Lambda(lambda_expr) => {
-                self.import_lambda(&lambda_expr.first_param_pat, &lambda_expr.extra_param_pats, &lambda_expr.body_expr)
-            }
+            SE::Lambda(lambda_expr) => self.import_lambda(
+                &lambda_expr.first_param_pat,
+                &lambda_expr.extra_param_pats,
+                &lambda_expr.body_expr,
+            ),
             SE::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
             SE::Do(sub_expr) => self.import_expr(sub_expr),
             SE::Unit => Ok(Expr::Unit),
@@ -210,12 +212,13 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         body_expr: &S::Expr,
     ) -> Result<Expr, Error> {
         let param_pat = self.import_pattern(first_param_pat)?;
-        let inner_expr = self.with_pattern_vars(&param_pat, |ctx|
+        let inner_expr = self.with_pattern_vars(&param_pat, |ctx| {
             if extra_param_pats.is_empty() {
                 ctx.import_expr(body_expr)
             } else {
                 ctx.import_lambda(&extra_param_pats[0], &extra_param_pats[1..], body_expr)
-            })?;
+            }
+        })?;
         Ok(Expr::lambda(param_pat, inner_expr))
     }
 

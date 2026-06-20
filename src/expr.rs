@@ -28,7 +28,7 @@ pub struct ApplyExpr {
 
 #[derive(Debug, Clone)]
 pub struct LambdaExpr {
-    pub param_name: ValueName,
+    pub param_pat: Pattern,
     pub body_expr: Expr,
 }
 
@@ -80,10 +80,10 @@ impl Expr {
         )
     }
 
-    pub fn lambda(param_name: ValueName, body_expr: Expr) -> Self {
+    pub fn lambda(param_pat: Pattern, body_expr: Expr) -> Self {
         Self::Lambda(
             LambdaExpr {
-                param_name,
+                param_pat,
                 body_expr,
             }
             .into(),

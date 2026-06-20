@@ -221,7 +221,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                     ctx.import_lambda(remaining_params, body_expr)
                 }
             })?;
-            Ok(Expr::lambda(var_name.clone(), inner_expr))
+            Ok(Expr::lambda(Pattern::Simple(PatternElement::Var(var_name.clone())), inner_expr))
         }
     }
 

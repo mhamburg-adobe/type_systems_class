@@ -35,7 +35,8 @@ pub enum InternalError {
     VariableNotFound(ValueName),
 }
 
-/* The primary entry point checks a value definition. */
+/* The primary entry point checks a value definition. Note how this
+parallels the simpler case for let expressions. */
 
 pub fn check_value_definition(
     value_name: &ValueName,
@@ -45,50 +46,43 @@ pub fn check_value_definition(
     let mut ctx = Context::new();
 
     match (opt_global_type_decl, allow_recursion(def_expr)) {
-        (Some(global_type_decl), true) => {
+        (Some(global_type_decl), recursive) => {
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
-            let var_type = VariableType::Declaration(local_type_decl.clone());
+            let var_type = if recursive {
+                VariableType::Declaration(local_type_decl.clone())
+            } else {
+                VariableType::IllegalRecursion
+            };
             ctx.with_vars_check_expr_type_decl(
                 &[(value_name.clone(), var_type)],
                 local_type_decl,
-                def_expr,
+                def_expr
             )?;
             Ok(global_type_decl.clone())
+        },
+        ( None, false ) => {
+            let inferred_type =
+                ctx.with_vars_infer_expr_type(
+                    &[(value_name.clone(), VariableType::IllegalRecursion)],
+                    def_expr)?;
+                let inferred_global_type_decl = ctx.generalize_type_instance(inferred_type);
+                Ok(inferred_global_type_decl)
+                }
+        ( None, true ) => {
+            let inference_variable_type_instance = ctx.create_inference_variable_type_instance();
+                ctx.with_vars_check_expr_type(
+                    &[(value_name.clone(), VariableType::Instance(inference_variable_type_instance.clone()))],
+                    inference_variable_type_instance.clone(),
+                    def_expr)?;
+                let inferred_global_type_decl = ctx.generalize_type_instance(inference_variable_type_instance);
+                Ok(inferred_global_type_decl)
         }
-        (Some(global_type_decl), false) => {
-            let local_type_decl =
-                ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
-            ctx.with_vars_check_expr_type_decl(
-                &[(value_name.clone(), VariableType::IllegalRecursion)],
-                local_type_decl,
-                def_expr,
-            )?;
-            Ok(global_type_decl.clone())
-        }
-        (None, false) => {
-            let inferred_type = ctx.with_vars_infer_expr_type(
-                &[(value_name.clone(), VariableType::IllegalRecursion)],
-                def_expr,
-            )?;
-            Ok(ctx.generalize_type_instance(inferred_type))
-        }
-        (None, true) => {
-            let var_type_instance = ctx.create_inference_variable_type_instance();
-            ctx.with_vars_check_expr_type(
-                &[(
-                    value_name.clone(),
-                    VariableType::Instance(var_type_instance.clone()),
-                )],
-                var_type_instance.clone(),
-                def_expr,
-            )?;
-            Ok(ctx.generalize_type_instance(var_type_instance))
+
         }
     }
-}
 
-/* When we are reasoning about types, we use type expressions extended
+    /* When we are reasoning about types, we use type expressions extended
 with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */

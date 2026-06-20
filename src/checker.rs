@@ -453,7 +453,7 @@ impl Context {
                             .map(VariableType::Declaration),
                     )
                     .collect();
-                let def_var_types = if allow_tuple_recursion(def_expr) {
+                let def_var_types = if allow_recursion(def_expr) {
                     body_var_types.clone()
                 } else {
                     disallow_recursion(&body_var_types)
@@ -477,7 +477,7 @@ impl Context {
                         opt_var_name.map(|var_name| (var_name, var_type))
                     })
                     .collect();
-                let def_var_types = if allow_tuple_recursion(def_expr) {
+                let def_var_types = if allow_recursion(def_expr) {
                     body_var_types.clone()
                 } else {
                     disallow_recursion(&body_var_types)
@@ -637,17 +637,12 @@ definition expressions. In the simple case, we allow this for lambda
 expressions. */
 
 fn allow_recursion(expr: &Expr) -> bool {
-    matches!(expr, Expr::Lambda(..))
-}
-
-/* When dealing with tuples, we allow recursion if the expression is
-a tuple of expressions that allow recursion. */
-
-fn allow_tuple_recursion(expr: &Expr) -> bool {
-    if let Expr::Tuple(elements) = expr {
-        elements.iter().all(allow_recursion)
-    } else {
-        false
+    match expr {
+        Expr::Lambda(..) => true,
+        Expr::Unit => true,
+        Expr::Const(..) => true,
+        Expr::Tuple(elements) => elements.iter().all(allow_recursion),
+        _ => false
     }
 }
 

@@ -57,30 +57,34 @@ pub fn check_value_definition(
             ctx.with_vars_check_expr_type_decl(
                 &[(value_name.clone(), var_type)],
                 local_type_decl,
-                def_expr
+                def_expr,
             )?;
             Ok(global_type_decl.clone())
-        },
-        ( None, false ) => {
-            let inferred_type =
-                ctx.with_vars_infer_expr_type(
-                    &[(value_name.clone(), VariableType::IllegalRecursion)],
-                    def_expr)?;
-                let inferred_global_type_decl = ctx.generalize_type_instance(inferred_type);
-                Ok(inferred_global_type_decl)
-                }
-        ( None, true ) => {
-            let inference_variable_type_instance = ctx.create_inference_variable_type_instance();
-                ctx.with_vars_check_expr_type(
-                    &[(value_name.clone(), VariableType::Instance(inference_variable_type_instance.clone()))],
-                    inference_variable_type_instance.clone(),
-                    def_expr)?;
-                let inferred_global_type_decl = ctx.generalize_type_instance(inference_variable_type_instance);
-                Ok(inferred_global_type_decl)
         }
-
+        (None, false) => {
+            let inferred_type = ctx.with_vars_infer_expr_type(
+                &[(value_name.clone(), VariableType::IllegalRecursion)],
+                def_expr,
+            )?;
+            let inferred_global_type_decl = ctx.generalize_type_instance(inferred_type);
+            Ok(inferred_global_type_decl)
+        }
+        (None, true) => {
+            let inference_variable_type_instance = ctx.create_inference_variable_type_instance();
+            ctx.with_vars_check_expr_type(
+                &[(
+                    value_name.clone(),
+                    VariableType::Instance(inference_variable_type_instance.clone()),
+                )],
+                inference_variable_type_instance.clone(),
+                def_expr,
+            )?;
+            let inferred_global_type_decl =
+                ctx.generalize_type_instance(inference_variable_type_instance);
+            Ok(inferred_global_type_decl)
         }
     }
+}
 
 /* When we are reasoning about types, we use type expressions extended
 with inference variables and skolem constants. Inference variables

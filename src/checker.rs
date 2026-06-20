@@ -350,6 +350,10 @@ impl Context {
                 self.with_split_want_function(
                     want_type_instance,
                     |inner_ctx, split_param_type_instance, split_result_type_instance| {
+                        // FIXME: Is this how I want to proceed with the parameter types? Do I
+                        // have the right ordering. This almost certainly works for the rank-1
+                        // case but it may need further thought and testing for the higher-ranks
+                        // case.
                         inner_ctx.with_want_type_instance(
                             param_pat_type_instance,
                             |inner_ctx2, want_param_pat_type_instance| {

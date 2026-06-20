@@ -82,7 +82,7 @@ pub fn check_value_definition(
         }
     }
 
-    /* When we are reasoning about types, we use type expressions extended
+/* When we are reasoning about types, we use type expressions extended
 with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */

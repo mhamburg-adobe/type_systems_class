@@ -33,7 +33,6 @@ such usage does not represent an illegal recursion.  */
 
 pub enum Error {
     UndefinedVariable(ValueName),
-    LambdasMustHaveParameters,
     UnitNotAllowedInLetTuple,
     NestedTuplesNotAllowedInLetTuple,
 }

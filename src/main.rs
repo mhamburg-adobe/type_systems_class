@@ -168,9 +168,6 @@ impl std::fmt::Display for Error {
                 "(Internal Error) No defintion was found for local name {}",
                 var_name
             ),
-            Error::Import(import::Error::LambdasMustHaveParameters) => {
-                write!(f, "Lambdas must have parameters")
-            }
             Error::Import(import::Error::UndefinedVariable(var_name)) => {
                 write!(f, "No definition was found for {}", var_name)
             }

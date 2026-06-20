@@ -77,7 +77,7 @@ impl<'e, E: EnvLookup> Context<'e, E> {
                 &let_expr.body_expr,
             ),
             SE::Lambda(lambda_expr) => {
-                self.import_lambda(&lambda_expr.param_names, &lambda_expr.body_expr)
+                self.import_lambda(&lambda_expr.first_param_pat, &lambda_expr.extra_param_pats, &lambda_expr.body_expr)
             }
             SE::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
             SE::Do(sub_expr) => self.import_expr(sub_expr),
@@ -206,23 +206,18 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 
     fn import_lambda(
         &mut self,
-        param_names: &[ValueName],
+        first_param_pat: &S::Pattern,
+        extra_param_pats: &[S::Pattern],
         body_expr: &S::Expr,
     ) -> Result<Expr, Error> {
-        if param_names.is_empty() {
-            Err(Error::LambdasMustHaveParameters)
-        } else {
-            let var_name = &param_names[0];
-            let inner_expr = self.with_active_local_value_name(var_name, |ctx| {
-                let remaining_params = &param_names[1..];
-                if remaining_params.is_empty() {
-                    ctx.import_expr(body_expr)
-                } else {
-                    ctx.import_lambda(remaining_params, body_expr)
-                }
+        let param_pat = self.import_pattern(first_param_pat)?;
+        let inner_expr = self.with_pattern_vars(&param_pat, |ctx|
+            if extra_param_pats.is_empty() {
+                ctx.import_expr(body_expr)
+            } else {
+                ctx.import_lambda(&extra_param_pats[0], &extra_param_pats[1..], body_expr)
             })?;
-            Ok(Expr::lambda(Pattern::Simple(PatternElement::Var(var_name.clone())), inner_expr))
-        }
+        Ok(Expr::lambda(param_pat, inner_expr))
     }
 
     fn import_if(&mut self, branches: &[S::IfBranch], else_expr: &S::Expr) -> Result<Expr, Error> {

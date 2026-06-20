@@ -272,7 +272,8 @@ pub struct LetExpr {
 
 #[derive(Debug, Clone)]
 pub struct LambdaExpr {
-    pub param_names: Box<[ValueName]>,
+    pub first_param_pat: Pattern,
+    pub extra_param_pats: Box<[Pattern]>,
     pub body_expr: Expr,
 }
 
@@ -320,10 +321,11 @@ impl Expr {
         )
     }
 
-    fn lambda(param_names: &[ValueName], body_expr: Expr) -> Self {
+    fn lambda(first_param_pat : Pattern, extra_param_pats: &[Pattern], body_expr: Expr) -> Self {
         Self::Lambda(
             LambdaExpr {
-                param_names: param_names.into(),
+                first_param_pat,
+                extra_param_pats: extra_param_pats.into(),
                 body_expr,
             }
             .into(),
@@ -1009,17 +1011,16 @@ fn require_if_branch<'a>(tokens: &mut TokenSeq<'a>) -> Result<syntax::IfBranch, 
 fn expect_lambda_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
     parse_guarded(outer, |tokens| {
         expect_token(tokens, TkLambda)?;
-        let mut param_names = Vec::with_capacity(1);
-        let var_name = require_value_name(tokens)?;
-        param_names.push(var_name);
+        let mut extra_param_pats = Vec::with_capacity(1);
+        let first_param_pat = require_pattern(tokens)?;
         while peek_token(tokens) != TkHeavyArrow {
-            let var_name = require_value_name(tokens)?;
-            param_names.push(var_name)
+            let extra_param_pat = require_pattern(tokens)?;
+            extra_param_pats.push(extra_param_pat)
         }
         require_token(tokens, TkHeavyArrow)?;
         let body_expr = require_block_expr(tokens)?;
         require_token(tokens, TkEnd)?;
-        Ok(Expr::lambda(&param_names, body_expr))
+        Ok(Expr::lambda(first_param_pat, &extra_param_pats, body_expr))
     })
 }
 

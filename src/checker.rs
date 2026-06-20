@@ -486,7 +486,7 @@ impl Context {
                     .iter()
                     .map(pattern_element_to_opt_var_name)
                     .zip(inference_variables.into_iter().map(VariableType::Instance))
-                    .filter_map(|(opt_var_name,var_type)| match opt_var_name { Some(var_name) => Some((var_name,var_type)), None => None })
+                    .filter_map(|(opt_var_name,var_type)| opt_var_name.map(|var_name| (var_name, var_type)))
                     .collect();
                 let def_var_types = if allow_tuple_recursion(def_expr) {
                     body_var_types.clone()

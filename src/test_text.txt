@@ -18,6 +18,14 @@ def list_map =
             list
     end
 
+def an_integer =
+    let ( f, ( g, h ), j ) = ( #String, ( #Bool, #Int ), #Baz );
+    h
+
+def not_an_integer =
+    let ( f, ( g, h ), j ) : ( Float, Float, Float ) = ( #String, ( #Bool, #Int ), #Baz );
+    h
+
 def select: Bool -> a -> a -> a =
     lam cond true_branch false_branch =>
         if cond then

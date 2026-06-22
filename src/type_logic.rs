@@ -18,7 +18,8 @@ pub enum Error<E> {
     SkolemMismatch(usize, TypeVarName, usize, TypeVarName),
     TypeMismatch(TypeInstance, TypeInstance),
     RepeatedVariableNameInPattern(ValueName),
-    TypeDeclExprDoesNotMatchUnitPattern(TypeDeclExpr),
+    TypeDeclarationDoesNotMatchUnitPattern(TypeDeclExpr),
+    TypeDeclarationDoesNotMatchTuplePattern(TypeDeclExpr),
     InternalErrorUnresolvedAlreadyResolved,
     Ext(E),
 }
@@ -931,7 +932,13 @@ impl Context {
                     Ok(())
                 }
             }
-            P::Unit => self.check_type_decl_expr_matches_unit_pattern(type_decl_expr),
+            P::Unit => {
+        use TypeDeclExpr as TDE;
+        match type_decl_expr {
+            TDE::Unit => Ok(()),
+            TDE::Apply(_) | TDE::Func(_) | TDE::Ext(DeclExtension::Skolem(_)) | TDE::Ext(DeclExtension::TypeVar(_)) | TDE::Named(_)
+                | TDE::Tuple(_) => Err(Error::TypeDeclarationDoesNotMatchUnitPattern(type_decl_expr.clone()))
+        } }
             P::Tuple(pattern_elements) => {
                 let type_decl_expr_elements =
                     self.split_type_decl_expr_tuple(pattern_elements.len(), type_decl_expr)?;
@@ -949,19 +956,23 @@ impl Context {
         }
     }
 
-    fn check_type_decl_expr_matches_unit_pattern<E>(
-        &mut self,
-        type_decl_expr: &TypeDeclExpr,
-    ) -> Result<(), Error<E>> {
-        Err(Error::NotYetImplemented)
-    }
-
     fn split_type_decl_expr_tuple<E>(
         &mut self,
         count: usize,
         type_decl_expr: &TypeDeclExpr,
     ) -> Result<Vec<TypeDeclExpr>, Error<E>> {
-        Err(Error::NotYetImplemented)
+                use TypeDeclExpr as TDE;
+        match type_decl_expr {
+            TDE::Unit | TDE::Named(_) | TDE::Apply(_) | TDE::Func(_) | TDE::Ext(DeclExtension::TypeVar(_))
+                | TDE::Ext(DeclExtension::Skolem(_)) =>
+                Err(Error::TypeDeclarationDoesNotMatchTuplePattern(type_decl_expr.clone())),
+            TDE::Tuple(elements) =>
+                if elements.len() == count {
+                    Ok(elements.to_vec())
+                } else {
+                    Err(Error::TupleSizeMismatch(count,elements.len() ))
+                }
+        }
     }
 
     pub fn infer_type_instance_and_bindings_for_pattern<E>(

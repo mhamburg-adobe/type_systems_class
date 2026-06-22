@@ -675,12 +675,15 @@ impl Context {
     /* We will search the stack using a linear search. This should not be expensive since there
     are generally few type variables in play. */
 
-    fn find_active_type_var_replacement(&self, type_var_name: &TypeVarName) -> Option<TypeDeclExpr> {
-    self.active_type_vars
-        .iter()
-        .rev()
-        .find(|entry| entry.type_var_name == *type_var_name)
-        .map(|entry| TypeDeclExpr::skolem(entry.skolem_id))
+    fn find_active_type_var_replacement(
+        &self,
+        type_var_name: &TypeVarName,
+    ) -> Option<TypeDeclExpr> {
+        self.active_type_vars
+            .iter()
+            .rev()
+            .find(|entry| entry.type_var_name == *type_var_name)
+            .map(|entry| TypeDeclExpr::skolem(entry.skolem_id))
     }
 }
 
@@ -783,40 +786,47 @@ scope and so operates via callbacks. */
 
 impl Context {
     pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
-        let mut type_var_replacements : Vec<(TypeVarName, TypeInstance)> = Vec::new();
-        type_decl.type_expr.bind(&mut |ext| {
-            match ext {
-                DeclExtension::Skolem(skolem_id) => TypeInstance::meta_var(MetaVar::Skolem(*skolem_id)),
-                DeclExtension::TypeVar(type_var_name) =>
-                    match type_var_replacements.iter().find(|(tv_name, _)| tv_name == type_var_name) {
-                        Some((_, type_instance)) => type_instance.clone(),
-                        None => {
-                            let inference_variable_type_instance = self.create_inference_variable_type_instance();
-                            type_var_replacements.push((type_var_name.clone(), inference_variable_type_instance.clone()));
-                            inference_variable_type_instance
-                        }
-                    }
-            }
+        let mut type_var_replacements: Vec<(TypeVarName, TypeInstance)> = Vec::new();
+        type_decl.type_expr.bind(&mut |ext| match ext {
+            DeclExtension::Skolem(skolem_id) => TypeInstance::meta_var(MetaVar::Skolem(*skolem_id)),
+            DeclExtension::TypeVar(type_var_name) => match type_var_replacements
+                .iter()
+                .find(|(tv_name, _)| tv_name == type_var_name)
+            {
+                Some((_, type_instance)) => type_instance.clone(),
+                None => {
+                    let inference_variable_type_instance =
+                        self.create_inference_variable_type_instance();
+                    type_var_replacements.push((
+                        type_var_name.clone(),
+                        inference_variable_type_instance.clone(),
+                    ));
+                    inference_variable_type_instance
+                }
+            },
         })
     }
 
-    fn skolemize_type_decl(&mut self, type_decl: &TypeDecl) -> ( TypeInstance, Vec<ActiveTypeVarEntry> ) {
-        let mut type_var_entries : Vec<ActiveTypeVarEntry> = Vec::new();
-        let type_instance = type_decl.type_expr.map(&mut |ext| {
-            match ext {
-                DeclExtension::Skolem(skolem_id) => MetaVar::Skolem(*skolem_id),
-                DeclExtension::TypeVar(type_var_name) =>
-                    match type_var_entries.iter().find(|entry| entry.type_var_name == *type_var_name ) {
-                        Some(entry) => MetaVar::Skolem(entry.skolem_id),
-                        None => {
-                            let skolem_id = self.create_skolem_id(type_var_name.clone());
-                            type_var_entries.push(ActiveTypeVarEntry::new(type_var_name, skolem_id));
-                            MetaVar::Skolem(skolem_id)
-                        }
-                    }
-            }
+    fn skolemize_type_decl(
+        &mut self,
+        type_decl: &TypeDecl,
+    ) -> (TypeInstance, Vec<ActiveTypeVarEntry>) {
+        let mut type_var_entries: Vec<ActiveTypeVarEntry> = Vec::new();
+        let type_instance = type_decl.type_expr.map(&mut |ext| match ext {
+            DeclExtension::Skolem(skolem_id) => MetaVar::Skolem(*skolem_id),
+            DeclExtension::TypeVar(type_var_name) => match type_var_entries
+                .iter()
+                .find(|entry| entry.type_var_name == *type_var_name)
+            {
+                Some(entry) => MetaVar::Skolem(entry.skolem_id),
+                None => {
+                    let skolem_id = self.create_skolem_id(type_var_name.clone());
+                    type_var_entries.push(ActiveTypeVarEntry::new(type_var_name, skolem_id));
+                    MetaVar::Skolem(skolem_id)
+                }
+            },
         });
-        ( type_instance, type_var_entries )
+        (type_instance, type_var_entries)
     }
 
     pub fn with_skolemized_type_decl<E, F>(
@@ -828,7 +838,8 @@ impl Context {
         F: FnOnce(&mut Self, &[ActiveTypeVarEntry], TypeInstance) -> Result<(), Error<E>>,
     {
         self.with_nested_scope(|inner_ctx| {
-            let (skolemized_type_instance, variable_replacements) = inner_ctx.skolemize_type_decl(type_decl);
+            let (skolemized_type_instance, variable_replacements) =
+                inner_ctx.skolemize_type_decl(type_decl);
             inner(inner_ctx, &variable_replacements, skolemized_type_instance)
         })
     }
@@ -841,17 +852,20 @@ impl Context {
         &mut self,
         global_type_decl: &GlobalTypeDecl,
     ) -> TypeInstance {
-        let mut type_var_replacements : Vec<(TypeVarName, MetaVar)> = Vec::new();
-        global_type_decl.type_expr().map(&mut |type_var_name|
-            match type_var_replacements.iter().find(|(tv_name, _)| tv_name == type_var_name) {
+        let mut type_var_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
+        global_type_decl
+            .type_expr()
+            .map(&mut |type_var_name| match type_var_replacements
+                .iter()
+                .find(|(tv_name, _)| tv_name == type_var_name)
+            {
                 Some((_, inference_meta_var)) => inference_meta_var.clone(),
                 None => {
                     let inference_meta_var = self.create_inference_variable_meta_var();
                     type_var_replacements.push((type_var_name.clone(), inference_meta_var.clone()));
                     inference_meta_var
                 }
-            }
-        )
+            })
     }
 
     /* We can also import a GlobalTypeDecl as a lexical TypeDecl using a stack
@@ -911,12 +925,19 @@ impl Context {
                 }
             }
             P::Unit => {
-        use TypeDeclExpr as TDE;
-        match type_decl_expr {
-            TDE::Unit => Ok(()),
-            TDE::Apply(_) | TDE::Func(_) | TDE::Ext(DeclExtension::Skolem(_)) | TDE::Ext(DeclExtension::TypeVar(_)) | TDE::Named(_)
-                | TDE::Tuple(_) => Err(Error::TypeDeclarationDoesNotMatchUnitPattern(type_decl_expr.clone()))
-        } }
+                use TypeDeclExpr as TDE;
+                match type_decl_expr {
+                    TDE::Unit => Ok(()),
+                    TDE::Apply(_)
+                    | TDE::Func(_)
+                    | TDE::Ext(DeclExtension::Skolem(_))
+                    | TDE::Ext(DeclExtension::TypeVar(_))
+                    | TDE::Named(_)
+                    | TDE::Tuple(_) => Err(Error::TypeDeclarationDoesNotMatchUnitPattern(
+                        type_decl_expr.clone(),
+                    )),
+                }
+            }
             P::Tuple(pattern_elements) => {
                 let type_decl_expr_elements =
                     self.split_type_decl_expr_tuple(pattern_elements.len(), type_decl_expr)?;
@@ -939,17 +960,23 @@ impl Context {
         count: usize,
         type_decl_expr: &TypeDeclExpr,
     ) -> Result<Vec<TypeDeclExpr>, Error<E>> {
-                use TypeDeclExpr as TDE;
+        use TypeDeclExpr as TDE;
         match type_decl_expr {
-            TDE::Unit | TDE::Named(_) | TDE::Apply(_) | TDE::Func(_) | TDE::Ext(DeclExtension::TypeVar(_))
-                | TDE::Ext(DeclExtension::Skolem(_)) =>
-                Err(Error::TypeDeclarationDoesNotMatchTuplePattern(type_decl_expr.clone())),
-            TDE::Tuple(elements) =>
+            TDE::Unit
+            | TDE::Named(_)
+            | TDE::Apply(_)
+            | TDE::Func(_)
+            | TDE::Ext(DeclExtension::TypeVar(_))
+            | TDE::Ext(DeclExtension::Skolem(_)) => Err(
+                Error::TypeDeclarationDoesNotMatchTuplePattern(type_decl_expr.clone()),
+            ),
+            TDE::Tuple(elements) => {
                 if elements.len() == count {
                     Ok(elements.to_vec())
                 } else {
-                    Err(Error::TupleSizeMismatch(count,elements.len() ))
+                    Err(Error::TupleSizeMismatch(count, elements.len()))
                 }
+            }
         }
     }
 

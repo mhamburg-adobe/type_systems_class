@@ -173,14 +173,18 @@ impl std::fmt::Display for Error {
                 "The variable {} appears multiple times within the pattern",
                 var_name
             ),
-            Error::Checker(checker::Error::TypeDeclarationDoesNotMatchUnitPattern(type_decl_expr)) => {
+            Error::Checker(checker::Error::TypeDeclarationDoesNotMatchUnitPattern(
+                type_decl_expr,
+            )) => {
                 write!(
                     f,
                     "The type expression {} does not match the unit pattern",
                     type_decl_expr
                 )
             }
-            Error::Checker(checker::Error::TypeDeclarationDoesNotMatchTuplePattern(type_decl_expr)) => {
+            Error::Checker(checker::Error::TypeDeclarationDoesNotMatchTuplePattern(
+                type_decl_expr,
+            )) => {
                 write!(
                     f,
                     "The type expression {} does not match a tuple pattern",

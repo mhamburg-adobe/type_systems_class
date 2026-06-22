@@ -885,7 +885,11 @@ impl Context {
             );
         TypeDecl::new(type_decl_expr)
     }
+}
 
+/* Pattern support */
+
+impl Context {
     /* Split a type declaration over a pattern returning a mapping from pattern variable names
     to type declarations. */
 
@@ -979,6 +983,8 @@ impl Context {
             }
         }
     }
+
+    /* If we don't have a type declaraton, we can synthesize a type from the pattern itself. */
 
     pub fn infer_type_instance_and_bindings_for_pattern<E>(
         &mut self,

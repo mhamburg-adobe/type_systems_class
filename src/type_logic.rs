@@ -9,10 +9,8 @@ extending with other errors. This supports nested use of the type logic context.
 
 #[derive(Debug)]
 pub enum Error<E> {
-    NotYetImplemented,
     CyclicResolution,
     SkolemEscape(usize, TypeVarName),
-    NotATupleDeclaration(TypeDecl),
     TupleSizeMismatch(usize, usize),
     TypeNameMismatch(TypeName, TypeName),
     SkolemMismatch(usize, TypeVarName, usize, TypeVarName),
@@ -759,26 +757,6 @@ impl Context {
         )?;
         inner(self, elements_rc)
     }
-
-    pub fn split_type_decl_tuple<E>(
-        &mut self,
-        count: usize,
-        type_decl: TypeDecl,
-    ) -> Result<Vec<TypeDecl>, Error<E>> {
-        if let TypeExpr::Tuple(elements) = type_decl.type_expr {
-            if elements.len() == count {
-                let element_type_decls = elements
-                    .iter()
-                    .map(|type_decl_expr| TypeDecl::new(type_decl_expr.clone()))
-                    .collect::<Vec<_>>();
-                Ok(element_type_decls)
-            } else {
-                Err(Error::TupleSizeMismatch(count, elements.len()))
-            }
-        } else {
-            Err(Error::NotATupleDeclaration(type_decl))
-        }
-    }
 }
 
 /* Type instances for constants and primitives */
@@ -808,7 +786,7 @@ impl Context {
         let mut type_var_replacements : Vec<(TypeVarName, TypeInstance)> = Vec::new();
         type_decl.type_expr.bind(&mut |ext| {
             match ext {
-                DeclExtension::Skolem(skolem_id) => TypeInstance::meta_var(MetaVar::Skolem(skolem_id.clone())),
+                DeclExtension::Skolem(skolem_id) => TypeInstance::meta_var(MetaVar::Skolem(*skolem_id)),
                 DeclExtension::TypeVar(type_var_name) =>
                     match type_var_replacements.iter().find(|(tv_name, _)| tv_name == type_var_name) {
                         Some((_, type_instance)) => type_instance.clone(),
@@ -826,10 +804,10 @@ impl Context {
         let mut type_var_entries : Vec<ActiveTypeVarEntry> = Vec::new();
         let type_instance = type_decl.type_expr.map(&mut |ext| {
             match ext {
-                DeclExtension::Skolem(skolem_id) => MetaVar::Skolem(skolem_id.clone()),
+                DeclExtension::Skolem(skolem_id) => MetaVar::Skolem(*skolem_id),
                 DeclExtension::TypeVar(type_var_name) =>
                     match type_var_entries.iter().find(|entry| entry.type_var_name == *type_var_name ) {
-                        Some(entry) => MetaVar::Skolem(entry.skolem_id.clone()),
+                        Some(entry) => MetaVar::Skolem(entry.skolem_id),
                         None => {
                             let skolem_id = self.create_skolem_id(type_var_name.clone());
                             type_var_entries.push(ActiveTypeVarEntry::new(type_var_name, skolem_id));

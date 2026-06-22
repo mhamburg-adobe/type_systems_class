@@ -121,7 +121,6 @@ fn process_value_decl(
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
-            Error::Checker(checker::Error::NotYetImplemented) => write!(f, "Not yet implemented"),
             Error::AttemptToRedefine(value_name) => write!(f, "Attempt to redefine {}", value_name),
             Error::Checker(checker::Error::CyclicResolution) => write!(f, "Cyclic type resolution"),
             Error::Checker(checker::Error::SkolemEscape(skolem_index, type_var_name)) => write!(
@@ -129,9 +128,6 @@ impl std::fmt::Display for Error {
                 "Insufficient polymorphsm. The rigid type (skolem) {}:{} escaped its context.",
                 type_var_name, skolem_index
             ),
-            Error::Checker(checker::Error::NotATupleDeclaration(type_decl)) => {
-                write!(f, "{} does not declare a tuple.", type_decl)
-            }
             Error::Checker(checker::Error::TupleSizeMismatch(size_a, size_b)) => write!(
                 f,
                 "Could not unify tuples of sizes {} and {}.",

@@ -258,7 +258,14 @@ impl Context {
                 let unit_type_instance = self.unit_type_instance();
                 self.check_have_type(check_type, unit_type_instance)
             }
-            E::Tuple(element_exprs) => self.check_tuple(check_type, element_exprs),
+            E::Tuple(element_exprs) => match check_type {
+                CheckType::Infer(unresolved_inference) => {
+                    self.infer_tuple(unresolved_inference, element_exprs)
+                }
+                CheckType::Check(want_type_instance) => {
+                    self.check_tuple(want_type_instance, element_exprs)
+                }
+            },
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
                 check_type.eval_with_type_instance(|check_type_instance| {
@@ -273,9 +280,18 @@ impl Context {
                 self.check_expr_type(fn_type_instance, &apply_expr.fn_expr)?;
                 self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
             }),
-            E::Lambda(lambda_expr) => {
-                self.check_lambda(check_type, &lambda_expr.param_pat, &lambda_expr.body_expr)
-            }
+            E::Lambda(lambda_expr) => match check_type {
+                CheckType::Infer(unresolved_inference) => self.infer_lambda(
+                    unresolved_inference,
+                    &lambda_expr.param_pat,
+                    &lambda_expr.body_expr,
+                ),
+                CheckType::Check(want_type_instance) => self.check_lambda(
+                    want_type_instance,
+                    &lambda_expr.param_pat,
+                    &lambda_expr.body_expr,
+                ),
+            },
             E::LetPat(let_pat_expr) => match &let_pat_expr.pattern {
                 Pattern::Unit => Err(Error::Ext(ErrorExt::LetUnitIsNonSensical)),
                 Pattern::Var(var_name) => self.check_let_single_value(
@@ -303,82 +319,90 @@ impl Context {
         }
     }
 
-    fn check_tuple(&mut self, check_type: CheckType, element_exprs: &[Expr]) -> Result<(), Error> {
-        match check_type {
-            CheckType::Infer(unresolved_inference) => {
-                let inferred_element_type_instances = element_exprs
-                    .iter()
-                    .map(|element_expr| self.infer_expr_type(element_expr))
-                    .collect::<Result<Vec<TypeInstance>, Error>>()?;
-                let tuple_type_instance =
-                    self.create_tuple_type_instance(inferred_element_type_instances);
-                self.resolve_inference_variable(unresolved_inference, tuple_type_instance)
-            }
-            CheckType::Check(want_type_instance) => {
-                self.with_split_want_tuple(
-                    element_exprs.len(),
-                    want_type_instance,
-                    |inner_ctx, element_type_instances| {
-                        // Check each element. split_tuple should have ensured that the counts match.
-                        assert!(element_exprs.len() == element_type_instances.len());
-                        for (expr, expr_type_instance) in
-                            element_exprs.iter().zip(element_type_instances.iter())
-                        {
-                            // We need to clone because we may not own the slice inside element_type_instances.
-                            inner_ctx.check_expr_type(expr_type_instance.clone(), expr)?;
-                        }
-                        // If successful, report it
-                        Ok(())
-                    },
-                )
-            }
-        }
+    fn infer_tuple(
+        &mut self,
+        unresolved_inference: UnresolvedInference,
+        element_exprs: &[Expr],
+    ) -> Result<(), Error> {
+        let inferred_element_type_instances = element_exprs
+            .iter()
+            .map(|element_expr| self.infer_expr_type(element_expr))
+            .collect::<Result<Vec<TypeInstance>, Error>>()?;
+        let tuple_type_instance = self.create_tuple_type_instance(inferred_element_type_instances);
+        self.resolve_inference_variable(unresolved_inference, tuple_type_instance)
     }
 
-    fn check_lambda(
+    fn check_tuple(
         &mut self,
-        check_type: CheckType,
+        want_type_instance: WantTypeInstance,
+        element_exprs: &[Expr],
+    ) -> Result<(), Error> {
+        self.with_split_want_tuple(
+            element_exprs.len(),
+            want_type_instance,
+            |inner_ctx, element_type_instances| {
+                // Check each element. split_tuple should have ensured that the counts match.
+                assert!(element_exprs.len() == element_type_instances.len());
+                for (expr, expr_type_instance) in
+                    element_exprs.iter().zip(element_type_instances.iter())
+                {
+                    // We need to clone because we may not own the slice inside element_type_instances.
+                    inner_ctx.check_expr_type(expr_type_instance.clone(), expr)?;
+                }
+                // If successful, report it
+                Ok(())
+            },
+        )
+    }
+
+    fn infer_lambda(
+        &mut self,
+        unresolved_inference: UnresolvedInference,
         param_pat: &Pattern,
         body_expr: &Expr,
     ) -> Result<(), Error> {
         let (param_pat_type_instance, param_var_bindings) =
             self.infer_pattern_type_and_variable_bindings(param_pat)?;
-        match check_type {
-            CheckType::Infer(unresolved_inference) => {
-                // We create the param and result types and then use inference to fill them in.
-                let result_type_instance =
-                    self.with_vars_infer_expr_type(&param_var_bindings, body_expr)?;
-                let func_type_instance =
-                    self.create_func_type_instance(param_pat_type_instance, result_type_instance);
-                self.resolve_inference_variable(unresolved_inference, func_type_instance)
-            }
-            CheckType::Check(want_type_instance) => {
-                // We split the want type as a function and then check its logic.
-                self.with_split_want_function(
-                    want_type_instance,
-                    |inner_ctx, split_param_type_instance, split_result_type_instance| {
-                        // FIXME: Is this how I want to proceed with the parameter types? Do I
-                        // have the right ordering. This almost certainly works for the rank-1
-                        // case but it may need further thought and testing for the higher-ranks
-                        // case.
-                        inner_ctx.with_want_type_instance(
-                            param_pat_type_instance,
-                            |inner_ctx2, want_param_pat_type_instance| {
-                                inner_ctx2.check_want_have(
-                                    want_param_pat_type_instance,
-                                    split_param_type_instance,
-                                )
-                            },
-                        )?;
-                        inner_ctx.with_vars_check_expr_type(
-                            &param_var_bindings,
-                            split_result_type_instance,
-                            body_expr,
+        // We create the param and result types and then use inference to fill them in.
+        let result_type_instance =
+            self.with_vars_infer_expr_type(&param_var_bindings, body_expr)?;
+        let func_type_instance =
+            self.create_func_type_instance(param_pat_type_instance, result_type_instance);
+        self.resolve_inference_variable(unresolved_inference, func_type_instance)
+    }
+
+    fn check_lambda(
+        &mut self,
+        want_type_instance: WantTypeInstance,
+        param_pat: &Pattern,
+        body_expr: &Expr,
+    ) -> Result<(), Error> {
+        let (param_pat_type_instance, param_var_bindings) =
+            self.infer_pattern_type_and_variable_bindings(param_pat)?;
+        // We split the want type as a function and then check its logic.
+        self.with_split_want_function(
+            want_type_instance,
+            |inner_ctx, split_param_type_instance, split_result_type_instance| {
+                // FIXME: Is this how I want to proceed with the parameter types? Do I
+                // have the right ordering. This almost certainly works for the rank-1
+                // case but it may need further thought and testing for the higher-ranks
+                // case.
+                inner_ctx.with_want_type_instance(
+                    param_pat_type_instance,
+                    |inner_ctx2, want_param_pat_type_instance| {
+                        inner_ctx2.check_want_have(
+                            want_param_pat_type_instance,
+                            split_param_type_instance,
                         )
                     },
+                )?;
+                inner_ctx.with_vars_check_expr_type(
+                    &param_var_bindings,
+                    split_result_type_instance,
+                    body_expr,
                 )
-            }
-        }
+            },
+        )
     }
 
     fn check_let_single_value(

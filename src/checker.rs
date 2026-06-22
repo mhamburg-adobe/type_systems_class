@@ -6,7 +6,7 @@ use crate::names::{TypeName, ValueName};
 use crate::pattern;
 use crate::type_logic;
 use expr::Expr;
-use pattern::{Pattern};
+use pattern::Pattern;
 use std::rc::Rc;
 
 /* We set up our error type based on an extension of the type logic. This way we can call into scoped logic
@@ -272,32 +272,30 @@ impl Context {
             E::Lambda(lambda_expr) => {
                 self.check_lambda(check_type, &lambda_expr.param_pat, &lambda_expr.body_expr)
             }
-            E::LetPat(let_pat_expr) => {
-                match &let_pat_expr.pattern {
-                    Pattern::Unit => Err(Error::Ext(ErrorExt::LetUnitIsNonSensical)),
-                    Pattern::Var(var_name) => self.check_let_single_value(
-                        check_type,
-                        Some(var_name.clone()),
-                        &let_pat_expr.opt_type_decl,
-                        &let_pat_expr.def_expr,
-                        &let_pat_expr.body_expr,
-                    ),
-                    Pattern::Blank(_) => self.check_let_single_value(
-                        check_type,
-                        None,
-                        &let_pat_expr.opt_type_decl,
-                        &let_pat_expr.def_expr,
-                        &let_pat_expr.body_expr,
-                    ),
-                    pattern => self.check_let_pattern(
-                        check_type,
-                        pattern,
-                        &let_pat_expr.opt_type_decl,
-                        &let_pat_expr.def_expr,
-                        &let_pat_expr.body_expr,
-                    ),
-                }
-            }
+            E::LetPat(let_pat_expr) => match &let_pat_expr.pattern {
+                Pattern::Unit => Err(Error::Ext(ErrorExt::LetUnitIsNonSensical)),
+                Pattern::Var(var_name) => self.check_let_single_value(
+                    check_type,
+                    Some(var_name.clone()),
+                    &let_pat_expr.opt_type_decl,
+                    &let_pat_expr.def_expr,
+                    &let_pat_expr.body_expr,
+                ),
+                Pattern::Blank(_) => self.check_let_single_value(
+                    check_type,
+                    None,
+                    &let_pat_expr.opt_type_decl,
+                    &let_pat_expr.def_expr,
+                    &let_pat_expr.body_expr,
+                ),
+                pattern => self.check_let_pattern(
+                    check_type,
+                    pattern,
+                    &let_pat_expr.opt_type_decl,
+                    &let_pat_expr.def_expr,
+                    &let_pat_expr.body_expr,
+                ),
+            },
         }
     }
 
@@ -447,7 +445,8 @@ impl Context {
             Some(global_type_decl) => {
                 let lexical_type_decl =
                     self.import_global_type_decl_as_lexical_type_decl(global_type_decl);
-                let body_var_types = self.split_type_decl_over_pattern(&lexical_type_decl, pattern)?;
+                let body_var_types =
+                    self.split_type_decl_over_pattern(&lexical_type_decl, pattern)?;
                 let def_var_types = if allow_recursion(def_expr) {
                     body_var_types.clone()
                 } else {
@@ -459,7 +458,8 @@ impl Context {
                 self.with_vars_check_expr_type_decl(&def_var_types, lexical_type_decl, def_expr)
             }
             None => {
-                let ( def_type, body_var_types ) = self.infer_pattern_type_and_variable_bindings(pattern)?;
+                let (def_type, body_var_types) =
+                    self.infer_pattern_type_and_variable_bindings(pattern)?;
                 let def_var_types = if allow_recursion(def_expr) {
                     body_var_types.clone()
                 } else {
@@ -472,18 +472,35 @@ impl Context {
         }
     }
 
-    fn split_type_decl_over_pattern(&mut self, type_decl: &TypeDecl, pattern: &Pattern) ->
-        Result< Vec<(ValueName, VariableType)>, Error >
-    {
-        let variable_decls = self.type_logic_context.get_mut().split_type_decl_over_pattern( type_decl, pattern)?;
-        let variable_bindings = variable_decls.into_iter().map(|(var_name, var_decl)| (var_name, VariableType::Declaration(var_decl))).collect::<Vec<_>>();
+    fn split_type_decl_over_pattern(
+        &mut self,
+        type_decl: &TypeDecl,
+        pattern: &Pattern,
+    ) -> Result<Vec<(ValueName, VariableType)>, Error> {
+        let variable_decls = self
+            .type_logic_context
+            .get_mut()
+            .split_type_decl_over_pattern(type_decl, pattern)?;
+        let variable_bindings = variable_decls
+            .into_iter()
+            .map(|(var_name, var_decl)| (var_name, VariableType::Declaration(var_decl)))
+            .collect::<Vec<_>>();
         Ok(variable_bindings)
     }
 
-    fn infer_pattern_type_and_variable_bindings(&mut self, pattern: &Pattern) -> Result< ( TypeInstance, Vec<(ValueName, VariableType)> ), Error > {
-        let (type_instance, variable_instances) = self.type_logic_context.get_mut().infer_type_instance_and_bindings_for_pattern(pattern)?;
-        let variable_bindings = variable_instances.into_iter().map(|(var_name, var_instance)| (var_name, VariableType::Instance(var_instance))).collect::<Vec<_>>();
-        Ok( (type_instance, variable_bindings))
+    fn infer_pattern_type_and_variable_bindings(
+        &mut self,
+        pattern: &Pattern,
+    ) -> Result<(TypeInstance, Vec<(ValueName, VariableType)>), Error> {
+        let (type_instance, variable_instances) = self
+            .type_logic_context
+            .get_mut()
+            .infer_type_instance_and_bindings_for_pattern(pattern)?;
+        let variable_bindings = variable_instances
+            .into_iter()
+            .map(|(var_name, var_instance)| (var_name, VariableType::Instance(var_instance)))
+            .collect::<Vec<_>>();
+        Ok((type_instance, variable_bindings))
     }
 
     fn with_vars_check_expr(
@@ -591,7 +608,7 @@ fn allow_recursion(expr: &Expr) -> bool {
         Expr::Unit => true,
         Expr::Const(..) => true,
         Expr::Tuple(elements) => elements.iter().all(allow_recursion),
-        _ => false
+        _ => false,
     }
 }
 

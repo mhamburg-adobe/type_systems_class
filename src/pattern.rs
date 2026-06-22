@@ -47,7 +47,10 @@ impl<'a> core::iter::Iterator for VarIter<'a> {
                 Pattern::Blank(_) => (),
                 Pattern::Unit => (),
                 Pattern::Tuple(elements) => {
-                    elements.iter().rev().for_each(|element| self.stack.push(element));
+                    elements
+                        .iter()
+                        .rev()
+                        .for_each(|element| self.stack.push(element));
                 }
             }
         }

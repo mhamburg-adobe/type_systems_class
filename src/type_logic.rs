@@ -923,69 +923,115 @@ impl Context {
     /* Split a type declaration over a pattern returning a mapping from pattern variable names
     to type declarations. */
 
-    pub fn split_type_decl_over_pattern<E>(&mut self, type_decl: &TypeDecl, pattern: &crate::pattern::Pattern)
-        -> Result< Vec<(crate::names::ValueName,TypeDecl)>, Error<E>> {
+    pub fn split_type_decl_over_pattern<E>(
+        &mut self,
+        type_decl: &TypeDecl,
+        pattern: &crate::pattern::Pattern,
+    ) -> Result<Vec<(crate::names::ValueName, TypeDecl)>, Error<E>> {
         let mut variable_decls = Vec::with_capacity(pattern.iter_vars().count());
-        self.do_split_type_decl_expr_over_pattern(&mut variable_decls,&type_decl.type_expr, pattern)?;
+        self.do_split_type_decl_expr_over_pattern(
+            &mut variable_decls,
+            &type_decl.type_expr,
+            pattern,
+        )?;
         Ok(variable_decls)
     }
 
-    fn do_split_type_decl_expr_over_pattern<E>(&mut self, variable_decls: &mut Vec<(crate::names::ValueName,TypeDecl)>,
-            type_decl_expr: &TypeDeclExpr, pattern: &crate::pattern::Pattern) -> Result<(), Error<E>>
-    {
+    fn do_split_type_decl_expr_over_pattern<E>(
+        &mut self,
+        variable_decls: &mut Vec<(crate::names::ValueName, TypeDecl)>,
+        type_decl_expr: &TypeDeclExpr,
+        pattern: &crate::pattern::Pattern,
+    ) -> Result<(), Error<E>> {
         use crate::pattern::Pattern as P;
         match pattern {
             P::Blank(_) => Ok(()),
-            P::Var(var_name) => if variable_decls.iter().find(|(bound_name,_)| bound_name == var_name).is_some() {
-                Err(Error::RepeatedVariableNameInPattern(var_name.clone()))
-            } else {
-                variable_decls.push((var_name.clone(), TypeDecl::new(type_decl_expr.clone())));
-                Ok(())
+            P::Var(var_name) => {
+                if variable_decls
+                    .iter()
+                    .find(|(bound_name, _)| bound_name == var_name)
+                    .is_some()
+                {
+                    Err(Error::RepeatedVariableNameInPattern(var_name.clone()))
+                } else {
+                    variable_decls.push((var_name.clone(), TypeDecl::new(type_decl_expr.clone())));
+                    Ok(())
+                }
             }
             P::Unit => self.check_type_decl_expr_matches_unit_pattern(type_decl_expr),
             P::Tuple(pattern_elements) => {
-                let type_decl_expr_elements = self.split_type_decl_expr_tuple(pattern_elements.len(), type_decl_expr)?;
-                pattern_elements.iter().zip(type_decl_expr_elements.iter()).try_for_each(|(pattern_element, type_decl_expr_element)|
-                self.do_split_type_decl_expr_over_pattern(variable_decls, type_decl_expr_element, pattern_element))
+                let type_decl_expr_elements =
+                    self.split_type_decl_expr_tuple(pattern_elements.len(), type_decl_expr)?;
+                pattern_elements
+                    .iter()
+                    .zip(type_decl_expr_elements.iter())
+                    .try_for_each(|(pattern_element, type_decl_expr_element)| {
+                        self.do_split_type_decl_expr_over_pattern(
+                            variable_decls,
+                            type_decl_expr_element,
+                            pattern_element,
+                        )
+                    })
             }
         }
     }
 
-    fn check_type_decl_expr_matches_unit_pattern<E>(&mut self, type_decl_expr: &TypeDeclExpr) -> Result<(), Error<E>> {
+    fn check_type_decl_expr_matches_unit_pattern<E>(
+        &mut self,
+        type_decl_expr: &TypeDeclExpr,
+    ) -> Result<(), Error<E>> {
         Err(Error::NotYetImplemented)
     }
 
-    fn split_type_decl_expr_tuple<E>(&mut self, count: usize, type_decl_expr: &TypeDeclExpr) -> Result<Vec<TypeDeclExpr>, Error<E>> {
+    fn split_type_decl_expr_tuple<E>(
+        &mut self,
+        count: usize,
+        type_decl_expr: &TypeDeclExpr,
+    ) -> Result<Vec<TypeDeclExpr>, Error<E>> {
         Err(Error::NotYetImplemented)
     }
 
-    pub fn infer_type_instance_and_bindings_for_pattern<E>(&mut self, pattern: &crate::pattern::Pattern)
-        -> Result< ( TypeInstance, Vec<(ValueName, TypeInstance)>), Error<E>>
-        {
+    pub fn infer_type_instance_and_bindings_for_pattern<E>(
+        &mut self,
+        pattern: &crate::pattern::Pattern,
+    ) -> Result<(TypeInstance, Vec<(ValueName, TypeInstance)>), Error<E>> {
         let mut variable_instances = Vec::with_capacity(pattern.iter_vars().count());
-        let type_instance = self.do_infer_type_instance_and_bindings_for_pattern( &mut variable_instances, pattern)?;
+        let type_instance =
+            self.do_infer_type_instance_and_bindings_for_pattern(&mut variable_instances, pattern)?;
         Ok((type_instance, variable_instances))
     }
 
-    fn do_infer_type_instance_and_bindings_for_pattern<E>(&mut self, variable_instances: &mut Vec<(ValueName, TypeInstance)>,
-        pattern: &crate::pattern::Pattern ) -> Result< TypeInstance, Error<E>> {
+    fn do_infer_type_instance_and_bindings_for_pattern<E>(
+        &mut self,
+        variable_instances: &mut Vec<(ValueName, TypeInstance)>,
+        pattern: &crate::pattern::Pattern,
+    ) -> Result<TypeInstance, Error<E>> {
         use crate::pattern::Pattern as P;
         match pattern {
-            P::Blank(_) => Ok( self.create_inference_variable_type_instance() ),
-            P::Unit => Ok( self.unit_type_instance() ),
-            P::Var(var_name) => if variable_instances.iter().find(|(bound_name, _)| bound_name == var_name).is_some() {
-                Err(Error::RepeatedVariableNameInPattern(var_name.clone()))
-            } else {
-                let type_instance = self.create_inference_variable_type_instance();
-                variable_instances.push((var_name.clone(), type_instance.clone()));
-                Ok(type_instance)
+            P::Blank(_) => Ok(self.create_inference_variable_type_instance()),
+            P::Unit => Ok(self.unit_type_instance()),
+            P::Var(var_name) => {
+                if variable_instances
+                    .iter()
+                    .find(|(bound_name, _)| bound_name == var_name)
+                    .is_some()
+                {
+                    Err(Error::RepeatedVariableNameInPattern(var_name.clone()))
+                } else {
+                    let type_instance = self.create_inference_variable_type_instance();
+                    variable_instances.push((var_name.clone(), type_instance.clone()));
+                    Ok(type_instance)
+                }
             }
             P::Tuple(elements) => {
-                let type_instances =
-                    elements.iter().map(|e| self.do_infer_type_instance_and_bindings_for_pattern(variable_instances, e))
-                        .collect::<Result<Vec<_>, Error<E>>>()?;
+                let type_instances = elements
+                    .iter()
+                    .map(|e| {
+                        self.do_infer_type_instance_and_bindings_for_pattern(variable_instances, e)
+                    })
+                    .collect::<Result<Vec<_>, Error<E>>>()?;
                 Ok(TypeInstance::tuple(type_instances))
             }
         }
-        }
+    }
 }

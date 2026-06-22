@@ -177,11 +177,13 @@ impl std::fmt::Display for Error {
                 "The variable {} appears multiple times within the pattern",
                 var_name
             ),
-            Error::Checker(checker::Error::TypeDeclExprDoesNotMatchUnitPattern(type_decl_expr)) => write!(
-                f,
-                "The type expression {} does not match the unit pattern",
-                type_decl_expr
-            ),
+            Error::Checker(checker::Error::TypeDeclExprDoesNotMatchUnitPattern(type_decl_expr)) => {
+                write!(
+                    f,
+                    "The type expression {} does not match the unit pattern",
+                    type_decl_expr
+                )
+            }
             Error::Checker(checker::Error::Ext(checker::ErrorExt::LetUnitIsNonSensical)) => {
                 write!(f, "let () is non-sensical because it defines no variables")
             }

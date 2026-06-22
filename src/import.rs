@@ -3,7 +3,7 @@
 use crate::expr::Expr;
 use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::names::{TypeName, ValueName};
-use crate::pattern::{Pattern};
+use crate::pattern::Pattern;
 use crate::syntax as S;
 use std::rc::Rc;
 

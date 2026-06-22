@@ -138,6 +138,10 @@ enum VariableType {
     IllegalRecursion,
 }
 
+/* When we track variable bindings, we map names to variable types. */
+
+type VariableBinding = (ValueName, VariableType);
+
 /*
     UnsafeCell and Related Code
 
@@ -162,7 +166,7 @@ enum VariableType {
 
 struct Context {
     type_logic_context: std::cell::UnsafeCell<type_logic::Context>,
-    vars: Vec<(ValueName, VariableType)>,
+    vars: Vec<VariableBinding>,
 }
 
 impl Context {
@@ -476,7 +480,7 @@ impl Context {
         &mut self,
         type_decl: &TypeDecl,
         pattern: &Pattern,
-    ) -> Result<Vec<(ValueName, VariableType)>, Error> {
+    ) -> Result<Vec<VariableBinding>, Error> {
         let variable_decls = self
             .type_logic_context
             .get_mut()
@@ -491,7 +495,7 @@ impl Context {
     fn infer_pattern_type_and_variable_bindings(
         &mut self,
         pattern: &Pattern,
-    ) -> Result<(TypeInstance, Vec<(ValueName, VariableType)>), Error> {
+    ) -> Result<(TypeInstance, Vec<VariableBinding>), Error> {
         let (type_instance, variable_instances) = self
             .type_logic_context
             .get_mut()
@@ -505,7 +509,7 @@ impl Context {
 
     fn with_vars_check_expr(
         &mut self,
-        var_types: &[(ValueName, VariableType)],
+        var_types: &[VariableBinding],
         check_type: CheckType,
         expr: &Expr,
     ) -> Result<(), Error> {
@@ -522,7 +526,7 @@ impl Context {
 
     fn with_vars_check_expr_type(
         &mut self,
-        var_types: &[(ValueName, VariableType)],
+        var_types: &[VariableBinding],
         expr_type_instance: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
@@ -533,7 +537,7 @@ impl Context {
 
     fn with_vars_check_expr_type_decl(
         &mut self,
-        var_types: &[(ValueName, VariableType)],
+        var_types: &[VariableBinding],
         type_decl: TypeDecl,
         expr: &Expr,
     ) -> Result<(), Error> {
@@ -544,7 +548,7 @@ impl Context {
 
     fn with_vars_infer_expr_type(
         &mut self,
-        var_types: &[(ValueName, VariableType)],
+        var_types: &[VariableBinding],
         expr: &Expr,
     ) -> Result<TypeInstance, Error> {
         self.with_vars(var_types, |inner_ctx| inner_ctx.infer_expr_type(expr))
@@ -574,11 +578,7 @@ impl Context {
     optional and will simply not push absent names onto the active variables
     stack. */
 
-    fn with_vars<F, X>(
-        &mut self,
-        var_types: &[(ValueName, VariableType)],
-        inner: F,
-    ) -> Result<X, Error>
+    fn with_vars<F, X>(&mut self, var_types: &[VariableBinding], inner: F) -> Result<X, Error>
     where
         F: FnOnce(&mut Self) -> Result<X, Error>,
     {
@@ -624,7 +624,7 @@ fn disallow_recursion<V: Clone>(
 fn opt_var_name_and_variable_type_to_var_types(
     opt_var_name: &Option<ValueName>,
     var_type: VariableType,
-) -> Vec<(ValueName, VariableType)> {
+) -> Vec<VariableBinding> {
     match opt_var_name {
         Some(var_name) => vec![(var_name.clone(), var_type)],
         None => vec![],

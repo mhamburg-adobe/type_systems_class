@@ -148,8 +148,8 @@ impl TypeDeclExpr {
         Self::ext(DeclExtension::TypeVar(tv_name))
     }
 
-    pub fn meta_var(mv: MetaVar) -> Self {
-        Self::ext(DeclExtension::MetaVar(mv))
+    pub fn skolem(skolem_id: SkolemId) -> Self {
+        Self::ext(DeclExtension::Skolem(skolem_id))
     }
 }
 
@@ -181,14 +181,14 @@ impl std::fmt::Debug for TypeDecl {
 #[derive(Clone)]
 pub enum DeclExtension {
     TypeVar(TypeVarName),
-    MetaVar(MetaVar),
+    Skolem(SkolemId),
 }
 
 impl std::fmt::Display for DeclExtension {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
             DeclExtension::TypeVar(type_var_name) => write!(f, "{}", type_var_name),
-            DeclExtension::MetaVar(mv) => write!(f, "{}", mv),
+            DeclExtension::Skolem(skolem_id) => write!(f, "sk_{}", skolem_id.id),
         }
     }
 }
@@ -197,7 +197,7 @@ impl std::fmt::Debug for DeclExtension {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
             DeclExtension::TypeVar(type_var_name) => write!(f, "{:#?}", type_var_name),
-            DeclExtension::MetaVar(mv) => write!(f, "{:#?}", mv),
+            DeclExtension::Skolem(skolem_id) => write!(f, "sk_{}", skolem_id.id),
         }
     }
 }
@@ -211,31 +211,16 @@ This structure is opaque to the client. */
 #[derive(Clone)]
 pub struct ActiveTypeVarEntry {
     type_var_name: TypeVarName,
-    meta_var: MetaVar,
+    skolem_id: SkolemId,
 }
 
 impl ActiveTypeVarEntry {
-    fn new(type_var_name: &TypeVarName, meta_var: &MetaVar) -> Self {
+    fn new(type_var_name: &TypeVarName, skolem_id: SkolemId) -> Self {
         ActiveTypeVarEntry {
             type_var_name: type_var_name.clone(),
-            meta_var: meta_var.clone(),
+            skolem_id,
         }
     }
-}
-
-/* We will search the stack using the following routine. It is a linear
-search but the stack is likely short. This searches the stack from
-the end.  */
-
-fn find_type_var_replacement(
-    replacements: &[ActiveTypeVarEntry],
-    type_var_name: &TypeVarName,
-) -> Option<MetaVar> {
-    replacements
-        .iter()
-        .rev()
-        .find(|entry| entry.type_var_name == *type_var_name)
-        .map(|entry| entry.meta_var.clone())
 }
 
 /* We wrap want types so that we can apply special treatment.  Note that this
@@ -292,7 +277,7 @@ impl Context {
 /* Skolems */
 
 impl Context {
-    pub fn create_skolem(&mut self, type_var_name: TypeVarName) -> MetaVar {
+    pub fn create_skolem_id(&mut self, type_var_name: TypeVarName) -> SkolemId {
         let skolem_id = SkolemId {
             id: self.skolems.len(),
         };
@@ -300,7 +285,7 @@ impl Context {
             depth: self.current_scope_depth,
             type_var_name,
         });
-        MetaVar::Skolem(skolem_id)
+        skolem_id
     }
 }
 
@@ -688,8 +673,15 @@ impl Context {
         r
     }
 
-    fn find_active_type_var_replacement(&self, type_var_name: &TypeVarName) -> Option<MetaVar> {
-        find_type_var_replacement(&self.active_type_vars, type_var_name)
+    /* We will search the stack using a linear search. This should not be expensive since there
+    are generally few type variables in play. */
+
+    fn find_active_type_var_replacement(&self, type_var_name: &TypeVarName) -> Option<TypeDeclExpr> {
+    self.active_type_vars
+        .iter()
+        .rev()
+        .find(|entry| entry.type_var_name == *type_var_name)
+        .map(|entry| TypeDeclExpr::skolem(entry.skolem_id))
     }
 }
 
@@ -815,7 +807,7 @@ impl Context {
         let mut type_var_replacements : Vec<(TypeVarName, TypeInstance)> = Vec::new();
         type_decl.type_expr.bind(&mut |ext| {
             match ext {
-                DeclExtension::MetaVar(mv) => TypeInstance::meta_var(mv.clone()),
+                DeclExtension::Skolem(skolem_id) => TypeInstance::meta_var(MetaVar::Skolem(skolem_id.clone())),
                 DeclExtension::TypeVar(type_var_name) =>
                     match type_var_replacements.iter().find(|(tv_name, _)| tv_name == type_var_name) {
                         Some((_, type_instance)) => type_instance.clone(),
@@ -833,14 +825,14 @@ impl Context {
         let mut type_var_entries : Vec<ActiveTypeVarEntry> = Vec::new();
         let type_instance = type_decl.type_expr.map(&mut |ext| {
             match ext {
-                DeclExtension::MetaVar(mv) => mv.clone(),
+                DeclExtension::Skolem(skolem_id) => MetaVar::Skolem(skolem_id.clone()),
                 DeclExtension::TypeVar(type_var_name) =>
                     match type_var_entries.iter().find(|entry| entry.type_var_name == *type_var_name ) {
-                        Some(entry) => entry.meta_var.clone(),
+                        Some(entry) => MetaVar::Skolem(entry.skolem_id.clone()),
                         None => {
-                            let skolem_meta_var = self.create_skolem(type_var_name.clone());
-                            type_var_entries.push(ActiveTypeVarEntry::new(type_var_name, &skolem_meta_var));
-                            skolem_meta_var
+                            let skolem_id = self.create_skolem_id(type_var_name.clone());
+                            type_var_entries.push(ActiveTypeVarEntry::new(type_var_name, skolem_id));
+                            MetaVar::Skolem(skolem_id)
                         }
                     }
             }
@@ -894,7 +886,7 @@ impl Context {
             .type_expr()
             .bind(
                 &mut |type_var_name| match self.find_active_type_var_replacement(type_var_name) {
-                    Some(replacement) => TypeDeclExpr::meta_var(replacement),
+                    Some(replacement) => replacement,
                     None => TypeDeclExpr::type_var(type_var_name.clone()),
                 },
             );

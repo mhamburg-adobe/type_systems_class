@@ -121,6 +121,7 @@ fn process_value_decl(
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
+            Error::Checker(checker::Error::NotYetImplemented) => write!(f, "Not yet implemented"),
             Error::AttemptToRedefine(value_name) => write!(f, "Attempt to redefine {}", value_name),
             Error::Checker(checker::Error::CyclicResolution) => write!(f, "Cyclic type resolution"),
             Error::Checker(checker::Error::SkolemEscape(skolem_index, type_var_name)) => write!(
@@ -171,12 +172,15 @@ impl std::fmt::Display for Error {
             Error::Import(import::Error::UndefinedVariable(var_name)) => {
                 write!(f, "No definition was found for {}", var_name)
             }
-            Error::Checker(checker::Error::Ext(
-                checker::ErrorExt::RepeatedVariableNameInTuple(var_name),
-            )) => write!(
+            Error::Checker(checker::Error::RepeatedVariableNameInPattern(var_name)) => write!(
                 f,
-                "The variable {} appears multiple times within the tuple",
+                "The variable {} appears multiple times within the pattern",
                 var_name
+            ),
+            Error::Checker(checker::Error::TypeDeclExprDoesNotMatchUnitPattern(type_decl_expr)) => write!(
+                f,
+                "The type expression {} does not match the unit pattern",
+                type_decl_expr
             ),
             Error::Checker(checker::Error::Ext(checker::ErrorExt::LetUnitIsNonSensical)) => {
                 write!(f, "let () is non-sensical because it defines no variables")

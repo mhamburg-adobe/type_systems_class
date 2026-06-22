@@ -3,7 +3,7 @@
 use crate::expr::Expr;
 use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::names::{TypeName, ValueName};
-use crate::pattern::{Pattern, PatternElement};
+use crate::pattern::{Pattern};
 use crate::syntax as S;
 use std::rc::Rc;
 
@@ -138,30 +138,17 @@ impl<'e, E: EnvLookup> Context<'e, E> {
 
     fn import_pattern(&mut self, pattern: &S::Pattern) -> Result<Pattern, Error> {
         match pattern {
-            S::Pattern::Blank(name) => Ok(Pattern::simple(PatternElement::blank(name.clone()))),
+            S::Pattern::Blank(name) => Ok(Pattern::blank(name.clone())),
             S::Pattern::Unit => Ok(Pattern::unit()),
             S::Pattern::Parens(sub_pat) => self.import_pattern(sub_pat),
             S::Pattern::Tuple(elements) => {
-                let pattern_elements: Vec<PatternElement> = elements
+                let pattern_elements: Vec<Pattern> = elements
                     .iter()
-                    .map(|element| self.import_pattern_element(element))
-                    .collect::<Result<Vec<PatternElement>, Error>>()?;
+                    .map(|element| self.import_pattern(element))
+                    .collect::<Result<Vec<Pattern>, Error>>()?;
                 Ok(Pattern::tuple(pattern_elements))
             }
-            S::Pattern::Var(var_name) => Ok(Pattern::simple(PatternElement::var(var_name.clone()))),
-        }
-    }
-
-    fn import_pattern_element(
-        &mut self,
-        pattern_element: &S::Pattern,
-    ) -> Result<PatternElement, Error> {
-        match pattern_element {
-            S::Pattern::Blank(name) => Ok(PatternElement::blank(name.clone())),
-            S::Pattern::Var(var_name) => Ok(PatternElement::var(var_name.clone())),
-            S::Pattern::Parens(_) => Err(Error::NestedTuplesNotAllowedInLetTuple),
-            S::Pattern::Tuple(_) => Err(Error::NestedTuplesNotAllowedInLetTuple),
-            S::Pattern::Unit => Err(Error::UnitNotAllowedInLetTuple),
+            S::Pattern::Var(var_name) => Ok(Pattern::var(var_name.clone())),
         }
     }
 
@@ -170,31 +157,12 @@ impl<'e, E: EnvLookup> Context<'e, E> {
         F: FnOnce(&mut Self) -> X,
     {
         let old_height = self.active_local_value_names.len();
-        self.push_pattern_vars(pattern);
+        for var_name in pattern.iter_vars() {
+            self.active_local_value_names.push(var_name.clone())
+        }
         let rx = inner(self);
         self.active_local_value_names.truncate(old_height);
         rx
-    }
-
-    fn push_pattern_vars(&mut self, pattern: &Pattern) {
-        match pattern {
-            Pattern::Simple(element) => self.push_pattern_element_var(element),
-            Pattern::Unit => (),
-            Pattern::Tuple(elements) => {
-                for element in elements.iter() {
-                    self.push_pattern_element_var(element)
-                }
-            }
-        }
-    }
-
-    fn push_pattern_element_var(&mut self, pattern_element: &PatternElement) {
-        match pattern_element {
-            PatternElement::Var(value_name) => {
-                self.active_local_value_names.push(value_name.clone())
-            }
-            PatternElement::Blank(_) => (),
-        }
     }
 
     fn import_tuple(&mut self, elements: &[S::Expr]) -> Result<Expr, Error> {

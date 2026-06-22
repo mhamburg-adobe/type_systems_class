@@ -6,26 +6,11 @@ to work through the logic. */
 use crate::names::ValueName;
 
 #[derive(Debug, Clone)]
-pub enum PatternElement {
-    Blank(ValueName),
-    Var(ValueName),
-}
-
-impl PatternElement {
-    pub fn blank(value_name: ValueName) -> Self {
-        Self::Blank(value_name)
-    }
-
-    pub fn var(value_name: ValueName) -> Self {
-        Self::Var(value_name)
-    }
-}
-
-#[derive(Debug, Clone)]
 pub enum Pattern {
     Unit,
-    Simple(PatternElement),
-    Tuple(Box<[PatternElement]>),
+    Blank(ValueName),
+    Var(ValueName),
+    Tuple(Box<[Pattern]>),
 }
 
 impl Pattern {
@@ -33,11 +18,15 @@ impl Pattern {
         Self::Unit
     }
 
-    pub fn simple(element: PatternElement) -> Self {
-        Self::Simple(element)
+    pub fn blank(value_name: ValueName) -> Self {
+        Self::Blank(value_name)
     }
 
-    pub fn tuple(elements: Vec<PatternElement>) -> Self {
+    pub fn var(value_name: ValueName) -> Self {
+        Self::Var(value_name)
+    }
+
+    pub fn tuple(elements: Vec<Pattern>) -> Self {
         Self::Tuple(elements.into())
     }
 }
@@ -45,7 +34,7 @@ impl Pattern {
 /* Iterate the variables */
 
 pub struct VarIter<'a> {
-    stack: Vec<&'a PatternElement>,
+    stack: Vec<&'a Pattern>,
 }
 
 impl<'a> core::iter::Iterator for VarIter<'a> {
@@ -54,8 +43,12 @@ impl<'a> core::iter::Iterator for VarIter<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         while let Some(top_element) = self.stack.pop() {
             match top_element {
-                PatternElement::Var(var_name) => return Some(var_name),
-                PatternElement::Blank(_) => (),
+                Pattern::Var(var_name) => return Some(var_name),
+                Pattern::Blank(_) => (),
+                Pattern::Unit => (),
+                Pattern::Tuple(elements) => {
+                    elements.iter().rev().for_each(|element| self.stack.push(element));
+                }
             }
         }
         None
@@ -64,14 +57,6 @@ impl<'a> core::iter::Iterator for VarIter<'a> {
 
 impl Pattern {
     pub fn iter_vars(&self) -> VarIter<'_> {
-        match self {
-            Pattern::Unit => VarIter { stack: vec![] },
-            Pattern::Simple(pattern_element) => VarIter {
-                stack: vec![pattern_element],
-            },
-            Pattern::Tuple(pattern_elements) => VarIter {
-                stack: pattern_elements.iter().collect(),
-            },
-        }
+        VarIter { stack: vec![self] }
     }
 }

@@ -187,12 +187,6 @@ impl std::fmt::Display for Error {
             Error::Checker(checker::Error::Ext(checker::ErrorExt::LetUnitIsNonSensical)) => {
                 write!(f, "let () is non-sensical because it defines no variables")
             }
-            Error::Import(import::Error::NestedTuplesNotAllowedInLetTuple) => {
-                write!(f, "Nested tuples are not allowed in let statements")
-            }
-            Error::Import(import::Error::UnitNotAllowedInLetTuple) => {
-                write!(f, "Unit is not allowed in let tuples")
-            }
             Error::Checker(checker::Error::InternalErrorUnresolvedAlreadyResolved) => write!(
                 f,
                 "Internal Error: We failed to prevent multiple resolutions of a type inference variable"

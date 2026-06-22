@@ -33,8 +33,6 @@ such usage does not represent an illegal recursion.  */
 
 pub enum Error {
     UndefinedVariable(ValueName),
-    UnitNotAllowedInLetTuple,
-    NestedTuplesNotAllowedInLetTuple,
 }
 
 /* We need to look up values in the global environment containing previously defined

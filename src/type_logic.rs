@@ -811,39 +811,41 @@ impl Context {
 scope and so operates via callbacks. */
 
 impl Context {
-    fn replace_type_decl_type_vars<F>(
-        &mut self,
-        gen_replacement: F,
-        type_decl: &TypeDecl,
-    ) -> (Vec<ActiveTypeVarEntry>, TypeInstance)
-    where
-        F: Fn(&mut Self, &TypeVarName) -> MetaVar,
-    {
-        let mut variable_replacements: Vec<ActiveTypeVarEntry> = Vec::new();
-        let type_instance = type_decl.type_expr.map(&mut |ex| match ex {
-            DeclExtension::TypeVar(type_var_name) => {
-                let opt_replacement =
-                    find_type_var_replacement(&variable_replacements, type_var_name);
-                match opt_replacement {
-                    Some(rep) => rep.clone(),
-                    None => {
-                        let rep = gen_replacement(self, type_var_name);
-                        variable_replacements.push(ActiveTypeVarEntry::new(type_var_name, &rep));
-                        rep
+    pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
+        let mut type_var_replacements : Vec<(TypeVarName, TypeInstance)> = Vec::new();
+        type_decl.type_expr.bind(&mut |ext| {
+            match ext {
+                DeclExtension::MetaVar(mv) => TypeInstance::meta_var(mv.clone()),
+                DeclExtension::TypeVar(type_var_name) =>
+                    match type_var_replacements.iter().find(|(tv_name, _)| tv_name == type_var_name) {
+                        Some((_, type_instance)) => type_instance.clone(),
+                        None => {
+                            let inference_variable_type_instance = self.create_inference_variable_type_instance();
+                            type_var_replacements.push((type_var_name.clone(), inference_variable_type_instance.clone()));
+                            inference_variable_type_instance
+                        }
                     }
-                }
             }
-            DeclExtension::MetaVar(mvar) => mvar.clone(),
-        });
-        (variable_replacements, type_instance)
+        })
     }
 
-    pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
-        let (_, type_instance) = self.replace_type_decl_type_vars(
-            |inner_ctx, _| inner_ctx.create_inference_variable_meta_var(),
-            type_decl,
-        );
-        type_instance
+    fn skolemize_type_decl(&mut self, type_decl: &TypeDecl) -> ( TypeInstance, Vec<ActiveTypeVarEntry> ) {
+        let mut type_var_entries : Vec<ActiveTypeVarEntry> = Vec::new();
+        let type_instance = type_decl.type_expr.map(&mut |ext| {
+            match ext {
+                DeclExtension::MetaVar(mv) => mv.clone(),
+                DeclExtension::TypeVar(type_var_name) =>
+                    match type_var_entries.iter().find(|entry| entry.type_var_name == *type_var_name ) {
+                        Some(entry) => entry.meta_var.clone(),
+                        None => {
+                            let skolem_meta_var = self.create_skolem(type_var_name.clone());
+                            type_var_entries.push(ActiveTypeVarEntry::new(type_var_name, &skolem_meta_var));
+                            skolem_meta_var
+                        }
+                    }
+            }
+        });
+        ( type_instance, type_var_entries )
     }
 
     pub fn with_skolemized_type_decl<E, F>(
@@ -855,11 +857,7 @@ impl Context {
         F: FnOnce(&mut Self, &[ActiveTypeVarEntry], TypeInstance) -> Result<(), Error<E>>,
     {
         self.with_nested_scope(|inner_ctx| {
-            let (variable_replacements, skolemized_type_instance) = inner_ctx
-                .replace_type_decl_type_vars(
-                    |inner_ctx2, type_var_name| inner_ctx2.create_skolem(type_var_name.clone()),
-                    type_decl,
-                );
+            let (skolemized_type_instance, variable_replacements) = inner_ctx.skolemize_type_decl(type_decl);
             inner(inner_ctx, &variable_replacements, skolemized_type_instance)
         })
     }
@@ -868,38 +866,21 @@ impl Context {
 /* Global Type Decl support. Basically equivalent to the above. */
 
 impl Context {
-    fn replace_global_type_decl_type_vars<F>(
-        &mut self,
-        gen_replacement: F,
-        global_type_decl: &GlobalTypeDecl,
-    ) -> (Vec<ActiveTypeVarEntry>, TypeInstance)
-    where
-        F: Fn(&mut Self, &TypeVarName) -> MetaVar,
-    {
-        let mut variable_replacements: Vec<ActiveTypeVarEntry> = Vec::new();
-        let type_instance = global_type_decl.type_expr().map(&mut |type_var_name| {
-            let opt_replacement = find_type_var_replacement(&variable_replacements, type_var_name);
-            match opt_replacement {
-                Some(rep) => rep.clone(),
-                None => {
-                    let rep = gen_replacement(self, type_var_name);
-                    variable_replacements.push(ActiveTypeVarEntry::new(type_var_name, &rep));
-                    rep
-                }
-            }
-        });
-        (variable_replacements, type_instance)
-    }
-
     pub fn instantiate_global_type_decl(
         &mut self,
         global_type_decl: &GlobalTypeDecl,
     ) -> TypeInstance {
-        let (_, type_instance) = self.replace_global_type_decl_type_vars(
-            |inner_ctx, _| inner_ctx.create_inference_variable_meta_var(),
-            global_type_decl,
-        );
-        type_instance
+        let mut type_var_replacements : Vec<(TypeVarName, MetaVar)> = Vec::new();
+        global_type_decl.type_expr().map(&mut |type_var_name|
+            match type_var_replacements.iter().find(|(tv_name, _)| tv_name == type_var_name) {
+                Some((_, inference_meta_var)) => inference_meta_var.clone(),
+                None => {
+                    let inference_meta_var = self.create_inference_variable_meta_var();
+                    type_var_replacements.push((type_var_name.clone(), inference_meta_var.clone()));
+                    inference_meta_var
+                }
+            }
+        )
     }
 
     /* We can also import a GlobalTypeDecl as a lexical TypeDecl using a stack

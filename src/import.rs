@@ -9,29 +9,24 @@ use crate::syntax as S;
 /* The primary function provided by this module converts "external" syntax
 expressions to internal curried Lambda calculus form. */
 
-pub fn import_global_expr(
-    expr: &S::Expr,
-) -> Expr {
+pub fn import_global_expr(expr: &S::Expr) -> Expr {
     Context::new().import_expr(expr)
 }
 
 /* We can also import a type declaration expression. */
 
-pub fn import_type_decl(
-    type_expr: &S::TypeExpr,
-) -> GlobalTypeDecl {
+pub fn import_type_decl(type_expr: &S::TypeExpr) -> GlobalTypeDecl {
     Context::new().import_global_type_decl(type_expr)
 }
 
 /* We need to look up values in the global environment containing previously defined
 value names etc. */
 
-struct Context {
-}
+struct Context {}
 
 impl Context {
     fn new() -> Self {
-        Self { }
+        Self {}
     }
 
     /* The core recursive loop for converting external expression syntax to curried
@@ -94,12 +89,7 @@ impl Context {
             .map(|td| self.import_global_type_decl(td));
         let def_expr = self.import_expr(s_def_expr);
         let body_expr = self.import_expr(s_body_expr);
-        Expr::let_pat(
-            pattern,
-            opt_global_type_decl,
-            def_expr,
-            body_expr,
-        )
+        Expr::let_pat(pattern, opt_global_type_decl, def_expr, body_expr)
     }
 
     fn import_pattern(&mut self, pattern: &S::Pattern) -> Pattern {
@@ -133,12 +123,11 @@ impl Context {
         body_expr: &S::Expr,
     ) -> Expr {
         let param_pat = self.import_pattern(first_param_pat);
-        let inner_expr =
-            if extra_param_pats.is_empty() {
-                self.import_expr(body_expr)
-            } else {
-                self.import_lambda(&extra_param_pats[0], &extra_param_pats[1..], body_expr)
-            };
+        let inner_expr = if extra_param_pats.is_empty() {
+            self.import_expr(body_expr)
+        } else {
+            self.import_lambda(&extra_param_pats[0], &extra_param_pats[1..], body_expr)
+        };
         Expr::lambda(param_pat, inner_expr)
     }
 
@@ -151,7 +140,6 @@ impl Context {
         }
         final_expr
     }
-
 }
 
 impl Context {
@@ -160,10 +148,7 @@ impl Context {
         GlobalTypeDecl::new(global_type_decl_expr)
     }
 
-    fn import_global_type_decl_expr(
-        &self,
-        type_expr: &S::TypeExpr,
-    ) -> GlobalTypeDeclExpr {
+    fn import_global_type_decl_expr(&self, type_expr: &S::TypeExpr) -> GlobalTypeDeclExpr {
         use S::TypeExpr as STE;
         match type_expr {
             STE::Unit => GlobalTypeDeclExpr::unit(),
@@ -175,9 +160,7 @@ impl Context {
                     self.import_global_type_decl_expr(&type_expr_func.param_type_expr);
                 let result_type_decl_expr =
                     self.import_global_type_decl_expr(&type_expr_func.result_type_expr);
-                GlobalTypeDeclExpr::func(
-                    param_type_decl_expr,
-                    result_type_decl_expr)
+                GlobalTypeDeclExpr::func(param_type_decl_expr, result_type_decl_expr)
             }
             STE::Tuple(element_type_exprs) => {
                 let imported_type_decl_exprs = element_type_exprs

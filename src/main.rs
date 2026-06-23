@@ -96,11 +96,10 @@ fn process_value_decl(
     let result_type_decl = match value_decl_case {
         VDC::DefOnly { def_expr } => {
             let def_expr = import::import_global_expr(def_expr);
-            checker::check_value_definition(env, value_name, None, &def_expr).map_err(Error::Checker)
+            checker::check_value_definition(env, value_name, None, &def_expr)
+                .map_err(Error::Checker)
         }
-        VDC::TypeOnly { type_expr } => {
-            Ok(import::import_type_decl(type_expr))
-        }
+        VDC::TypeOnly { type_expr } => Ok(import::import_type_decl(type_expr)),
         VDC::TypeAndDef {
             type_expr,
             def_expr,

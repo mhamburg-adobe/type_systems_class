@@ -184,7 +184,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         Self {
             type_logic_context: type_logic::Context::new().into(),
             vars: Vec::with_capacity(16),
-            global_env
+            global_env,
         }
     }
 
@@ -224,7 +224,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             None => match self.global_env.lookup_global_value(var_name) {
                 Some(global_type_decl) => Ok(self.instantiate_global_type_decl(&global_type_decl)),
                 None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
-            }
+            },
             Some(VariableType::Instance(instance)) => Ok(instance),
             Some(VariableType::Declaration(type_decl)) => {
                 Ok(self.instantiate_type_decl(&type_decl))

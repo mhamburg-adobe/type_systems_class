@@ -34,6 +34,9 @@ pub trait EnvLookup {
 /* The primary entry point checks a value definition. Note how this
 parallels the simpler case for let expressions. */
 
+// FIXME: We should revise this to handle mutual recursion via the pattern logic.
+// That said, we have better parallel notion here which we may want to pursue.
+
 pub fn check_value_definition<ENV: EnvLookup>(
     global_env: &ENV,
     value_name: &ValueName,

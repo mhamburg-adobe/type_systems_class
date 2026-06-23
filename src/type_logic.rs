@@ -2,7 +2,6 @@ use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::names::{TypeName, TypeVarName, ValueName};
 use crate::type_expr::TypeExpr;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 /* Errors reflect problems during unification and similar operations. We also provide a hook for
 extending with other errors. This supports nested use of the type logic context. */
@@ -56,11 +55,36 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-pub type TypeInstance = TypeExpr<MetaVar>;
+type TypeInstanceExpr = TypeExpr<MetaVar>;
+
+#[derive(Clone)]
+pub struct TypeInstance {
+    t: TypeExpr<MetaVar>
+}
 
 impl TypeInstance {
+    pub fn new(t: TypeExpr<MetaVar>) -> Self {
+        Self{ t }
+    }
+
     pub fn meta_var(mv: MetaVar) -> Self {
-        Self::ext(mv)
+        Self{ t: TypeExpr::ext(mv) }
+    }
+
+    pub fn named(type_name: &TypeName) -> Self {
+        Self::new(TypeExpr::named(type_name))
+    }
+}
+
+impl std::fmt::Display for TypeInstance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        write!( f, "{}", self.t )
+    }
+}
+
+impl std::fmt::Debug for TypeInstance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        write!( f, "{:#?}", self.t )
     }
 }
 
@@ -122,7 +146,7 @@ struct SkolemEntry {
 /* We store the information about inference variables in an array inference entries in the context. */
 struct InferenceEntry {
     reachable_from_depth: ScopeDepth,
-    opt_resolution: Option<TypeInstance>,
+    opt_resolution: Option<TypeInstanceExpr>,
 }
 
 /* We use a non-cloneable/copyable type to linearize inference resolution. */
@@ -298,7 +322,7 @@ this last case just means that we should unify more deeply. */
 enum ResolutionResult<E> {
     Success,
     BadResolution(Error<E>),
-    AlreadyResolved(TypeInstance),
+    AlreadyResolved(TypeInstanceExpr),
 }
 
 /* Inference variables */
@@ -323,7 +347,7 @@ impl Context {
         TypeInstance::meta_var(self.create_inference_variable_meta_var())
     }
 
-    fn get_opt_resolution(&self, inference_id: InferenceId) -> Option<TypeInstance> {
+    fn get_opt_resolution(&self, inference_id: InferenceId) -> Option<TypeInstanceExpr> {
         self.inferences[inference_id.id].opt_resolution.clone()
     }
 
@@ -339,8 +363,8 @@ impl Context {
         inner(self, UnresolvedInference { inference_id })?;
         // Do a little pruning in case this inference existed only to be resolved.
         match self.get_opt_resolution(inference_id) {
-            Some(resolution) => Ok(resolution),
-            None => Ok(TypeInstance::ext(MetaVar::Inference(inference_id))),
+            Some(resolution) => Ok(TypeInstance::new(resolution)),
+            None => Ok(TypeInstance::meta_var(MetaVar::Inference(inference_id))),
         }
     }
 
@@ -349,7 +373,7 @@ impl Context {
         unresolved_inference: UnresolvedInference,
         proposed_resolution: TypeInstance,
     ) -> Result<(), Error<E>> {
-        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution) {
+        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution.t) {
             ResolutionResult::Success => Ok(()),
             ResolutionResult::BadResolution(error) => Err(error),
             ResolutionResult::AlreadyResolved(_) => {
@@ -363,7 +387,7 @@ impl Context {
     fn try_resolve_inference<E>(
         &mut self,
         target_inference_id: InferenceId,
-        proposed_resolution: &TypeInstance,
+        proposed_resolution: &TypeInstanceExpr,
     ) -> ResolutionResult<E> {
         // Exit fast if the target is already resolved.
 
@@ -373,7 +397,7 @@ impl Context {
 
         // Handle resolution with another inference specially.
 
-        if let TypeInstance::Ext(MetaVar::Inference(resolution_inference_id_ref)) =
+        if let TypeExpr::Ext(MetaVar::Inference(resolution_inference_id_ref)) =
             proposed_resolution
         {
             let resolution_inference_id = *resolution_inference_id_ref;
@@ -395,7 +419,7 @@ impl Context {
             {
                 return self.try_resolve_inference(
                     resolution_inference_id,
-                    &TypeInstance::meta_var(MetaVar::Inference(target_inference_id)),
+                    &TypeInstanceExpr::ext(MetaVar::Inference(target_inference_id)),
                 );
             }
 
@@ -449,9 +473,9 @@ impl Context {
     fn reduce_reachable_from_depth_for_type_instance(
         &mut self,
         new_depth: ScopeDepth,
-        type_instance: &TypeInstance,
+        type_instance_expr: &TypeInstanceExpr,
     ) {
-        type_instance.iter().for_each(|mv| match mv {
+        type_instance_expr.iter().for_each(|mv| match mv {
             MetaVar::Inference(inference_id_ref) => {
                 let inference_id = *inference_id_ref;
                 if new_depth < self.get_reachable_from_depth(inference_id) {
@@ -468,15 +492,15 @@ impl Context {
     /* Compact out all of the resolutions in a type expression so that inference
     variables only appear at the leaves. */
 
-    fn prune_resolved_inferences(&mut self, type_instance: &TypeInstance) -> TypeInstance {
-        type_instance.bind(&mut |mv| match mv {
+    fn prune_resolved_inferences(&mut self, type_instance_expr: &TypeInstanceExpr) -> TypeInstanceExpr {
+        type_instance_expr.bind(&mut |mv| match mv {
             MetaVar::Inference(inference_id) => {
                 match self.inferences[inference_id.id].opt_resolution.clone() {
                     Some(resolution) => self.prune_resolved_inferences(&resolution),
-                    None => TypeInstance::meta_var(mv.clone()),
+                    None => TypeInstanceExpr::ext(mv.clone()),
                 }
             }
-            MetaVar::Skolem(_) => TypeInstance::meta_var(mv.clone()),
+            MetaVar::Skolem(_) => TypeInstanceExpr::ext(mv.clone()),
         })
     }
 }
@@ -485,17 +509,17 @@ impl Context {
 and reporting type extensions. */
 
 impl Context {
-    fn pruned_iter_type_instance<'a>(&'a self, type_instance: &'a TypeInstance) -> PrunedIter<'a> {
+    fn pruned_iter_type_instance<'a>(&'a self, type_instance_expr: &'a TypeInstanceExpr) -> PrunedIter<'a> {
         PrunedIter {
             ctx: self,
-            stack: vec![type_instance],
+            stack: vec![type_instance_expr],
         }
     }
 }
 
 struct PrunedIter<'a> {
     ctx: &'a Context,
-    stack: Vec<&'a TypeInstance>,
+    stack: Vec<&'a TypeInstanceExpr>,
 }
 
 impl<'a> std::iter::Iterator for PrunedIter<'a> {
@@ -503,7 +527,7 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         while let Some(top_instance) = self.stack.pop() {
-            use TypeInstance as TI;
+            use TypeInstanceExpr as TI;
             match top_instance {
                 TI::Ext(x) => {
                     if let MetaVar::Inference(inference_id) = x {
@@ -540,10 +564,10 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
 impl Context {
     fn unify<E>(
         &mut self,
-        type_instance_a: &TypeInstance,
-        type_instance_b: &TypeInstance,
+        type_instance_a: &TypeInstanceExpr,
+        type_instance_b: &TypeInstanceExpr,
     ) -> Result<(), Error<E>> {
-        use TypeInstance as TI;
+        use TypeInstanceExpr as TI;
         match (type_instance_a, type_instance_b) {
             (TI::Ext(MetaVar::Inference(inference_id_a)), _) => {
                 match self.try_resolve_inference(*inference_id_a, type_instance_b) {
@@ -611,8 +635,8 @@ impl Context {
             | (TI::Apply(_), _)
             | (TI::Tuple(_), _)
             | (TI::Unit, _) => Err(Error::TypeMismatch(
-                type_instance_a.clone(),
-                type_instance_b.clone(),
+                TypeInstance::new(type_instance_a.clone()),
+                TypeInstance::new(type_instance_b.clone()),
             )),
         }
     }
@@ -622,7 +646,7 @@ impl Context {
 
 impl Context {
     pub fn generalize_type_instance(&mut self, instance_type: TypeInstance) -> GlobalTypeDecl {
-        let pruned = self.prune_resolved_inferences(&instance_type);
+        let pruned = self.prune_resolved_inferences(&instance_type.t);
         let mut synthetic_variables: HashMap<InferenceId, GlobalTypeDeclExpr> = HashMap::new();
         let mut synthetic_counter = 0;
         let type_decl_expr = pruned.bind(&mut |mv| match &mv {
@@ -716,7 +740,7 @@ impl Context {
         have_type_instance: TypeInstance,
     ) -> Result<(), Error<E>> {
         // Without higher-rank types, this just becomes unify
-        self.unify(&want_type_instance.want_instance, &have_type_instance)
+        self.unify(&want_type_instance.want_instance.t, &have_type_instance.t)
     }
 }
 
@@ -735,8 +759,8 @@ impl Context {
         let param_type_instance = self.create_inference_variable_type_instance();
         let result_type_instance = self.create_inference_variable_type_instance();
         let split_type_instance =
-            TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
-        self.unify(&fn_want_type_instance.want_instance, &split_type_instance)?;
+            TypeInstanceExpr::func(param_type_instance.t.clone(), result_type_instance.t.clone());
+        self.unify(&fn_want_type_instance.want_instance.t, &split_type_instance)?;
         inner(self, param_type_instance, result_type_instance)
     }
 
@@ -747,18 +771,18 @@ impl Context {
         inner: F,
     ) -> Result<(), Error<E>>
     where
-        F: FnOnce(&mut Self, Rc<[TypeInstance]>) -> Result<(), Error<E>>,
+        F: FnOnce(&mut Self, &[TypeInstance]) -> Result<(), Error<E>>,
     {
-        let elements = std::iter::repeat_with(|| self.create_inference_variable_type_instance())
+        let elements = std::iter::repeat_with(|| self.create_inference_variable_type_instance().t)
             .take(tuple_size)
-            .collect::<Vec<TypeInstance>>();
-        let elements_rc: Rc<[TypeInstance]> = Rc::from(elements);
-        let new_tuple_type_instance = TypeInstance::tuple_from_rc(elements_rc.clone());
+            .collect::<Vec<TypeInstanceExpr>>();
+        let new_tuple_type_instance_expr = TypeInstanceExpr::tuple(elements.clone());
         self.unify(
-            &tuple_want_type_instance.want_instance,
-            &new_tuple_type_instance,
+            &tuple_want_type_instance.want_instance.t,
+            &new_tuple_type_instance_expr,
         )?;
-        inner(self, elements_rc)
+        let elements_as_instances = elements.into_iter().map(TypeInstance::new).collect::<Vec<_>>();
+        inner(self, &elements_as_instances)
     }
 }
 
@@ -777,7 +801,7 @@ impl Context {
 
     /* We need unit because we want it to be independent of the empty tuple. */
     pub fn unit_type_instance(&mut self) -> TypeInstance {
-        TypeInstance::Unit
+        TypeInstance::new(TypeInstanceExpr::Unit)
     }
 }
 
@@ -786,9 +810,9 @@ scope and so operates via callbacks. */
 
 impl Context {
     pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
-        let mut type_var_replacements: Vec<(TypeVarName, TypeInstance)> = Vec::new();
-        type_decl.type_expr.bind(&mut |ext| match ext {
-            DeclExtension::Skolem(skolem_id) => TypeInstance::meta_var(MetaVar::Skolem(*skolem_id)),
+        let mut type_var_replacements: Vec<(TypeVarName, TypeInstanceExpr)> = Vec::new();
+        TypeInstance::new(type_decl.type_expr.bind(&mut |ext| match ext {
+            DeclExtension::Skolem(skolem_id) => TypeInstanceExpr::ext(MetaVar::Skolem(*skolem_id)),
             DeclExtension::TypeVar(type_var_name) => match type_var_replacements
                 .iter()
                 .find(|(tv_name, _)| tv_name == type_var_name)
@@ -799,12 +823,12 @@ impl Context {
                         self.create_inference_variable_type_instance();
                     type_var_replacements.push((
                         type_var_name.clone(),
-                        inference_variable_type_instance.clone(),
+                        inference_variable_type_instance.t.clone(),
                     ));
-                    inference_variable_type_instance
+                    inference_variable_type_instance.t
                 }
             },
-        })
+        }))
     }
 
     fn skolemize_type_decl(
@@ -812,7 +836,7 @@ impl Context {
         type_decl: &TypeDecl,
     ) -> (TypeInstance, Vec<ActiveTypeVarEntry>) {
         let mut type_var_entries: Vec<ActiveTypeVarEntry> = Vec::new();
-        let type_instance = type_decl.type_expr.map(&mut |ext| match ext {
+        let type_instance_expr = type_decl.type_expr.map(&mut |ext| match ext {
             DeclExtension::Skolem(skolem_id) => MetaVar::Skolem(*skolem_id),
             DeclExtension::TypeVar(type_var_name) => match type_var_entries
                 .iter()
@@ -826,7 +850,7 @@ impl Context {
                 }
             },
         });
-        (type_instance, type_var_entries)
+        (TypeInstance::new(type_instance_expr), type_var_entries)
     }
 
     pub fn with_skolemized_type_decl<E, F>(
@@ -853,7 +877,7 @@ impl Context {
         global_type_decl: &GlobalTypeDecl,
     ) -> TypeInstance {
         let mut type_var_replacements: Vec<(TypeVarName, MetaVar)> = Vec::new();
-        global_type_decl
+        let type_instance_expr = global_type_decl
             .type_expr()
             .map(&mut |type_var_name| match type_var_replacements
                 .iter()
@@ -865,7 +889,8 @@ impl Context {
                     type_var_replacements.push((type_var_name.clone(), inference_meta_var.clone()));
                     inference_meta_var
                 }
-            })
+            });
+        TypeInstance::new(type_instance_expr)
     }
 
     /* We can also import a GlobalTypeDecl as a lexical TypeDecl using a stack
@@ -884,6 +909,22 @@ impl Context {
                 },
             );
         TypeDecl::new(type_decl_expr)
+    }
+}
+
+/* Basic type instance construction. */
+
+impl Context {
+    pub fn create_func_type_instance(
+        &self,
+        param_type_instance: TypeInstance,
+        result_type_instance: TypeInstance,
+    ) -> TypeInstance {
+        TypeInstance::new(TypeInstanceExpr::func(param_type_instance.t, result_type_instance.t))
+    }
+
+    pub fn create_tuple_type_instance(&self, elements: Vec<TypeInstance>) -> TypeInstance {
+        TypeInstance::new(TypeInstanceExpr::tuple(elements.into_iter().map(|e| e.t).collect::<Vec<_>>()))
     }
 }
 
@@ -990,42 +1031,45 @@ impl Context {
         &mut self,
         pattern: &crate::pattern::Pattern,
     ) -> Result<(TypeInstance, Vec<(ValueName, TypeInstance)>), Error<E>> {
-        let mut variable_instances = Vec::with_capacity(pattern.iter_vars().count());
-        let type_instance =
-            self.do_infer_type_instance_and_bindings_for_pattern(&mut variable_instances, pattern)?;
+        let mut variable_instance_exprs = Vec::with_capacity(pattern.iter_vars().count());
+        let type_instance_expr =
+            self.do_infer_type_instance_expr_and_bindings_for_pattern(&mut variable_instance_exprs, pattern)?;
+        let type_instance = TypeInstance::new(type_instance_expr);
+        let variable_instances =
+            variable_instance_exprs.into_iter().map(|(name,expr)| (name, TypeInstance::new(expr))).collect::<Vec<_>>();
         Ok((type_instance, variable_instances))
     }
 
-    fn do_infer_type_instance_and_bindings_for_pattern<E>(
+    fn do_infer_type_instance_expr_and_bindings_for_pattern<E>(
         &mut self,
-        variable_instances: &mut Vec<(ValueName, TypeInstance)>,
+        variable_instance_exprs: &mut Vec<(ValueName, TypeInstanceExpr)>,
         pattern: &crate::pattern::Pattern,
-    ) -> Result<TypeInstance, Error<E>> {
+    ) -> Result<TypeInstanceExpr, Error<E>> {
         use crate::pattern::Pattern as P;
         match pattern {
-            P::Blank(_) => Ok(self.create_inference_variable_type_instance()),
-            P::Unit => Ok(self.unit_type_instance()),
+            P::Blank(_) => Ok(self.create_inference_variable_type_instance().t),
+            P::Unit => Ok(self.unit_type_instance().t),
             P::Var(var_name) => {
-                if variable_instances
+                if variable_instance_exprs
                     .iter()
                     .find(|(bound_name, _)| bound_name == var_name)
                     .is_some()
                 {
                     Err(Error::RepeatedVariableNameInPattern(var_name.clone()))
                 } else {
-                    let type_instance = self.create_inference_variable_type_instance();
-                    variable_instances.push((var_name.clone(), type_instance.clone()));
-                    Ok(type_instance)
+                    let type_instance_expr = self.create_inference_variable_type_instance().t;
+                    variable_instance_exprs.push((var_name.clone(), type_instance_expr.clone()));
+                    Ok(type_instance_expr)
                 }
             }
             P::Tuple(elements) => {
-                let type_instances = elements
+                let type_instance_exprs = elements
                     .iter()
                     .map(|e| {
-                        self.do_infer_type_instance_and_bindings_for_pattern(variable_instances, e)
+                        self.do_infer_type_instance_expr_and_bindings_for_pattern(variable_instance_exprs, e)
                     })
                     .collect::<Result<Vec<_>, Error<E>>>()?;
-                Ok(TypeInstance::tuple(type_instances))
+                Ok(TypeInstanceExpr::tuple(type_instance_exprs))
             }
         }
     }

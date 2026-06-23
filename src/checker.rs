@@ -180,23 +180,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         }
     }
 
-    /* We can also go the other way. This should only be used at the top level of the logic
-    as it assumes all type inference variable binding is complete. It will generate type
-    variables for any unresolved inference variables since these can apparently be
-    instantiates with any typ4. */
-
-    /* We can also convert a lexical GlobalTypeDecl into a TypeDecl replacing any type
-    variables already in scope with their current binding. */
-
-    fn import_global_type_decl_as_lexical_type_decl(
-        &mut self,
-        global_type_decl: &GlobalTypeDecl,
-    ) -> TypeDecl {
-        self.type_logic_context
-            .get_mut()
-            .import_global_type_decl_as_lexical_type_decl(global_type_decl)
-    }
-
     /* We now have the pieces we need in order to handle variable instantiation. */
 
     fn instantiate_var(&mut self, var_name: &ValueName) -> Result<TypeInstance, Error> {
@@ -500,37 +483,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         }
     }
 
-    fn split_type_decl_over_pattern(
-        &mut self,
-        type_decl: &TypeDecl,
-        pattern: &Pattern,
-    ) -> Result<Vec<VariableBinding>, Error> {
-        let variable_decls = self
-            .type_logic_context
-            .get_mut()
-            .split_type_decl_over_pattern(type_decl, pattern)?;
-        let variable_bindings = variable_decls
-            .into_iter()
-            .map(|(var_name, var_decl)| (var_name, VariableType::Declaration(var_decl)))
-            .collect::<Vec<_>>();
-        Ok(variable_bindings)
-    }
-
-    fn infer_pattern_type_and_variable_bindings(
-        &mut self,
-        pattern: &Pattern,
-    ) -> Result<(TypeInstance, Vec<VariableBinding>), Error> {
-        let (type_instance, variable_instances) = self
-            .type_logic_context
-            .get_mut()
-            .infer_type_instance_and_bindings_for_pattern(pattern)?;
-        let variable_bindings = variable_instances
-            .into_iter()
-            .map(|(var_name, var_instance)| (var_name, VariableType::Instance(var_instance)))
-            .collect::<Vec<_>>();
-        Ok((type_instance, variable_bindings))
-    }
-
     fn with_vars_check_expr(
         &mut self,
         var_types: &[VariableBinding],
@@ -655,19 +607,27 @@ fn opt_var_name_and_variable_type_to_var_types(
     }
 }
 
-/* Type Logic Context bridge code */
+/* Type Logic Context bridge code. See notes above about the use of UnsafeCell to allow re-entrant logic. */
+
+/* Type instance creation */
 
 impl<'a, ENV: EnvLookup> Context<'a, ENV> {
+    fn create_inference_variable_type_instance(&mut self) -> TypeInstance {
+        self.type_logic_context
+            .get_mut()
+            .create_inference_variable_type_instance()
+    }
+
     fn create_func_type_instance(
-        &self,
+        &mut self,
         param_type_instance: TypeInstance,
         result_type_instance: TypeInstance,
     ) -> TypeInstance {
-        TypeInstance::func(param_type_instance, result_type_instance)
+        self.type_logic_context.get_mut().create_func_type_instance(param_type_instance,  result_type_instance)
     }
 
-    fn create_tuple_type_instance(&self, elements: Vec<TypeInstance>) -> TypeInstance {
-        TypeInstance::tuple(elements)
+    fn create_tuple_type_instance(&mut self, elements: Vec<TypeInstance>) -> TypeInstance {
+        self.type_logic_context.get_mut().create_tuple_type_instance(elements)
     }
 
     fn with_want_type_instance<F>(
@@ -695,13 +655,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .with_unresolved_inference(|_, unresolved_inference| inner(self, unresolved_inference))
     }
 
-    fn create_inference_variable_type_instance(&mut self) -> TypeInstance {
-        self.type_logic_context
-            .get_mut()
-            .create_inference_variable_type_instance()
-    }
-
     /* Resolve an unresolved inference variable thereby eating the unresolved inference. */
+
     fn resolve_inference_variable(
         &mut self,
         unresolved_inference: UnresolvedInference,
@@ -773,7 +728,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         inner: F,
     ) -> Result<(), Error>
     where
-        F: FnOnce(&mut Self, Rc<[TypeInstance]>) -> Result<(), Error>,
+        F: FnOnce(&mut Self, &[TypeInstance]) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
         type_logic_context.with_split_want_tuple(
@@ -781,6 +736,51 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             tuple_want_type_instance,
             |_, elements| inner(self, elements),
         )
+    }
+
+    /* Pattern support */
+
+    fn split_type_decl_over_pattern(
+        &mut self,
+        type_decl: &TypeDecl,
+        pattern: &Pattern,
+    ) -> Result<Vec<VariableBinding>, Error> {
+        let variable_decls = self
+            .type_logic_context
+            .get_mut()
+            .split_type_decl_over_pattern(type_decl, pattern)?;
+        let variable_bindings = variable_decls
+            .into_iter()
+            .map(|(var_name, var_decl)| (var_name, VariableType::Declaration(var_decl)))
+            .collect::<Vec<_>>();
+        Ok(variable_bindings)
+    }
+
+    fn infer_pattern_type_and_variable_bindings(
+        &mut self,
+        pattern: &Pattern,
+    ) -> Result<(TypeInstance, Vec<VariableBinding>), Error> {
+        let (type_instance, variable_instances) = self
+            .type_logic_context
+            .get_mut()
+            .infer_type_instance_and_bindings_for_pattern(pattern)?;
+        let variable_bindings = variable_instances
+            .into_iter()
+            .map(|(var_name, var_instance)| (var_name, VariableType::Instance(var_instance)))
+            .collect::<Vec<_>>();
+        Ok((type_instance, variable_bindings))
+    }
+
+    /* We can convert a lexical GlobalTypeDecl into a TypeDecl replacing any type
+    variables already in scope with their current binding. */
+
+    fn import_global_type_decl_as_lexical_type_decl(
+        &mut self,
+        global_type_decl: &GlobalTypeDecl,
+    ) -> TypeDecl {
+        self.type_logic_context
+            .get_mut()
+            .import_global_type_decl_as_lexical_type_decl(global_type_decl)
     }
 
     /* Convert the free type variables in a declaration to type inference variables. */

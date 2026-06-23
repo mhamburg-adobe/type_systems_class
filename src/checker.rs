@@ -20,6 +20,7 @@ pub type Error = type_logic::Error<ErrorExt>;
 #[derive(Debug)]
 pub enum ErrorExt {
     IllegalRecursion(ValueName),
+    VariableNotFound(ValueName),
     LetUnitIsNonSensical,
     Internal(InternalError),
 }
@@ -34,15 +35,23 @@ pub enum InternalError {
     VariableNotFound(ValueName),
 }
 
+/* We need to look up values in the global environment containing previously defined
+value names etc. */
+
+pub trait EnvLookup {
+    fn lookup_global_value(&self, value_name: &ValueName) -> Option<Rc<GlobalTypeDecl>>;
+}
+
 /* The primary entry point checks a value definition. Note how this
 parallels the simpler case for let expressions. */
 
-pub fn check_value_definition(
+pub fn check_value_definition<'a, ENV: EnvLookup>(
+    global_env: &'a ENV,
     value_name: &ValueName,
     opt_global_type_decl: Option<&GlobalTypeDecl>,
     def_expr: &Expr,
 ) -> Result<GlobalTypeDecl, Error> {
-    let mut ctx = Context::new();
+    let mut ctx = Context::new(global_env);
 
     match (opt_global_type_decl, allow_recursion(def_expr)) {
         (Some(global_type_decl), recursive) => {
@@ -164,16 +173,18 @@ type VariableBinding = (ValueName, VariableType);
     checker context available while we are executing the actual callback.
 */
 
-struct Context {
+struct Context<'a, ENV: EnvLookup> {
     type_logic_context: std::cell::UnsafeCell<type_logic::Context>,
     vars: Vec<VariableBinding>,
+    global_env: &'a ENV,
 }
 
-impl Context {
-    fn new() -> Self {
+impl<'a, ENV: EnvLookup> Context<'a, ENV> {
+    fn new(global_env: &'a ENV) -> Self {
         Self {
             type_logic_context: type_logic::Context::new().into(),
             vars: Vec::with_capacity(16),
+            global_env
         }
     }
 
@@ -196,7 +207,7 @@ impl Context {
 
     /* We now have the pieces we need in order to handle variable instantiation. */
 
-    fn instantiate_local(&mut self, local_name: &ValueName) -> Result<TypeInstance, Error> {
+    fn instantiate_var(&mut self, var_name: &ValueName) -> Result<TypeInstance, Error> {
         // Ugh: We use cloned below to get the borrow checker to stop thinking
         // that self is in use. If we just leave opt_var_type as a reference,
         // then it could be a reference inside self which means that it is
@@ -206,19 +217,20 @@ impl Context {
             .vars
             .iter()
             .rev()
-            .find(|(lname, _)| lname == local_name)
+            .find(|(lname, _)| lname == var_name)
             .map(|(_, lv_type)| lv_type)
             .cloned();
         match opt_var_type {
-            None => Err(Error::Ext(ErrorExt::Internal(
-                InternalError::VariableNotFound(local_name.clone()),
-            ))),
+            None => match self.global_env.lookup_global_value(var_name) {
+                Some(global_type_decl) => Ok(self.instantiate_global_type_decl(&global_type_decl)),
+                None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
+            }
             Some(VariableType::Instance(instance)) => Ok(instance),
             Some(VariableType::Declaration(type_decl)) => {
                 Ok(self.instantiate_type_decl(&type_decl))
             }
             Some(VariableType::IllegalRecursion) => {
-                Err(Error::Ext(ErrorExt::IllegalRecursion(local_name.clone())))
+                Err(Error::Ext(ErrorExt::IllegalRecursion(var_name.clone())))
             }
         }
     }
@@ -242,16 +254,12 @@ impl Context {
     fn check_expr(&mut self, check_type: CheckType, expr: &Expr) -> Result<(), Error> {
         use Expr as E;
         match expr {
-            E::Local(local_name) => {
-                let instantiated = self.instantiate_local(local_name)?;
+            E::Var(var_name) => {
+                let instantiated = self.instantiate_var(var_name)?;
                 self.check_have_type(check_type, instantiated)
             }
             E::Const(type_name) => {
                 let instantiated = self.instantiate_const(type_name);
-                self.check_have_type(check_type, instantiated)
-            }
-            E::Global(_, global_type_decl) => {
-                let instantiated = self.instantiate_global_type_decl(global_type_decl);
                 self.check_have_type(check_type, instantiated)
             }
             E::Unit => {
@@ -657,7 +665,7 @@ fn opt_var_name_and_variable_type_to_var_types(
 
 /* Type Logic Context bridge code */
 
-impl Context {
+impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     fn create_func_type_instance(
         &self,
         param_type_instance: TypeInstance,

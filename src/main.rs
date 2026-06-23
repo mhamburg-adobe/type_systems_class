@@ -21,7 +21,7 @@ struct Env {
     globals: HashMap<ValueName, Rc<GlobalTypeDecl>>,
 }
 
-impl import::EnvLookup for Env {
+impl checker::EnvLookup for Env {
     fn lookup_global_value(&self, global_name: &ValueName) -> Option<Rc<GlobalTypeDecl>> {
         self.globals.get(global_name).cloned()
     }
@@ -51,7 +51,6 @@ impl Env {
 
 enum Error {
     AttemptToRedefine(ValueName),
-    Import(import::Error),
     Checker(checker::Error),
 }
 
@@ -96,21 +95,19 @@ fn process_value_decl(
     use syntax::ValueDeclCase as VDC;
     let result_type_decl = match value_decl_case {
         VDC::DefOnly { def_expr } => {
-            let def_expr =
-                import::import_global_expr(env, value_name, def_expr).map_err(Error::Import)?;
-            checker::check_value_definition(value_name, None, &def_expr).map_err(Error::Checker)
+            let def_expr = import::import_global_expr(def_expr);
+            checker::check_value_definition(env, value_name, None, &def_expr).map_err(Error::Checker)
         }
         VDC::TypeOnly { type_expr } => {
-            import::import_type_decl(env, type_expr).map_err(Error::Import)
+            Ok(import::import_type_decl(type_expr))
         }
         VDC::TypeAndDef {
             type_expr,
             def_expr,
         } => {
-            let def_type_decl = import::import_type_decl(env, type_expr).map_err(Error::Import)?;
-            let def_expr =
-                import::import_global_expr(env, value_name, def_expr).map_err(Error::Import)?;
-            checker::check_value_definition(value_name, Some(&def_type_decl), &def_expr)
+            let def_type_decl = import::import_type_decl(type_expr);
+            let def_expr = import::import_global_expr(def_expr);
+            checker::check_value_definition(env, value_name, Some(&def_type_decl), &def_expr)
                 .map_err(Error::Checker)
         }
     }?;
@@ -165,7 +162,7 @@ impl std::fmt::Display for Error {
                 "(Internal Error) No defintion was found for local name {}",
                 var_name
             ),
-            Error::Import(import::Error::UndefinedVariable(var_name)) => {
+            Error::Checker(checker::Error::Ext(checker::ErrorExt::VariableNotFound(var_name))) => {
                 write!(f, "No definition was found for {}", var_name)
             }
             Error::Checker(checker::Error::RepeatedVariableNameInPattern(var_name)) => write!(

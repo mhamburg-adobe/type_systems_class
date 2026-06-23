@@ -9,9 +9,8 @@ use std::rc::Rc;
 
 #[derive(Debug, Clone)]
 pub enum Expr {
-    Local(ValueName),
+    Var(ValueName),
     Const(TypeName),
-    Global(ValueName, Rc<GlobalTypeDecl>),
     Apply(Box<ApplyExpr>),
     Lambda(Box<LambdaExpr>),
     LetPat(Box<LetExpr>),

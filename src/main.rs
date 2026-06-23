@@ -154,13 +154,6 @@ impl std::fmt::Display for Error {
             Error::Checker(checker::Error::Ext(checker::ErrorExt::IllegalRecursion(
                 value_name,
             ))) => write!(f, "Illegal recursive definition for {}", value_name),
-            Error::Checker(checker::Error::Ext(checker::ErrorExt::Internal(
-                checker::InternalError::VariableNotFound(var_name),
-            ))) => write!(
-                f,
-                "(Internal Error) No defintion was found for local name {}",
-                var_name
-            ),
             Error::Checker(checker::Error::Ext(checker::ErrorExt::VariableNotFound(var_name))) => {
                 write!(f, "No definition was found for {}", var_name)
             }

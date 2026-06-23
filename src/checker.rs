@@ -22,17 +22,6 @@ pub enum ErrorExt {
     IllegalRecursion(ValueName),
     VariableNotFound(ValueName),
     LetUnitIsNonSensical,
-    Internal(InternalError),
-}
-
-/* The following errors should not happen and should in theory be eligible for
-handling with panics. That said, this code has been written to clean up and
-we can just fail to complete the computation and report the error. With more
-testing experience, it may be worthwhile to convert these into panics. */
-
-#[derive(Debug)]
-pub enum InternalError {
-    VariableNotFound(ValueName),
 }
 
 /* We need to look up values in the global environment containing previously defined
@@ -45,8 +34,8 @@ pub trait EnvLookup {
 /* The primary entry point checks a value definition. Note how this
 parallels the simpler case for let expressions. */
 
-pub fn check_value_definition<'a, ENV: EnvLookup>(
-    global_env: &'a ENV,
+pub fn check_value_definition<ENV: EnvLookup>(
+    global_env: &ENV,
     value_name: &ValueName,
     opt_global_type_decl: Option<&GlobalTypeDecl>,
     def_expr: &Expr,

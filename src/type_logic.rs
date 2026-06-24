@@ -71,9 +71,9 @@ impl MetaTypeExpr {
             self.do_replace_free_type_vars(&mut type_var_replacements, gen_replacement);
         let final_type_var_replacements = type_var_replacements
             .into_iter()
-            .filter_map(|(type_var_name, opt_replacement)| match opt_replacement {
-                Some(replacement) => Some(ActiveTypeVarEntry::new(type_var_name, replacement)),
-                None => None,
+            .filter_map(|(type_var_name, opt_replacement)| {
+                opt_replacement
+                    .map(|replacement| ActiveTypeVarEntry::new(type_var_name, replacement))
             })
             .collect::<Vec<_>>();
         (new_meta_type_expr, final_type_var_replacements)

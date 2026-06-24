@@ -1,15 +1,8 @@
 /* We have support for global type declarations. */
 
-use crate::names::TypeVarName;
 use crate::type_expr::TypeExpr;
 
-pub type GlobalTypeDeclExpr = TypeExpr<TypeVarName>;
-
-impl GlobalTypeDeclExpr {
-    pub fn type_var(type_var_name: TypeVarName) -> Self {
-        GlobalTypeDeclExpr::ext(type_var_name)
-    }
-}
+pub type GlobalTypeDeclExpr = TypeExpr<crate::never::Never>;
 
 #[derive(Clone, Debug)]
 pub struct GlobalTypeDecl {
@@ -23,6 +16,10 @@ impl GlobalTypeDecl {
 
     pub fn type_expr(&self) -> &GlobalTypeDeclExpr {
         &self.type_expr
+    }
+
+    pub fn to_type_expr<A: Clone>(&self) -> TypeExpr<A> {
+        self.type_expr.map(&mut |x| x.from_never() )
     }
 }
 

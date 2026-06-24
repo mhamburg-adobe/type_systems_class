@@ -8,6 +8,7 @@ mod syntax;
 mod tokenizer;
 mod type_expr;
 mod type_logic;
+mod never;
 
 use crate::global_type_decl::GlobalTypeDecl;
 use names::ValueName;
@@ -186,6 +187,10 @@ impl std::fmt::Display for Error {
             Error::Checker(checker::Error::InternalErrorUnresolvedAlreadyResolved) => write!(
                 f,
                 "Internal Error: We failed to prevent multiple resolutions of a type inference variable"
+            ),
+            Error::Checker(checker::Error::InternalErrorTypeVarsDisallowed) => write!(
+                f,
+                "Internal Error: We should have eliminated type variables before attempting unification"
             ),
         }
     }

@@ -3,17 +3,18 @@ separate because it requires extensibility for semantically-irrelevant items lik
 and any other syntactic sugar we might want to add. We basically treat type variables as
 a hook point that can be filled by other constructs like inference variables or skolems.  */
 
-use crate::names::TypeName;
+use crate::names::{TypeName,TypeVarName};
 use std::rc::Rc;
 
 #[derive(Clone)]
 pub enum TypeExpr<X: Clone> {
-    Ext(X),
     Unit,
     Named(TypeName),
+    TypeVar(TypeVarName),
     Tuple(Rc<[TypeExpr<X>]>),
     Func(Rc<Func<X>>),
     Apply(Rc<Apply<X>>),
+    Ext(X),
 }
 
 #[derive(Clone)]
@@ -39,6 +40,10 @@ impl<X: Clone> TypeExpr<X> {
 
     pub fn named(type_name: &TypeName) -> Self {
         Self::Named(type_name.clone())
+    }
+
+    pub fn type_var(type_var_name: TypeVarName) -> Self {
+        Self::TypeVar(type_var_name)
     }
 
     pub fn tuple(element_types: Vec<Self>) -> Self {
@@ -67,6 +72,7 @@ impl<X: Clone> TypeExpr<X> {
             Self::Ext(x) => f(x),
             Self::Unit => TypeExpr::Unit,
             Self::Named(type_name) => TypeExpr::named(type_name),
+            Self::TypeVar(type_name) => TypeExpr::type_var(type_name.clone()),
             Self::Tuple(elements) => {
                 let mapped_elements = elements
                     .iter()
@@ -106,6 +112,7 @@ impl<X: Clone> TypeExpr<X> {
             Self::Ext(x) => f(x),
             Self::Unit => Ok(TypeExpr::Unit),
             Self::Named(type_name) => Ok(TypeExpr::named(type_name)),
+            Self::TypeVar(type_var_name) => Ok(TypeExpr::type_var(type_var_name.clone())),
             Self::Tuple(elements) => elements
                 .iter()
                 .map(|element| element.bind_result(f))
@@ -142,6 +149,7 @@ impl<X: Clone> TypeExpr<X> {
             Self::Ext(x) => f(x),
             Self::Unit => Some(TypeExpr::Unit),
             Self::Named(type_name) => Some(TypeExpr::named(type_name)),
+            Self::TypeVar(type_var_name) => Some(TypeExpr::type_var(type_var_name.clone())),
             Self::Tuple(elements) => elements
                 .iter()
                 .map(|element| element.bind_option(f))
@@ -170,20 +178,21 @@ impl<X: Clone> TypeExpr<X> {
 
 /* Iterate the extensions */
 
-pub struct Iter<'a, X: Clone> {
+pub struct IterExtensions<'a, X: Clone> {
     stack: Vec<&'a TypeExpr<X>>,
 }
 
-impl<'a, X: Clone> core::iter::Iterator for Iter<'a, X> {
+impl<'a, X: Clone> core::iter::Iterator for IterExtensions<'a, X> {
     type Item = &'a X;
 
-    fn next(&mut self) -> Option<&'a X> {
+    fn next(&mut self) -> Option<Self::Item> {
         while let Some(top_expr) = self.stack.pop() {
             use TypeExpr as TE;
             match top_expr {
                 TE::Ext(x) => return Some(x),
                 TE::Unit => (),
                 TE::Named(_) => (),
+                TE::TypeVar(_) => (),
                 TE::Func(func_expr) => {
                     self.stack.push(&func_expr.result);
                     self.stack.push(&func_expr.param);
@@ -205,8 +214,51 @@ impl<'a, X: Clone> core::iter::Iterator for Iter<'a, X> {
 }
 
 impl<X: Clone> TypeExpr<X> {
-    pub fn iter(&self) -> Iter<'_, X> {
-        Iter { stack: vec![self] }
+    pub fn iter_extensions(&self) -> IterExtensions<'_, X> {
+        IterExtensions { stack: vec![self] }
+    }
+}
+
+/* Iterate the variables */
+
+pub struct IterTypeVars<'a, X: Clone> {
+    stack: Vec<&'a TypeExpr<X>>,
+}
+
+impl<'a, X: Clone> core::iter::Iterator for IterTypeVars<'a, X> {
+    type Item = &'a TypeVarName;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(top_expr) = self.stack.pop() {
+            use TypeExpr as TE;
+            match top_expr {
+                TE::Ext(_) => (),
+                TE::Unit => (),
+                TE::Named(_) => (),
+                TE::TypeVar(type_var_name) => return Some(type_var_name),
+                TE::Func(func_expr) => {
+                    self.stack.push(&func_expr.result);
+                    self.stack.push(&func_expr.param);
+                }
+                TE::Apply(apply_expr) => {
+                    self.stack.push(&apply_expr.arg);
+                    self.stack.push(&apply_expr.constructor);
+                }
+                TE::Tuple(elements) => {
+                    for element in elements.iter().rev() {
+                        self.stack.push(element)
+                    }
+                }
+            }
+        }
+
+        None
+    }
+}
+
+impl<X: Clone> TypeExpr<X> {
+    pub fn iter_type_vars(&self) -> IterTypeVars<'_, X> {
+        IterTypeVars { stack: vec![self] }
     }
 }
 
@@ -218,6 +270,7 @@ impl<X: Clone + std::fmt::Display> std::fmt::Display for TypeExpr<X> {
         match self {
             TE::Unit => write!(f, "()"),
             TE::Named(type_name) => write!(f, "{}", type_name.get_text()),
+            TE::TypeVar(type_var_name) => write!(f, "{}", type_var_name.get_text()),
             TE::Ext(x) => write!(f, "{}", x),
             TE::Tuple(elements) => {
                 write!(f, "( ")?;
@@ -256,6 +309,7 @@ impl<X: Clone + std::fmt::Debug> std::fmt::Debug for TypeExpr<X> {
         match self {
             TE::Unit => write!(f, "()"),
             TE::Named(type_name) => write!(f, "{}", type_name.get_text()),
+            TE::TypeVar(type_var_name) => write!(f, "{}", type_var_name.get_text()),
             TE::Ext(x) => write!(f, "{:#?}", x),
             TE::Tuple(elements) => {
                 write!(f, "( ")?;

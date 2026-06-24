@@ -311,7 +311,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .iter()
             .map(|element_expr| self.infer_expr_type(element_expr))
             .collect::<Result<Vec<TypeInstance>, Error>>()?;
-        let tuple_type_instance = self.create_tuple_type_instance(inferred_element_type_instances);
+        let tuple_type_instance = self.create_tuple_type_instance(&inferred_element_type_instances);
         self.resolve_inference_variable(unresolved_inference, tuple_type_instance)
     }
 
@@ -626,7 +626,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         self.type_logic_context.get_mut().create_func_type_instance(param_type_instance,  result_type_instance)
     }
 
-    fn create_tuple_type_instance(&mut self, elements: Vec<TypeInstance>) -> TypeInstance {
+    fn create_tuple_type_instance(&mut self, elements: &[TypeInstance]) -> TypeInstance {
         self.type_logic_context.get_mut().create_tuple_type_instance(elements)
     }
 
@@ -825,9 +825,9 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     /* Convert back from a type instance to a global type declaration */
 
-    fn generalize_type_instance(&mut self, instance_type: TypeInstance) -> GlobalTypeDecl {
+    fn generalize_type_instance(&mut self, type_instance: TypeInstance) -> GlobalTypeDecl {
         self.type_logic_context
             .get_mut()
-            .generalize_type_instance(instance_type)
+            .generalize_type_instance(&type_instance)
     }
 }

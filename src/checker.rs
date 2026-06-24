@@ -204,7 +204,9 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 Some(global_type_decl) => Ok(self.instantiate_global_type_decl(&global_type_decl)),
                 None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
             },
-            Some(VariableType::Instance(instance)) => Ok(self.convert_to_have_type_instance(instance)),
+            Some(VariableType::Instance(instance)) => {
+                Ok(self.convert_to_have_type_instance(instance))
+            }
             Some(VariableType::Declaration(type_decl)) => {
                 Ok(self.instantiate_type_decl(&type_decl))
             }
@@ -401,7 +403,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     ) -> Result<(), Error> {
         // We split the want type as a function and then check its logic.
         self.with_split_want_function_over_param_pattern(
-            want_type_instance, param_pat,
+            want_type_instance,
+            param_pat,
             |inner_ctx, param_var_bindings, result_want_type_instance| {
                 inner_ctx.with_vars_check_expr_want_type(
                     param_var_bindings,
@@ -711,16 +714,29 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     /* Split a want type instance into a paramter and a result want type instance.
     Further split the parameter type instance into a set of variable bindings. */
 
-    fn with_split_want_function_over_param_pattern<F>( &mut self, fn_want_type_instance: WantTypeInstance, param_pat: &Pattern,
-            inner: F ) -> Result<(), Error>
-    where F: FnOnce(&mut Self, Vec<VariableBinding>, WantTypeInstance) -> Result<(), Error>
+    fn with_split_want_function_over_param_pattern<F>(
+        &mut self,
+        fn_want_type_instance: WantTypeInstance,
+        param_pat: &Pattern,
+        inner: F,
+    ) -> Result<(), Error>
+    where
+        F: FnOnce(&mut Self, Vec<VariableBinding>, WantTypeInstance) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
         type_logic_context.with_split_want_function_over_param_pattern(
-            fn_want_type_instance, param_pat, |_, param_bindings, result_want_type_instance| {
-                let param_var_bindings = param_bindings.into_iter().map(|(param_name,param_type_instance)| (param_name, VariableType::Instance(param_type_instance))).collect::<Vec<_>>();
+            fn_want_type_instance,
+            param_pat,
+            |_, param_bindings, result_want_type_instance| {
+                let param_var_bindings = param_bindings
+                    .into_iter()
+                    .map(|(param_name, param_type_instance)| {
+                        (param_name, VariableType::Instance(param_type_instance))
+                    })
+                    .collect::<Vec<_>>();
                 inner(self, param_var_bindings, result_want_type_instance)
-            })
+            },
+        )
     }
 
     fn with_split_want_tuple<F>(
@@ -821,7 +837,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     /* Instantiate a global type decl independent of the type variable stack. */
 
-    fn instantiate_global_type_decl(&mut self, global_type_decl: &GlobalTypeDecl) -> HaveTypeInstance {
+    fn instantiate_global_type_decl(
+        &mut self,
+        global_type_decl: &GlobalTypeDecl,
+    ) -> HaveTypeInstance {
         self.type_logic_context
             .get_mut()
             .instantiate_global_type_decl(global_type_decl)

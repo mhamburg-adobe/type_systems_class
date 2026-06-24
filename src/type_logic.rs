@@ -936,9 +936,18 @@ impl Context {
     /* Split a want type instance into a paramter and a result want type instance.
     Further split the parameter type instance into a set of variable bindings. */
 
-    pub fn with_split_want_function_over_param_pattern<E, F>( &mut self, fn_want_type_instance: WantTypeInstance, param_pat: &Pattern,
-            inner: F ) -> Result<(), Error<E>>
-    where F: FnOnce(&mut Self, Vec<(ValueName,TypeInstance)>, WantTypeInstance) -> Result<(), Error<E>>
+    pub fn with_split_want_function_over_param_pattern<E, F>(
+        &mut self,
+        fn_want_type_instance: WantTypeInstance,
+        param_pat: &Pattern,
+        inner: F,
+    ) -> Result<(), Error<E>>
+    where
+        F: FnOnce(
+            &mut Self,
+            Vec<(ValueName, TypeInstance)>,
+            WantTypeInstance,
+        ) -> Result<(), Error<E>>,
     {
         // FIXME: This can now be more self contained in how it functions
         self.with_split_want_function(
@@ -951,10 +960,8 @@ impl Context {
                     |inner_ctx2, want_param_pat_type_instance| {
                         let param_have_type_instance =
                             inner_ctx2.convert_to_have_type_instance(param_type_instance);
-                        inner_ctx2.check_want_have(
-                            want_param_pat_type_instance,
-                            param_have_type_instance,
-                        )
+                        inner_ctx2
+                            .check_want_have(want_param_pat_type_instance, param_have_type_instance)
                     },
                 )?;
                 // let param_var_bindings = param_bindings.into_iter().map(|(param_name, param_type_instance)| (param_name, VariableType::Instance(param_type_instance))).collect::<Vec<_>>();

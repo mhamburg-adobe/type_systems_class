@@ -738,26 +738,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         )
     }
 
-    /* Split a type instance expression into a parameter and a result type instance.
-    If the input type instance is not a function or an unresolved inference variable,
-    then we generate an error. */
-    fn with_split_want_function<F>(
-        &mut self,
-        fn_want_type_instance: WantTypeInstance,
-        inner: F,
-    ) -> Result<(), Error>
-    where
-        F: FnOnce(&mut Self, TypeInstance, WantTypeInstance) -> Result<(), Error>,
-    {
-        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_split_want_function(
-            fn_want_type_instance,
-            |_, param_type_instance, result_want_type_instance| {
-                inner(self, param_type_instance, result_want_type_instance)
-            },
-        )
-    }
-
     fn with_split_want_tuple<F>(
         &mut self,
         tuple_size: usize,

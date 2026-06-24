@@ -227,8 +227,16 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         expr: &Expr,
     ) -> Result<(), Error> {
         self.with_want_type_instance(expr_type_instance, |inner_ctx, want_type_instance| {
-            inner_ctx.check_expr(CheckType::Check(want_type_instance), expr)
+            inner_ctx.check_expr_want_type(want_type_instance, expr)
         })
+    }
+
+    fn check_expr_want_type(
+        &mut self,
+        expr_want_type_instance: WantTypeInstance,
+        expr: &Expr,
+    ) -> Result<(), Error> {
+            self.check_expr(CheckType::Check(expr_want_type_instance), expr)
     }
 
     fn check_expr_type_decl(&mut self, type_decl: TypeDecl, def_expr: &Expr) -> Result<(), Error> {

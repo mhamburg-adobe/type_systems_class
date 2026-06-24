@@ -45,36 +45,16 @@ pub fn check_value_definition<ENV: EnvLookup>(
 ) -> Result<GlobalTypeDecl, Error> {
     let mut ctx = Context::new(global_env);
 
-    match (opt_global_type_decl, allow_recursion(def_expr)) {
-        (Some(global_type_decl), _) => {
+    match opt_global_type_decl {
+        Some(global_type_decl) => {
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
             ctx.check_possibly_recursive_var_definition(value_name.clone(), local_type_decl, def_expr)?;
             Ok(global_type_decl.clone())
         }
-        (None, false) => {
-            let inferred_type = ctx.with_vars_infer_expr_type(
-                vec![(value_name.clone(), VariableType::IllegalRecursion)],
-                def_expr,
-            )?;
-            let inferred_global_type_decl = ctx.generalize_type_instance(inferred_type);
-            Ok(inferred_global_type_decl)
-        }
-        (None, true) => {
-            let inference_variable_type_instance = ctx.create_inference_variable_type_instance();
-            ctx.with_vars_check_expr_type(
-                vec![(
-                    value_name.clone(),
-                    VariableType::Instance(inference_variable_type_instance.clone()),
-                )],
-                inference_variable_type_instance.clone(),
-                def_expr,
-            )?;
-            let inference_variable_have_type_instance =
-                ctx.convert_to_have_type_instance(inference_variable_type_instance);
-            let inferred_global_type_decl =
-                ctx.generalize_type_instance(inference_variable_have_type_instance);
-            Ok(inferred_global_type_decl)
+        None => {
+            let inferred_have_type_instance = ctx.infer_possibly_recursive_var_definition(value_name.clone(), def_expr)?;
+            Ok(ctx.generalize_type_instance(inferred_have_type_instance))
         }
     }
 }

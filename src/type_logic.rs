@@ -1001,8 +1001,12 @@ impl Context {
         self.with_nested_scope(|inner_ctx| {
             let (skolemized_type_instance, variable_replacements) =
                 inner_ctx.skolemize_type_decl(type_decl);
-            inner_ctx.with_want_type_instance(skolemized_type_instance, |inner_ctx2, want_type_instance|
-                inner(inner_ctx2, variable_replacements, want_type_instance))
+            inner_ctx.with_want_type_instance(
+                skolemized_type_instance,
+                |inner_ctx2, want_type_instance| {
+                    inner(inner_ctx2, variable_replacements, want_type_instance)
+                },
+            )
         })
     }
 }

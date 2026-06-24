@@ -693,7 +693,11 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     stack. The stack will be cleaned up when we exit. Because the inner function returns
     () if it succeeds, we cannot have any skolem leakage through this function. */
 
-    fn with_type_decl_as_want_type_instance<F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error>
+    fn with_type_decl_as_want_type_instance<F>(
+        &mut self,
+        type_decl: &TypeDecl,
+        inner: F,
+    ) -> Result<(), Error>
     where
         F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error>,
     {

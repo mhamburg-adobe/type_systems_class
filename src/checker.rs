@@ -46,19 +46,10 @@ pub fn check_value_definition<ENV: EnvLookup>(
     let mut ctx = Context::new(global_env);
 
     match (opt_global_type_decl, allow_recursion(def_expr)) {
-        (Some(global_type_decl), recursive) => {
+        (Some(global_type_decl), _) => {
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
-            let var_type = if recursive {
-                VariableType::Declaration(local_type_decl.clone())
-            } else {
-                VariableType::IllegalRecursion
-            };
-            ctx.with_vars_check_expr_type_decl(
-                vec![(value_name.clone(), var_type)],
-                local_type_decl,
-                def_expr,
-            )?;
+            ctx.check_possibly_recursive_var_definition(value_name.clone(), local_type_decl, def_expr)?;
             Ok(global_type_decl.clone())
         }
         (None, false) => {
@@ -213,6 +204,30 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             Some(VariableType::IllegalRecursion) => {
                 Err(Error::Ext(ErrorExt::IllegalRecursion(var_name.clone())))
             }
+        }
+    }
+
+    fn check_possibly_recursive_var_definition(&mut self, var_name: ValueName, type_decl: TypeDecl, def_expr: &Expr) -> Result<(), Error>
+    {
+        let var_type = if allow_recursion(def_expr) {
+            VariableType::Declaration(type_decl.clone())
+        } else {
+            VariableType::IllegalRecursion
+        };
+        self.with_vars_check_expr_type_decl( vec![(var_name, var_type)], type_decl, def_expr)
+    }
+
+    fn infer_possibly_recursive_var_definition(&mut self, var_name: ValueName, def_expr: &Expr) -> Result<HaveTypeInstance, Error>
+    {
+        if allow_recursion(def_expr) {
+            /* When recursive, we need to create a type inference variable to close the loop and then check
+            against it. */
+            let variable_type_instance = self.create_inference_variable_type_instance();
+            self.with_vars_check_expr_type( vec![(var_name, VariableType::Instance(variable_type_instance.clone()))],
+                variable_type_instance.clone(), def_expr)?;
+            Ok(self.convert_to_have_type_instance(variable_type_instance))
+        } else {
+            self.with_vars_infer_expr_type(vec![(var_name, VariableType::IllegalRecursion)], def_expr)
         }
     }
 

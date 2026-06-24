@@ -409,6 +409,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 // have the right ordering. This almost certainly works for the rank-1
                 // case but it may need further thought and testing for the higher-ranks
                 // case.
+                let (param_pat_type_instance, param_var_bindings) =
+                    inner_ctx.infer_pattern_type_instance_and_variable_bindings(param_pat)?;
                 inner_ctx.with_want_type_instance(
                     param_pat_type_instance,
                     |inner_ctx2, want_param_pat_type_instance| {

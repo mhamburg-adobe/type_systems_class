@@ -2,9 +2,9 @@
 pub enum Never {}
 
 impl Never {
-pub fn from_never<A>( &self ) -> A {
-    match *self {}
-}
+    pub fn from_never<A>(&self) -> A {
+        match *self {}
+    }
 }
 
 impl std::fmt::Display for Never {

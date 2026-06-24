@@ -3,12 +3,12 @@ mod expr;
 mod global_type_decl;
 mod import;
 mod names;
+mod never;
 mod pattern;
 mod syntax;
 mod tokenizer;
 mod type_expr;
 mod type_logic;
-mod never;
 
 use crate::global_type_decl::GlobalTypeDecl;
 use names::ValueName;

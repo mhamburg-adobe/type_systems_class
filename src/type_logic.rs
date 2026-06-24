@@ -62,28 +62,38 @@ impl MetaTypeExpr {
     /* We can transform a meta type expression replacing free type variables
     with meta variables. Such replacement is optional. */
 
-    fn replace_free_type_vars<F>(&self, gen_replacement: &mut F ) -> ( Self, Vec<ActiveTypeVarEntry>)
-    where F: FnMut(&TypeVarName) -> Option<MetaVar>
+    fn replace_free_type_vars<F>(&self, gen_replacement: &mut F) -> (Self, Vec<ActiveTypeVarEntry>)
+    where
+        F: FnMut(&TypeVarName) -> Option<MetaVar>,
     {
-        let mut type_var_replacements : Vec<(TypeVarName, Option<MetaVar>)> = Vec::new();
-        let new_meta_type_expr = self.do_replace_free_type_vars(&mut type_var_replacements, gen_replacement);
-        let final_type_var_replacements =
-            type_var_replacements.into_iter().filter_map(|(type_var_name, opt_replacement)|
-                match opt_replacement {
-                    Some(replacement) => Some(ActiveTypeVarEntry::new(type_var_name, replacement)),
-                    None => None
-                }).collect::<Vec<_>>();
-        ( new_meta_type_expr, final_type_var_replacements)
+        let mut type_var_replacements: Vec<(TypeVarName, Option<MetaVar>)> = Vec::new();
+        let new_meta_type_expr =
+            self.do_replace_free_type_vars(&mut type_var_replacements, gen_replacement);
+        let final_type_var_replacements = type_var_replacements
+            .into_iter()
+            .filter_map(|(type_var_name, opt_replacement)| match opt_replacement {
+                Some(replacement) => Some(ActiveTypeVarEntry::new(type_var_name, replacement)),
+                None => None,
+            })
+            .collect::<Vec<_>>();
+        (new_meta_type_expr, final_type_var_replacements)
     }
 
-    fn do_replace_free_type_vars<F>(&self,type_var_replacements: &mut Vec<(TypeVarName, Option<MetaVar>)>, gen_replacement: &mut F ) -> Self
-    where F: FnMut(&TypeVarName) -> Option<MetaVar>
+    fn do_replace_free_type_vars<F>(
+        &self,
+        type_var_replacements: &mut Vec<(TypeVarName, Option<MetaVar>)>,
+        gen_replacement: &mut F,
+    ) -> Self
+    where
+        F: FnMut(&TypeVarName) -> Option<MetaVar>,
     {
         match self {
             TypeExpr::Unit | TypeExpr::Named(_) | TypeExpr::Ext(_) => self.clone(),
             TypeExpr::TypeVar(type_var_name) => {
-                let opt_opt_replacement = type_var_replacements.iter().find(|(tv_name, _)| tv_name == type_var_name )
-                .map(|(_, replacement)| replacement);
+                let opt_opt_replacement = type_var_replacements
+                    .iter()
+                    .find(|(tv_name, _)| tv_name == type_var_name)
+                    .map(|(_, replacement)| replacement);
                 match opt_opt_replacement {
                     // If we have a replacement metavar, use it.
                     Some(Some(replacement_meta_var)) => TypeExpr::ext(replacement_meta_var.clone()),
@@ -95,23 +105,35 @@ impl MetaTypeExpr {
                         type_var_replacements.push((type_var_name.clone(), opt_meta_var.clone()));
                         match opt_meta_var {
                             Some(meta_var) => TypeExpr::ext(meta_var),
-                            None => self.clone()
+                            None => self.clone(),
                         }
                     }
                 }
             }
             TypeExpr::Func(func_type_expr) => {
-                let param_type_expr = func_type_expr.param.do_replace_free_type_vars(type_var_replacements,gen_replacement);
-                let result_type_expr = func_type_expr.result.do_replace_free_type_vars(type_var_replacements,gen_replacement);
+                let param_type_expr = func_type_expr
+                    .param
+                    .do_replace_free_type_vars(type_var_replacements, gen_replacement);
+                let result_type_expr = func_type_expr
+                    .result
+                    .do_replace_free_type_vars(type_var_replacements, gen_replacement);
                 TypeExpr::func(param_type_expr, result_type_expr)
             }
             TypeExpr::Apply(apply_type_expr) => {
-                let constructor_type_expr = apply_type_expr.constructor.do_replace_free_type_vars(type_var_replacements,gen_replacement);
-                let arg_type_expr = apply_type_expr.arg.do_replace_free_type_vars(type_var_replacements,gen_replacement);
+                let constructor_type_expr = apply_type_expr
+                    .constructor
+                    .do_replace_free_type_vars(type_var_replacements, gen_replacement);
+                let arg_type_expr = apply_type_expr
+                    .arg
+                    .do_replace_free_type_vars(type_var_replacements, gen_replacement);
                 TypeExpr::apply(constructor_type_expr, arg_type_expr)
             }
             TypeExpr::Tuple(src_elements) => {
-                let dst_elements = src_elements.iter().map(|element| element.do_replace_free_type_vars(type_var_replacements,gen_replacement))
+                let dst_elements = src_elements
+                    .iter()
+                    .map(|element| {
+                        element.do_replace_free_type_vars(type_var_replacements, gen_replacement)
+                    })
                     .collect::<Vec<_>>();
                 TypeExpr::tuple(dst_elements)
             }
@@ -125,22 +147,29 @@ to error out. */
 
 #[derive(Clone)]
 pub struct TypeInstance {
-    t: MetaTypeExpr
+    t: MetaTypeExpr,
 }
 
 impl TypeInstance {
-    pub fn via_free_type_var_replacement<F>(type_expr: &MetaTypeExpr, gen_replacement: &mut F) -> ( Self, Vec<ActiveTypeVarEntry> )
-        where F: FnMut(&TypeVarName) -> MetaVar
+    pub fn via_free_type_var_replacement<F>(
+        type_expr: &MetaTypeExpr,
+        gen_replacement: &mut F,
+    ) -> (Self, Vec<ActiveTypeVarEntry>)
+    where
+        F: FnMut(&TypeVarName) -> MetaVar,
     {
-        let ( final_type_expr, var_replacements ) = type_expr.replace_free_type_vars(&mut |tv_name| Some(gen_replacement(tv_name)));
-        ( Self { t: final_type_expr }, var_replacements )
+        let (final_type_expr, var_replacements) =
+            type_expr.replace_free_type_vars(&mut |tv_name| Some(gen_replacement(tv_name)));
+        (Self { t: final_type_expr }, var_replacements)
     }
     pub fn new(t: TypeExpr<MetaVar>) -> Self {
-        Self{ t }
+        Self { t }
     }
 
     pub fn meta_var(mv: MetaVar) -> Self {
-        Self{ t: TypeExpr::ext(mv) }
+        Self {
+            t: TypeExpr::ext(mv),
+        }
     }
 
     pub fn named(type_name: &TypeName) -> Self {
@@ -148,32 +177,41 @@ impl TypeInstance {
     }
 
     pub fn unit() -> Self {
-        Self{ t: TypeExpr::unit() }
+        Self {
+            t: TypeExpr::unit(),
+        }
     }
 
     /* We have no free type variables in the parameter and the result, so we have
     no free type variables in their combination. */
 
     pub fn func(param_type_expr: Self, result_type_expr: Self) -> Self {
-        Self{ t: TypeExpr::func(param_type_expr.t,result_type_expr.t ) }
+        Self {
+            t: TypeExpr::func(param_type_expr.t, result_type_expr.t),
+        }
     }
 
     /* Similarly for tuples. */
-    pub fn tuple( elements: &[Self]) -> Self {
-        let new_elements = elements.iter().map(|element| element.t.clone()).collect::<Vec<_>>();
-        Self { t: TypeExpr::tuple(new_elements)}
+    pub fn tuple(elements: &[Self]) -> Self {
+        let new_elements = elements
+            .iter()
+            .map(|element| element.t.clone())
+            .collect::<Vec<_>>();
+        Self {
+            t: TypeExpr::tuple(new_elements),
+        }
     }
 }
 
 impl std::fmt::Display for TypeInstance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
-        write!( f, "{}", self.t )
+        write!(f, "{}", self.t)
     }
 }
 
 impl std::fmt::Debug for TypeInstance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
-        write!( f, "{:#?}", self.t )
+        write!(f, "{:#?}", self.t)
     }
 }
 
@@ -528,18 +566,23 @@ impl Context {
         new_depth: ScopeDepth,
         type_instance_expr: &MetaTypeExpr,
     ) {
-        type_instance_expr.iter_extensions().for_each(|mv| match mv {
-            MetaVar::Inference(inference_id_ref) => {
-                let inference_id = *inference_id_ref;
-                if new_depth < self.get_reachable_from_depth(inference_id) {
-                    if let Some(resolution) = self.get_opt_resolution(inference_id) {
-                        self.reduce_reachable_from_depth_for_type_instance(new_depth, &resolution.t)
+        type_instance_expr
+            .iter_extensions()
+            .for_each(|mv| match mv {
+                MetaVar::Inference(inference_id_ref) => {
+                    let inference_id = *inference_id_ref;
+                    if new_depth < self.get_reachable_from_depth(inference_id) {
+                        if let Some(resolution) = self.get_opt_resolution(inference_id) {
+                            self.reduce_reachable_from_depth_for_type_instance(
+                                new_depth,
+                                &resolution.t,
+                            )
+                        }
+                        self.inferences[inference_id.id].reachable_from_depth = new_depth;
                     }
-                    self.inferences[inference_id.id].reachable_from_depth = new_depth;
                 }
-            }
-            MetaVar::Skolem(_) => (),
-        })
+                MetaVar::Skolem(_) => (),
+            })
     }
 
     /* Compact out all of the resolutions in a type expression so that inference
@@ -547,16 +590,18 @@ impl Context {
     replacement is a type instance, so we end with a type instance. */
 
     fn prune_resolved_inferences(&mut self, type_instance: &TypeInstance) -> TypeInstance {
-        TypeInstance{ t: type_instance.t.bind(&mut |mv| match mv {
-            MetaVar::Inference(inference_id) => {
-                match self.inferences[inference_id.id].opt_resolution.clone() {
-                    Some(resolution) => self.prune_resolved_inferences(&resolution).t,
-                    None => TypeExpr::ext(mv.clone()),
+        TypeInstance {
+            t: type_instance.t.bind(&mut |mv| match mv {
+                MetaVar::Inference(inference_id) => {
+                    match self.inferences[inference_id.id].opt_resolution.clone() {
+                        Some(resolution) => self.prune_resolved_inferences(&resolution).t,
+                        None => TypeExpr::ext(mv.clone()),
+                    }
                 }
-            }
-            MetaVar::Skolem(_) => TypeExpr::ext(mv.clone()),
-        })
-    } }
+                MetaVar::Skolem(_) => TypeExpr::ext(mv.clone()),
+            }),
+        }
+    }
 }
 
 /* Iterate a type expression following resolved inference variables as we go
@@ -582,16 +627,15 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         while let Some(top_instance) = self.stack.pop() {
             match top_instance {
-                MetaTypeExpr::Ext(mv) => {
-                    match mv {
-                        MetaVar::Inference(inference_id) => {
+                MetaTypeExpr::Ext(mv) => match mv {
+                    MetaVar::Inference(inference_id) => {
                         match &self.ctx.inferences[inference_id.id].opt_resolution {
                             Some(res) => self.stack.push(&res.t),
                             None => return Some(mv),
-                        } }
-                        MetaVar::Skolem(_) => return Some(mv)
+                        }
                     }
-                }
+                    MetaVar::Skolem(_) => return Some(mv),
+                },
                 MetaTypeExpr::Unit => (),
                 MetaTypeExpr::Named(_) => (),
                 MetaTypeExpr::TypeVar(_) => (),
@@ -621,8 +665,8 @@ impl Context {
     fn unify<E>(
         &mut self,
         type_instance_a: &TypeInstance,
-        type_instance_b: &TypeInstance) -> Result<(), Error<E>>
-    {
+        type_instance_b: &TypeInstance,
+    ) -> Result<(), Error<E>> {
         self.unify_instance_expr(&type_instance_a.t, &type_instance_b.t)
     }
 
@@ -632,13 +676,20 @@ impl Context {
         instance_expr_b: &MetaTypeExpr,
     ) -> Result<(), Error<E>> {
         match (instance_expr_a, instance_expr_b) {
-            (MetaTypeExpr::TypeVar(_), _) | (_, MetaTypeExpr::TypeVar(_)) => 
-                Err(Error::InternalErrorTypeVarsDisallowed),
+            (MetaTypeExpr::TypeVar(_), _) | (_, MetaTypeExpr::TypeVar(_)) => {
+                Err(Error::InternalErrorTypeVarsDisallowed)
+            }
             (MetaTypeExpr::Ext(MetaVar::Inference(inference_id_a)), _) => {
-                match self.try_resolve_inference(*inference_id_a, &TypeInstance{ t: instance_expr_b.clone() }) {
+                match self.try_resolve_inference(
+                    *inference_id_a,
+                    &TypeInstance {
+                        t: instance_expr_b.clone(),
+                    },
+                ) {
                     ResolutionResult::Success => Ok(()),
-                    ResolutionResult::AlreadyResolved(existing_resolution) =>
-                        self.unify_instance_expr(&existing_resolution.t, instance_expr_b),
+                    ResolutionResult::AlreadyResolved(existing_resolution) => {
+                        self.unify_instance_expr(&existing_resolution.t, instance_expr_b)
+                    }
                     ResolutionResult::BadResolution(error) => Err(error),
                 }
             }
@@ -681,7 +732,10 @@ impl Context {
                     ))
                 }
             }
-            (MetaTypeExpr::Ext(MetaVar::Skolem(skolem_id_a)), MetaTypeExpr::Ext(MetaVar::Skolem(skolem_id_b))) => {
+            (
+                MetaTypeExpr::Ext(MetaVar::Skolem(skolem_id_a)),
+                MetaTypeExpr::Ext(MetaVar::Skolem(skolem_id_b)),
+            ) => {
                 if skolem_id_a == skolem_id_b {
                     Ok(())
                 } else {
@@ -763,10 +817,7 @@ impl Context {
     /* We will search the stack using a linear search. This should not be expensive since there
     are generally few type variables in play. */
 
-    fn find_active_type_var_replacement(
-        &self,
-        type_var_name: &TypeVarName,
-    ) -> Option<MetaVar> {
+    fn find_active_type_var_replacement(&self, type_var_name: &TypeVarName) -> Option<MetaVar> {
         self.active_type_vars
             .iter()
             .rev()
@@ -819,7 +870,8 @@ impl Context {
     ) -> Result<(), Error<E>>
     where
         F: FnOnce(&mut Self, TypeInstance, TypeInstance) -> Result<(), Error<E>>,
-    {   // FIXME: Must recognize the case where the function we are splitting is a type instance
+    {
+        // FIXME: Must recognize the case where the function we are splitting is a type instance
         let param_type_instance = self.create_inference_variable_type_instance();
         let result_type_instance = self.create_inference_variable_type_instance();
         let split_type_instance =
@@ -873,7 +925,10 @@ scope and so operates via callbacks. */
 
 impl Context {
     pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
-        let (type_instance, _) = TypeInstance::via_free_type_var_replacement(&type_decl.type_expr, &mut |_| self.create_inference_variable_meta_var());
+        let (type_instance, _) =
+            TypeInstance::via_free_type_var_replacement(&type_decl.type_expr, &mut |_| {
+                self.create_inference_variable_meta_var()
+            });
         type_instance
     }
 
@@ -881,7 +936,9 @@ impl Context {
         &mut self,
         type_decl: &TypeDecl,
     ) -> (TypeInstance, Vec<ActiveTypeVarEntry>) {
-        TypeInstance::via_free_type_var_replacement(&type_decl.type_expr, &mut |type_var_name| self.create_skolem_meta_var(type_var_name.clone()))
+        TypeInstance::via_free_type_var_replacement(&type_decl.type_expr, &mut |type_var_name| {
+            self.create_skolem_meta_var(type_var_name.clone())
+        })
     }
 
     pub fn with_skolemized_type_decl<E, F>(
@@ -904,8 +961,8 @@ impl Context {
 
 impl Context {
     fn convert_global_type_decl_to_type_decl(global_type_decl: &GlobalTypeDecl) -> TypeDecl {
-       let type_decl_expr : MetaTypeExpr = global_type_decl.to_type_expr();
-       TypeDecl::new(type_decl_expr)
+        let type_decl_expr: MetaTypeExpr = global_type_decl.to_type_expr();
+        TypeDecl::new(type_decl_expr)
     }
 
     pub fn instantiate_global_type_decl(
@@ -923,9 +980,12 @@ impl Context {
         &self,
         global_type_decl: &GlobalTypeDecl,
     ) -> TypeDecl {
-        let (lexical_type_decl_expr,_) =
-        global_type_decl.to_type_expr()
-            .replace_free_type_vars(&mut |type_var_name|self.find_active_type_var_replacement(type_var_name));
+        let (lexical_type_decl_expr, _) =
+            global_type_decl
+                .to_type_expr()
+                .replace_free_type_vars(&mut |type_var_name| {
+                    self.find_active_type_var_replacement(type_var_name)
+                });
         TypeDecl::new(lexical_type_decl_expr)
     }
 }
@@ -938,7 +998,7 @@ impl Context {
         param_type_instance: TypeInstance,
         result_type_instance: TypeInstance,
     ) -> TypeInstance {
-        TypeInstance::func(param_type_instance, result_type_instance )
+        TypeInstance::func(param_type_instance, result_type_instance)
     }
 
     pub fn create_tuple_type_instance(&self, elements: &[TypeInstance]) -> TypeInstance {
@@ -987,19 +1047,17 @@ impl Context {
                     Ok(())
                 }
             }
-            P::Unit => {
-                match type_decl_expr {
-                    MetaTypeExpr::Unit => Ok(()),
-                    MetaTypeExpr::Apply(_)
-                    | MetaTypeExpr::Func(_)
-                    | MetaTypeExpr::Ext(_)
-                    | MetaTypeExpr::Named(_)
-                    | MetaTypeExpr::TypeVar(_)
-                    | MetaTypeExpr::Tuple(_) => Err(Error::TypeDeclarationDoesNotMatchUnitPattern(
-                        type_decl_expr.clone(),
-                    )),
-                }
-            }
+            P::Unit => match type_decl_expr {
+                MetaTypeExpr::Unit => Ok(()),
+                MetaTypeExpr::Apply(_)
+                | MetaTypeExpr::Func(_)
+                | MetaTypeExpr::Ext(_)
+                | MetaTypeExpr::Named(_)
+                | MetaTypeExpr::TypeVar(_)
+                | MetaTypeExpr::Tuple(_) => Err(Error::TypeDeclarationDoesNotMatchUnitPattern(
+                    type_decl_expr.clone(),
+                )),
+            },
             P::Tuple(pattern_elements) => {
                 let type_decl_expr_elements =
                     self.split_type_decl_expr_tuple(pattern_elements.len(), type_decl_expr)?;
@@ -1017,7 +1075,7 @@ impl Context {
         }
     }
 
-    // FIXME: Compare with 
+    // FIXME: Compare with
 
     fn split_type_decl_expr_tuple<E>(
         &mut self,
@@ -1034,7 +1092,7 @@ impl Context {
                 Error::TypeDeclarationDoesNotMatchTuplePattern(type_decl_expr.clone()),
             ),
             // FIXME: Split the tuple or recurse on the resolution
-            | MetaTypeExpr::Ext(MetaVar::Inference(_)) => Err(
+            MetaTypeExpr::Ext(MetaVar::Inference(_)) => Err(
                 Error::TypeDeclarationDoesNotMatchTuplePattern(type_decl_expr.clone()),
             ),
             MetaTypeExpr::Tuple(elements) => {

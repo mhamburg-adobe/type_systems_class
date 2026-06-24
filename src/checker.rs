@@ -623,11 +623,15 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         param_type_instance: TypeInstance,
         result_type_instance: TypeInstance,
     ) -> TypeInstance {
-        self.type_logic_context.get_mut().create_func_type_instance(param_type_instance,  result_type_instance)
+        self.type_logic_context
+            .get_mut()
+            .create_func_type_instance(param_type_instance, result_type_instance)
     }
 
     fn create_tuple_type_instance(&mut self, elements: &[TypeInstance]) -> TypeInstance {
-        self.type_logic_context.get_mut().create_tuple_type_instance(elements)
+        self.type_logic_context
+            .get_mut()
+            .create_tuple_type_instance(elements)
     }
 
     fn with_want_type_instance<F>(

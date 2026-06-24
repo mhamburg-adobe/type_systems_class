@@ -19,7 +19,7 @@ impl GlobalTypeDecl {
     }
 
     pub fn to_type_expr<A: Clone>(&self) -> TypeExpr<A> {
-        self.type_expr.map(&mut |x| x.from_never() )
+        self.type_expr.map(&mut |x| x.from_never())
     }
 }
 

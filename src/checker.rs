@@ -240,8 +240,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     }
 
     fn check_expr_type_decl(&mut self, type_decl: TypeDecl, def_expr: &Expr) -> Result<(), Error> {
-        self.with_skolemized_type_decl(&type_decl, |inner_ctx2, skolemized_var_type_instance| {
-            inner_ctx2.check_expr_type(skolemized_var_type_instance, def_expr)
+        self.with_type_decl_as_want_type_instance(&type_decl, |inner_ctx2, want_type_instance| {
+            inner_ctx2.check_expr_want_type(want_type_instance, def_expr)
         })
     }
 
@@ -693,16 +693,16 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     stack. The stack will be cleaned up when we exit. Because the inner function returns
     () if it succeeds, we cannot have any skolem leakage through this function. */
 
-    fn with_skolemized_type_decl<F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error>
+    fn with_type_decl_as_want_type_instance<F>(&mut self, type_decl: &TypeDecl, inner: F) -> Result<(), Error>
     where
-        F: FnOnce(&mut Self, TypeInstance) -> Result<(), Error>,
+        F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_skolemized_type_decl(
+        type_logic_context.with_type_decl_as_want_type_instance(
             type_decl,
-            |_, variable_replacements, skolemized_type_instance| {
+            |_, variable_replacements, want_type_instance| {
                 self.with_active_type_vars(variable_replacements, |inner_ctx| {
-                    inner(inner_ctx, skolemized_type_instance)
+                    inner(inner_ctx, want_type_instance)
                 })
             },
         )
@@ -712,7 +712,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     fn with_active_type_vars<R, F>(
         &mut self,
-        new_active_type_vars: &[type_logic::ActiveTypeVarEntry],
+        new_active_type_vars: Vec<type_logic::ActiveTypeVarEntry>,
         inner: F,
     ) -> R
     where

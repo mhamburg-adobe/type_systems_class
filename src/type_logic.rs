@@ -840,14 +840,14 @@ their replacement value. */
 impl Context {
     pub fn with_active_type_vars<R, F>(
         &mut self,
-        new_active_type_vars: &[ActiveTypeVarEntry],
+        new_active_type_vars: Vec<ActiveTypeVarEntry>,
         inner: F,
     ) -> R
     where
         F: FnOnce(&mut Self) -> R,
     {
         let old_active_type_vars_height = self.active_type_vars.len();
-        for entry in new_active_type_vars.iter() {
+        for entry in new_active_type_vars {
             self.active_type_vars.push(entry.clone());
         }
         let r = inner(self);
@@ -990,18 +990,19 @@ impl Context {
         })
     }
 
-    pub fn with_skolemized_type_decl<E, F>(
+    pub fn with_type_decl_as_want_type_instance<E, F>(
         &mut self,
         type_decl: &TypeDecl,
         inner: F,
     ) -> Result<(), Error<E>>
     where
-        F: FnOnce(&mut Self, &[ActiveTypeVarEntry], TypeInstance) -> Result<(), Error<E>>,
+        F: FnOnce(&mut Self, Vec<ActiveTypeVarEntry>, WantTypeInstance) -> Result<(), Error<E>>,
     {
         self.with_nested_scope(|inner_ctx| {
             let (skolemized_type_instance, variable_replacements) =
                 inner_ctx.skolemize_type_decl(type_decl);
-            inner(inner_ctx, &variable_replacements, skolemized_type_instance)
+            inner_ctx.with_want_type_instance(skolemized_type_instance, |inner_ctx2, want_type_instance|
+                inner(inner_ctx2, variable_replacements, want_type_instance))
         })
     }
 }

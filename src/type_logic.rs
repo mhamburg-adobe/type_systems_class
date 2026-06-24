@@ -339,15 +339,17 @@ impl ActiveTypeVarEntry {
 does not implement clone.  */
 
 pub struct WantTypeInstance {
-    want_instance: TypeInstance,
+    t: TypeInstance,
 }
 
 /* We can extract the underlying TypeInstance back out of a WantTypeInstance.
 Doing so consumes the WantTypeInstance. */
 
+// FIXME: Maybe we should make this go away?
+
 impl WantTypeInstance {
     pub fn convert_to_type_instance(self) -> TypeInstance {
-        self.want_instance
+        self.t
     }
 }
 
@@ -355,7 +357,30 @@ impl WantTypeInstance {
 constraints on them.  */
 
 pub struct HaveTypeInstance {
-    have_instance: TypeInstance,
+    t: TypeInstance,
+}
+
+impl HaveTypeInstance {
+    pub fn convert_to_type_instance(self) -> TypeInstance {
+        self.t
+    }
+    
+    pub fn func( param_type_instance: TypeInstance, result_have_type_instance: Self ) -> Self {
+        /* The parameter of a functional have type instance can be anything. The result must be a have type instance. */
+        HaveTypeInstance {
+            t : TypeInstance::func( param_type_instance, result_have_type_instance.t )
+        }
+    }
+    
+    pub fn tuple( elements: &[Self] ) -> Self {
+        let elements_type_instances =
+            elements.iter().map(|have_element| have_element.t.clone()).collect::<Vec<_>>();
+        Self { t : TypeInstance::tuple( &elements_type_instances) }
+    }
+
+    pub fn meta_var(mv: MetaVar) -> Self {
+        Self { t : TypeInstance::meta_var(mv) }
+    }
 }
 
 pub struct Context {
@@ -452,7 +477,7 @@ impl Context {
         self.inferences[inference_id.id].reachable_from_depth
     }
 
-    pub fn with_unresolved_inference<E, F>(&mut self, inner: F) -> Result<TypeInstance, E>
+    pub fn with_unresolved_inference<E, F>(&mut self, inner: F) -> Result<HaveTypeInstance, E>
     where
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), E>,
     {
@@ -460,8 +485,8 @@ impl Context {
         inner(self, UnresolvedInference { inference_id })?;
         // Do a little pruning in case this inference existed only to be resolved.
         match self.get_opt_resolution(inference_id) {
-            Some(resolution) => Ok(resolution),
-            None => Ok(TypeInstance::meta_var(MetaVar::Inference(inference_id))),
+            Some(resolution) => Ok(self.convert_to_have_type_instance(resolution)),
+            None => Ok(HaveTypeInstance::meta_var(MetaVar::Inference(inference_id))),
         }
     }
 
@@ -470,7 +495,7 @@ impl Context {
         unresolved_inference: UnresolvedInference,
         proposed_resolution: HaveTypeInstance,
     ) -> Result<(), Error<E>> {
-        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution.have_instance) {
+        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution.t) {
             ResolutionResult::Success => Ok(()),
             ResolutionResult::BadResolution(error) => Err(error),
             ResolutionResult::AlreadyResolved(_) => {
@@ -595,12 +620,12 @@ impl Context {
     variables only appear at the leaves. We start with a type instance and each
     replacement is a type instance, so we end with a type instance. */
 
-    fn prune_resolved_inferences(&mut self, type_instance: &TypeInstance) -> TypeInstance {
+    fn prune_resolved_inferences(&mut self, type_instance: TypeInstance) -> TypeInstance {
         TypeInstance {
             t: type_instance.t.bind(&mut |mv| match mv {
                 MetaVar::Inference(inference_id) => {
                     match self.inferences[inference_id.id].opt_resolution.clone() {
-                        Some(resolution) => self.prune_resolved_inferences(&resolution).t,
+                        Some(resolution) => self.prune_resolved_inferences(resolution).t,
                         None => TypeExpr::ext(mv.clone()),
                     }
                 }
@@ -769,8 +794,8 @@ impl Context {
 /* Generalization */
 
 impl Context {
-    pub fn generalize_type_instance(&mut self, type_instance: &TypeInstance) -> GlobalTypeDecl {
-        let pruned = self.prune_resolved_inferences(type_instance);
+    pub fn generalize_type_instance(&mut self, have_type_instance: HaveTypeInstance) -> GlobalTypeDecl {
+        let pruned = self.prune_resolved_inferences(have_type_instance.t);
         let mut synthetic_variables: HashMap<InferenceId, GlobalTypeDeclExpr> = HashMap::new();
         let mut synthetic_counter = 0;
         let type_decl_expr = pruned.t.bind(&mut |mv| match &mv {
@@ -846,7 +871,7 @@ impl Context {
         inner(
             self,
             WantTypeInstance {
-                want_instance: type_instance,
+                t: type_instance,
             },
         )
     }
@@ -856,7 +881,7 @@ impl Context {
 
 impl Context {
     pub fn convert_to_have_type_instance(&mut self, type_instance: TypeInstance) -> HaveTypeInstance {
-        HaveTypeInstance { have_instance: type_instance }
+        HaveTypeInstance { t: type_instance }
     }
 }
 
@@ -869,7 +894,7 @@ impl Context {
         have_type_instance: HaveTypeInstance,
     ) -> Result<(), Error<E>> {
         // Without higher-rank types, this just becomes unify
-        self.unify(&want_type_instance.want_instance, &have_type_instance.have_instance)
+        self.unify(&want_type_instance.t, &have_type_instance.t)
     }
 }
 
@@ -890,7 +915,7 @@ impl Context {
         let result_type_instance = self.create_inference_variable_type_instance();
         let split_type_instance =
             TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
-        self.unify(&fn_want_type_instance.want_instance, &split_type_instance)?;
+        self.unify(&fn_want_type_instance.t, &split_type_instance)?;
         inner(self, param_type_instance, result_type_instance)
     }
 
@@ -908,7 +933,7 @@ impl Context {
             .collect::<Vec<TypeInstance>>();
         let new_tuple_type_instance = TypeInstance::tuple(&elements);
         self.unify(
-            &tuple_want_type_instance.want_instance,
+            &tuple_want_type_instance.t,
             &new_tuple_type_instance,
         )?;
         inner(self, &elements)
@@ -1001,22 +1026,6 @@ impl Context {
                     self.find_active_type_var_replacement(type_var_name)
                 });
         TypeDecl::new(lexical_type_decl_expr)
-    }
-}
-
-/* Basic type instance construction. */
-
-impl Context {
-    pub fn create_func_type_instance(
-        &self,
-        param_type_instance: TypeInstance,
-        result_type_instance: TypeInstance,
-    ) -> TypeInstance {
-        TypeInstance::func(param_type_instance, result_type_instance)
-    }
-
-    pub fn create_tuple_type_instance(&self, elements: &[TypeInstance]) -> TypeInstance {
-        TypeInstance::tuple(elements)
     }
 }
 

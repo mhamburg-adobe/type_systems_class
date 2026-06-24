@@ -14,6 +14,7 @@ pub enum Error<E> {
     TupleSizeMismatch(usize, usize),
     TypeNameMismatch(TypeName, TypeName),
     SkolemMismatch(usize, TypeVarName, usize, TypeVarName),
+    TypeIsNotAFunction(TypeInstance),
     TypeMismatch(TypeInstance, TypeInstance),
     RepeatedVariableNameInPattern(ValueName),
     TypeDeclarationDoesNotMatchUnitPattern(MetaTypeExpr),
@@ -356,6 +357,12 @@ impl WantTypeInstance {
     pub fn unit() -> Self {
         Self {
             t: TypeInstance::unit(),
+        }
+    }
+
+    fn meta_var(mv: MetaVar) -> Self {
+        Self {
+            t: TypeInstance::meta_var(mv)
         }
     }
 }
@@ -917,28 +924,6 @@ impl Context {
 about the unhappy case. */
 
 impl Context {
-    fn with_split_want_function<E, F>(
-        &mut self,
-        fn_want_type_instance: WantTypeInstance,
-        inner: F,
-    ) -> Result<(), Error<E>>
-    where
-        F: FnOnce(&mut Self, TypeInstance, WantTypeInstance) -> Result<(), Error<E>>,
-    {
-        // FIXME: Must recognize the case where the function we are splitting is a type instance
-        let param_type_instance = self.create_inference_variable_type_instance();
-        let result_type_instance = self.create_inference_variable_type_instance();
-        let split_type_instance =
-            TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
-        self.unify(&fn_want_type_instance.t, &split_type_instance)?;
-        self.with_want_type_instance(
-            result_type_instance,
-            |inner_ctx, result_want_type_instance| {
-                inner(inner_ctx, param_type_instance, result_want_type_instance)
-            },
-        )
-    }
-
     /* Split a want type instance into a paramter and a result want type instance.
     Further split the parameter type instance into a set of variable bindings. */
 
@@ -955,25 +940,59 @@ impl Context {
             WantTypeInstance,
         ) -> Result<(), Error<E>>,
     {
-        // FIXME: This can now be more self contained in how it functions
-        self.with_split_want_function(
-            fn_want_type_instance,
-            |inner_ctx, param_type_instance, result_want_type_instance| {
-                let (param_pat_type_instance, param_bindings) =
-                    inner_ctx.infer_pattern_type_instance_and_bindings(param_pat)?;
-                inner_ctx.with_want_type_instance(
-                    param_pat_type_instance,
-                    |inner_ctx2, want_param_pat_type_instance| {
-                        let param_have_type_instance =
-                            inner_ctx2.convert_to_have_type_instance(param_type_instance);
-                        inner_ctx2
-                            .check_want_have(want_param_pat_type_instance, param_have_type_instance)
-                    },
-                )?;
-                // let param_var_bindings = param_bindings.into_iter().map(|(param_name, param_type_instance)| (param_name, VariableType::Instance(param_type_instance))).collect::<Vec<_>>();
-                inner(inner_ctx, param_bindings, result_want_type_instance)
-            },
-        )
+        self.split_function_over_param_pattern(&fn_want_type_instance.t, param_pat, inner)
+    }
+
+    pub fn split_function_over_param_pattern<E, F>(
+        &mut self,
+        fn_type_instance: &TypeInstance,
+        param_pat: &Pattern,
+        inner: F,
+    ) -> Result<(), Error<E>>
+    where
+        F: FnOnce(
+            &mut Self,
+            Vec<(ValueName, TypeInstance)>,
+            WantTypeInstance,
+        ) -> Result<(), Error<E>>,
+    {
+        match &fn_type_instance.t {
+            TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
+                match self.inferences[inference_id.id].opt_resolution.clone() {
+                    Some(resolution) => self.split_function_over_param_pattern(&resolution, param_pat, inner ),
+                    None => {
+                        let result_mv = self.create_inference_variable_meta_var();
+                        let ( param_type_instance, param_bindings ) = self.infer_pattern_type_instance_and_bindings(param_pat)?;
+                        let fn_type_instance = TypeInstance::func(param_type_instance, TypeInstance::meta_var(result_mv.clone()));
+                        match self.try_resolve_inference(*inference_id, &fn_type_instance) {
+                            ResolutionResult::AlreadyResolved(resolution) =>
+                                self.split_function_over_param_pattern(&resolution, param_pat, inner),
+                            ResolutionResult::Success =>
+                                inner(self, param_bindings, WantTypeInstance::meta_var(result_mv)),
+                            ResolutionResult::BadResolution(error) =>
+                                Err(error)
+                        }
+                    }
+                }
+            }
+            TypeExpr::Func(func_type_expr) => {
+                // FIXME: THe type instance construction should be fine -- the outer type instance has no free variables, so
+                // absent quantification, the inner one should not have them either
+                let param_bindings = self.split_type_instance_over_param_pattern(&TypeInstance{ t: func_type_expr.param.clone() }, param_pat)?;
+                self.with_want_type_instance( TypeInstance{ t: func_type_expr.result.clone() }, |inner_ctx, result_want_type_instance|
+                        inner(inner_ctx, param_bindings,result_want_type_instance ))
+            }
+            TypeExpr::Unit | TypeExpr::Apply(_) | TypeExpr::TypeVar(_) | TypeExpr::Tuple(_) | TypeExpr::Named(_)
+            | TypeExpr::Ext(MetaVar::Skolem(_)) =>
+                Err(Error::TypeIsNotAFunction(fn_type_instance.clone()))
+        }
+    }
+
+    fn split_type_instance_over_param_pattern<E>(&mut self, type_instance: &TypeInstance, pattern: &Pattern) -> Result<Vec<(ValueName,TypeInstance)>, Error<E>> {
+        // FIXME: This should probably have a pattern directed implementation
+        let ( param_type_instance, param_bindings ) = self.infer_pattern_type_instance_and_bindings(pattern)?;
+        self.unify( &param_type_instance, type_instance )?;
+        Ok(param_bindings)
     }
 
     pub fn with_split_want_tuple<E, F>(

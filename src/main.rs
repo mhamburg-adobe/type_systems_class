@@ -135,6 +135,11 @@ impl std::fmt::Display for Error {
                 "Could not unify types with names {} and {}.",
                 type_name_a, type_name_b
             ),
+            Error::Checker(checker::Error::TypeIsNotAFunction(type_instance)) => write!(
+                f,
+                "Type {} is not a pattern.",
+                type_instance
+            ),
             Error::Checker(checker::Error::SkolemMismatch(
                 skolem_index_a,
                 skolem_type_var_name_a,

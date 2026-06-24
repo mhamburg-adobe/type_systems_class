@@ -55,7 +55,7 @@ pub fn check_value_definition<ENV: EnvLookup>(
                 VariableType::IllegalRecursion
             };
             ctx.with_vars_check_expr_type_decl(
-                &[(value_name.clone(), var_type)],
+                vec![(value_name.clone(), var_type)],
                 local_type_decl,
                 def_expr,
             )?;
@@ -63,7 +63,7 @@ pub fn check_value_definition<ENV: EnvLookup>(
         }
         (None, false) => {
             let inferred_type = ctx.with_vars_infer_expr_type(
-                &[(value_name.clone(), VariableType::IllegalRecursion)],
+                vec![(value_name.clone(), VariableType::IllegalRecursion)],
                 def_expr,
             )?;
             let inferred_global_type_decl = ctx.generalize_type_instance(inferred_type);
@@ -72,7 +72,7 @@ pub fn check_value_definition<ENV: EnvLookup>(
         (None, true) => {
             let inference_variable_type_instance = ctx.create_inference_variable_type_instance();
             ctx.with_vars_check_expr_type(
-                &[(
+                vec![(
                     value_name.clone(),
                     VariableType::Instance(inference_variable_type_instance.clone()),
                 )],
@@ -387,7 +387,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             self.infer_pattern_type_and_variable_bindings(param_pat)?;
         // We create the param and result types and then use inference to fill them in.
         let result_have_type_instance =
-            self.with_vars_infer_expr_type(&param_var_bindings, body_expr)?;
+            self.with_vars_infer_expr_type(param_var_bindings, body_expr)?;
         let func_have_type_instance =
             HaveTypeInstance::func(param_pat_type_instance, result_have_type_instance);
         self.resolve_inference_variable(unresolved_inference, func_have_type_instance)
@@ -421,7 +421,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     },
                 )?;
                 inner_ctx.with_vars_check_expr_want_type(
-                    &param_var_bindings,
+                    param_var_bindings,
                     split_result_want_type_instance,
                     body_expr,
                 )
@@ -451,8 +451,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     disallow_recursion(&body_var_types)
                 };
                 // Check body before definition because we have a global type.
-                self.with_vars_check_expr(&body_var_types, check_type, body_expr)?;
-                self.with_vars_check_expr_type_decl(&def_var_types, lexical_type_decl, def_expr)
+                self.with_vars_check_expr(body_var_types, check_type, body_expr)?;
+                self.with_vars_check_expr_type_decl(def_var_types, lexical_type_decl, def_expr)
             }
             None => {
                 let body_var_types = if allow_recursion(def_expr) {
@@ -461,20 +461,20 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                         &opt_var_name,
                         VariableType::Instance(inference_type.clone()),
                     );
-                    self.with_vars_check_expr_type(&var_types, inference_type, def_expr)?;
+                    self.with_vars_check_expr_type(var_types.clone(), inference_type, def_expr)?;
                     var_types
                 } else {
                     let def_var_types = opt_var_name_and_variable_type_to_var_types(
                         &opt_var_name,
                         VariableType::IllegalRecursion,
                     );
-                    let inferred_type = self.with_vars_infer_expr_type(&def_var_types, def_expr)?;
+                    let inferred_type = self.with_vars_infer_expr_type(def_var_types, def_expr)?;
                     opt_var_name_and_variable_type_to_var_types(
                         &opt_var_name,
                         VariableType::Instance(inferred_type.convert_to_type_instance()),
                     )
                 };
-                self.with_vars_check_expr(&body_var_types, check_type, body_expr)
+                self.with_vars_check_expr(body_var_types, check_type, body_expr)
             }
         }
     }
@@ -506,8 +506,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 };
                 /* When we have a declaration, we check the body first because this helps propagate information
                 back to the definition. */
-                self.with_vars_check_expr(&body_var_types, check_type, body_expr)?;
-                self.with_vars_check_expr_type_decl(&def_var_types, lexical_type_decl, def_expr)
+                self.with_vars_check_expr(body_var_types, check_type, body_expr)?;
+                self.with_vars_check_expr_type_decl(def_var_types, lexical_type_decl, def_expr)
             }
             None => {
                 let (def_type, body_var_types) =
@@ -518,15 +518,15 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     disallow_recursion(&body_var_types)
                 };
                 /* Check the definition before the body so that we prefer left-to-right. */
-                self.with_vars_check_expr_type(&def_var_types, def_type, def_expr)?;
-                self.with_vars_check_expr(&body_var_types, check_type, body_expr)
+                self.with_vars_check_expr_type(def_var_types, def_type, def_expr)?;
+                self.with_vars_check_expr(body_var_types, check_type, body_expr)
             }
         }
     }
 
     fn with_vars_check_expr(
         &mut self,
-        var_types: &[VariableBinding],
+        var_types: Vec<VariableBinding>,
         check_type: CheckType,
         expr: &Expr,
     ) -> Result<(), Error> {
@@ -537,7 +537,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     fn with_vars_check_expr_type(
         &mut self,
-        var_types: &[VariableBinding],
+        var_types: Vec<VariableBinding>,
         expr_type_instance: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
@@ -548,7 +548,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     fn with_vars_check_expr_want_type(
         &mut self,
-        var_types: &[VariableBinding],
+        var_types: Vec<VariableBinding>,
         expr_want_type_instance: WantTypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
@@ -559,7 +559,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     fn with_vars_check_expr_type_decl(
         &mut self,
-        var_types: &[VariableBinding],
+        var_types: Vec<VariableBinding>,
         type_decl: TypeDecl,
         expr: &Expr,
     ) -> Result<(), Error> {
@@ -570,7 +570,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     fn with_vars_infer_expr_type(
         &mut self,
-        var_types: &[VariableBinding],
+        var_types: Vec<VariableBinding>,
         expr: &Expr,
     ) -> Result<HaveTypeInstance, Error> {
         self.with_vars(var_types, |inner_ctx| inner_ctx.infer_expr_type(expr))
@@ -580,14 +580,14 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     optional and will simply not push absent names onto the active variables
     stack. */
 
-    fn with_vars<F, X>(&mut self, var_types: &[VariableBinding], inner: F) -> Result<X, Error>
+    fn with_vars<F, X>(&mut self, var_types: Vec<VariableBinding>, inner: F) -> Result<X, Error>
     where
         F: FnOnce(&mut Self) -> Result<X, Error>,
     {
         let old_height = self.vars.len();
 
-        for (var_name, var_type) in var_types.iter() {
-            self.vars.push((var_name.clone(), var_type.clone()));
+        for (var_name, var_type) in var_types {
+            self.vars.push((var_name, var_type));
         }
 
         let rx = inner(self);

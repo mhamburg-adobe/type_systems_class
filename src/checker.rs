@@ -226,6 +226,32 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         })
     }
 
+    fn check_expr_type_decl(&mut self, type_decl: TypeDecl, def_expr: &Expr) -> Result<(), Error> {
+        self.with_skolemized_type_decl(&type_decl, |inner_ctx2, skolemized_var_type_instance| {
+            inner_ctx2.check_expr_type(skolemized_var_type_instance, def_expr)
+        })
+    }
+
+    fn check_bool(&mut self, expr: &Expr) -> Result<(), Error> {
+        let bool_type_instance = self.bool_type_instance();
+        self.check_expr_type(bool_type_instance, expr)
+    }
+
+    fn check_have_type(
+        &mut self,
+        check_type: CheckType,
+        have_type_instance: TypeInstance,
+    ) -> Result<(), Error> {
+        match check_type {
+            CheckType::Infer(unresolved_inference) => {
+                self.resolve_inference_variable(unresolved_inference, have_type_instance)
+            }
+            CheckType::Check(want_type_instance) => {
+                self.check_want_have(want_type_instance, have_type_instance)
+            }
+        }
+    }
+
     fn check_expr(&mut self, check_type: CheckType, expr: &Expr) -> Result<(), Error> {
         use Expr as E;
         match expr {
@@ -494,12 +520,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         })
     }
 
-    fn check_expr_type_decl(&mut self, type_decl: TypeDecl, def_expr: &Expr) -> Result<(), Error> {
-        self.with_skolemized_type_decl(&type_decl, |inner_ctx2, skolemized_var_type_instance| {
-            inner_ctx2.check_expr_type(skolemized_var_type_instance, def_expr)
-        })
-    }
-
     fn with_vars_check_expr_type(
         &mut self,
         var_types: &[VariableBinding],
@@ -528,26 +548,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         expr: &Expr,
     ) -> Result<TypeInstance, Error> {
         self.with_vars(var_types, |inner_ctx| inner_ctx.infer_expr_type(expr))
-    }
-
-    fn check_bool(&mut self, expr: &Expr) -> Result<(), Error> {
-        let bool_type_instance = self.bool_type_instance();
-        self.check_expr_type(bool_type_instance, expr)
-    }
-
-    fn check_have_type(
-        &mut self,
-        check_type: CheckType,
-        have_type_instance: TypeInstance,
-    ) -> Result<(), Error> {
-        match check_type {
-            CheckType::Infer(unresolved_inference) => {
-                self.resolve_inference_variable(unresolved_inference, have_type_instance)
-            }
-            CheckType::Check(want_type_instance) => {
-                self.check_want_have(want_type_instance, have_type_instance)
-            }
-        }
     }
 
     /* with_vars is similar to with_pattern_element in that it makes variable names

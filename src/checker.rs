@@ -199,20 +199,19 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .find(|(lname, _)| lname == var_name)
             .map(|(_, lv_type)| lv_type)
             .cloned();
-        let type_instance = match opt_var_type {
+        match opt_var_type {
             None => match self.global_env.lookup_global_value(var_name) {
                 Some(global_type_decl) => Ok(self.instantiate_global_type_decl(&global_type_decl)),
                 None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
             },
-            Some(VariableType::Instance(instance)) => Ok(instance),
+            Some(VariableType::Instance(instance)) => Ok(self.convert_to_have_type_instance(instance)),
             Some(VariableType::Declaration(type_decl)) => {
                 Ok(self.instantiate_type_decl(&type_decl))
             }
             Some(VariableType::IllegalRecursion) => {
                 Err(Error::Ext(ErrorExt::IllegalRecursion(var_name.clone())))
             }
-        }?;
-        Ok(self.convert_to_have_type_instance(type_instance))
+        }
     }
 
     fn infer_expr_type(&mut self, expr: &Expr) -> Result<HaveTypeInstance, Error> {
@@ -810,7 +809,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     /* Convert the free type variables in a declaration to type inference variables. */
 
-    fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
+    fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> HaveTypeInstance {
         self.type_logic_context
             .get_mut()
             .instantiate_type_decl(type_decl)
@@ -844,7 +843,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     /* Instantiate a global type decl independent of the type variable stack. */
 
-    fn instantiate_global_type_decl(&mut self, global_type_decl: &GlobalTypeDecl) -> TypeInstance {
+    fn instantiate_global_type_decl(&mut self, global_type_decl: &GlobalTypeDecl) -> HaveTypeInstance {
         self.type_logic_context
             .get_mut()
             .instantiate_global_type_decl(global_type_decl)

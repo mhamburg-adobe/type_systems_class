@@ -973,12 +973,12 @@ impl Context {
 scope and so operates via callbacks. */
 
 impl Context {
-    pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> TypeInstance {
+    pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> HaveTypeInstance {
         let (type_instance, _) =
             TypeInstance::via_free_type_var_replacement(&type_decl.type_expr, &mut |_| {
                 self.create_inference_variable_meta_var()
             });
-        type_instance
+        self.convert_to_have_type_instance(type_instance)
     }
 
     fn skolemize_type_decl(
@@ -1022,7 +1022,7 @@ impl Context {
     pub fn instantiate_global_type_decl(
         &mut self,
         global_type_decl: &GlobalTypeDecl,
-    ) -> TypeInstance {
+    ) -> HaveTypeInstance {
         let type_decl = Self::convert_global_type_decl_to_type_decl(global_type_decl);
         self.instantiate_type_decl(&type_decl)
     }

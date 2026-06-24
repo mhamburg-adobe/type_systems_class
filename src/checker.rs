@@ -400,29 +400,12 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         body_expr: &Expr,
     ) -> Result<(), Error> {
         // We split the want type as a function and then check its logic.
-        self.with_split_want_function(
-            want_type_instance,
-            |inner_ctx, split_param_type_instance, split_result_want_type_instance| {
-                // FIXME: Is this how I want to proceed with the parameter types? Do I
-                // have the right ordering. This almost certainly works for the rank-1
-                // case but it may need further thought and testing for the higher-ranks
-                // case.
-                let (param_pat_type_instance, param_var_bindings) =
-                    inner_ctx.infer_pattern_type_instance_and_variable_bindings(param_pat)?;
-                inner_ctx.with_want_type_instance(
-                    param_pat_type_instance,
-                    |inner_ctx2, want_param_pat_type_instance| {
-                        let split_param_have_type_instance =
-                            inner_ctx2.convert_to_have_type_instance(split_param_type_instance);
-                        inner_ctx2.check_want_have(
-                            want_param_pat_type_instance,
-                            split_param_have_type_instance,
-                        )
-                    },
-                )?;
+        self.with_split_want_function_over_param_pattern(
+            want_type_instance, param_pat,
+            |inner_ctx, param_var_bindings, result_want_type_instance| {
                 inner_ctx.with_vars_check_expr_want_type(
                     param_var_bindings,
-                    split_result_want_type_instance,
+                    result_want_type_instance,
                     body_expr,
                 )
             },
@@ -723,6 +706,36 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
         type_logic_context.with_active_type_vars(new_active_type_vars, |_| inner(self))
+    }
+
+    /* Split a want type instance into a paramter and a result want type instance.
+    Further split the parameter type instance into a set of variable bindings. */
+
+    fn with_split_want_function_over_param_pattern<F>( &mut self, fn_want_type_instance: WantTypeInstance, param_pat: &Pattern,
+            inner: F ) -> Result<(), Error>
+    where F: FnOnce(&mut Self, Vec<VariableBinding>, WantTypeInstance) -> Result<(), Error>
+    {
+        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
+        type_logic_context.with_split_want_function(
+            fn_want_type_instance,
+            |_, param_type_instance, result_want_type_instance| {
+                let (param_pat_type_instance, param_var_bindings) =
+                    self.infer_pattern_type_instance_and_variable_bindings(param_pat)?;
+                self.with_want_type_instance(
+                    param_pat_type_instance,
+                    |inner_ctx2, want_param_pat_type_instance| {
+                        let param_have_type_instance =
+                            inner_ctx2.convert_to_have_type_instance(param_type_instance);
+                        inner_ctx2.check_want_have(
+                            want_param_pat_type_instance,
+                            param_have_type_instance,
+                        )
+                    },
+                )?;
+                // let param_var_bindings = param_bindings.into_iter().map(|(param_name, param_type_instance)| (param_name, VariableType::Instance(param_type_instance))).collect::<Vec<_>>();
+                inner(self, param_var_bindings, result_want_type_instance)
+            },
+        )
     }
 
     /* Split a type instance expression into a parameter and a result type instance.

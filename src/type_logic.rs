@@ -927,7 +927,7 @@ impl Context {
         inner: F,
     ) -> Result<(), Error<E>>
     where
-        F: FnOnce(&mut Self, &[TypeInstance]) -> Result<(), Error<E>>,
+        F: FnOnce(&mut Self, Vec<TypeInstance>) -> Result<(), Error<E>>,
     {
         let elements = std::iter::repeat_with(|| self.create_inference_variable_type_instance())
             .take(tuple_size)
@@ -937,7 +937,7 @@ impl Context {
             &tuple_want_type_instance.t,
             &new_tuple_type_instance,
         )?;
-        inner(self, &elements)
+        inner(self, elements)
     }
 }
 

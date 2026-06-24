@@ -366,10 +366,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 // Check each element. split_tuple should have ensured that the counts match.
                 assert!(element_exprs.len() == element_type_instances.len());
                 for (expr, expr_type_instance) in
-                    element_exprs.iter().zip(element_type_instances.iter())
+                    element_exprs.iter().zip(element_type_instances)
                 {
                     // We need to clone because we may not own the slice inside element_type_instances.
-                    inner_ctx.check_expr_type(expr_type_instance.clone(), expr)?;
+                    inner_ctx.check_expr_type(expr_type_instance, expr)?;
                 }
                 // If successful, report it
                 Ok(())
@@ -745,7 +745,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         inner: F,
     ) -> Result<(), Error>
     where
-        F: FnOnce(&mut Self, &[TypeInstance]) -> Result<(), Error>,
+        F: FnOnce(&mut Self, Vec<TypeInstance>) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
         type_logic_context.with_split_want_tuple(

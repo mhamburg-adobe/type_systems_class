@@ -219,49 +219,6 @@ impl<X: Clone> TypeExpr<X> {
     }
 }
 
-/* Iterate the variables */
-
-pub struct IterTypeVars<'a, X: Clone> {
-    stack: Vec<&'a TypeExpr<X>>,
-}
-
-impl<'a, X: Clone> core::iter::Iterator for IterTypeVars<'a, X> {
-    type Item = &'a TypeVarName;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while let Some(top_expr) = self.stack.pop() {
-            use TypeExpr as TE;
-            match top_expr {
-                TE::Ext(_) => (),
-                TE::Unit => (),
-                TE::Named(_) => (),
-                TE::TypeVar(type_var_name) => return Some(type_var_name),
-                TE::Func(func_expr) => {
-                    self.stack.push(&func_expr.result);
-                    self.stack.push(&func_expr.param);
-                }
-                TE::Apply(apply_expr) => {
-                    self.stack.push(&apply_expr.arg);
-                    self.stack.push(&apply_expr.constructor);
-                }
-                TE::Tuple(elements) => {
-                    for element in elements.iter().rev() {
-                        self.stack.push(element)
-                    }
-                }
-            }
-        }
-
-        None
-    }
-}
-
-impl<X: Clone> TypeExpr<X> {
-    pub fn iter_type_vars(&self) -> IterTypeVars<'_, X> {
-        IterTypeVars { stack: vec![self] }
-    }
-}
-
 /* Display */
 
 impl<X: Clone + std::fmt::Display> std::fmt::Display for TypeExpr<X> {

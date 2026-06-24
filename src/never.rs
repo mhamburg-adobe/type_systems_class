@@ -2,7 +2,7 @@
 pub enum Never {}
 
 impl Never {
-    pub fn from_never<A>(&self) -> A {
+    pub fn map_never<A>(&self) -> A {
         match *self {}
     }
 }

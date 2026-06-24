@@ -399,8 +399,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         param_pat: &Pattern,
         body_expr: &Expr,
     ) -> Result<(), Error> {
-        let (param_pat_type_instance, param_var_bindings) =
-            self.infer_pattern_type_instance_and_variable_bindings(param_pat)?;
         // We split the want type as a function and then check its logic.
         self.with_split_want_function(
             want_type_instance,

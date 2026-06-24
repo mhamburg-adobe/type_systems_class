@@ -342,14 +342,20 @@ pub struct WantTypeInstance {
     want_instance: TypeInstance,
 }
 
-// FIXME: This needs to go away to preserve scoping. The logic in the checker
-// should do a scoped conversion of a CheckType to a CheckType that does a
-// want type.
+/* We can extract the underlying TypeInstance back out of a WantTypeInstance.
+Doing so consumes the WantTypeInstance. */
 
 impl WantTypeInstance {
     pub fn convert_to_type_instance(self) -> TypeInstance {
         self.want_instance
     }
+}
+
+/* We similarly wrap have type instances so that we can force further
+constraints on them.  */
+
+pub struct HaveTypeInstance {
+    have_instance: TypeInstance,
 }
 
 pub struct Context {
@@ -462,9 +468,9 @@ impl Context {
     pub fn resolve_unresolved_inference<E>(
         &mut self,
         unresolved_inference: UnresolvedInference,
-        proposed_resolution: TypeInstance,
+        proposed_resolution: HaveTypeInstance,
     ) -> Result<(), Error<E>> {
-        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution) {
+        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution.have_instance) {
             ResolutionResult::Success => Ok(()),
             ResolutionResult::BadResolution(error) => Err(error),
             ResolutionResult::AlreadyResolved(_) => {
@@ -846,16 +852,24 @@ impl Context {
     }
 }
 
+/* HaveTypeInstance construction */
+
+impl Context {
+    pub fn convert_to_have_type_instance(&mut self, type_instance: TypeInstance) -> HaveTypeInstance {
+        HaveTypeInstance { have_instance: type_instance }
+    }
+}
+
 /* Type checking */
 
 impl Context {
     pub fn check_want_have<E>(
         &mut self,
         want_type_instance: WantTypeInstance,
-        have_type_instance: TypeInstance,
+        have_type_instance: HaveTypeInstance,
     ) -> Result<(), Error<E>> {
         // Without higher-rank types, this just becomes unify
-        self.unify(&want_type_instance.want_instance, &have_type_instance)
+        self.unify(&want_type_instance.want_instance, &have_type_instance.have_instance)
     }
 }
 

@@ -1,5 +1,6 @@
 use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::names::{TypeName, TypeVarName, ValueName};
+use crate::pattern::Pattern;
 use crate::type_expr::TypeExpr;
 use std::collections::HashMap;
 
@@ -910,7 +911,7 @@ impl Context {
 about the unhappy case. */
 
 impl Context {
-    pub fn with_split_want_function<E, F>(
+    fn with_split_want_function<E, F>(
         &mut self,
         fn_want_type_instance: WantTypeInstance,
         inner: F,
@@ -928,6 +929,36 @@ impl Context {
             result_type_instance,
             |inner_ctx, result_want_type_instance| {
                 inner(inner_ctx, param_type_instance, result_want_type_instance)
+            },
+        )
+    }
+
+    /* Split a want type instance into a paramter and a result want type instance.
+    Further split the parameter type instance into a set of variable bindings. */
+
+    pub fn with_split_want_function_over_param_pattern<E, F>( &mut self, fn_want_type_instance: WantTypeInstance, param_pat: &Pattern,
+            inner: F ) -> Result<(), Error<E>>
+    where F: FnOnce(&mut Self, Vec<(ValueName,TypeInstance)>, WantTypeInstance) -> Result<(), Error<E>>
+    {
+        // FIXME: This can now be more self contained in how it functions
+        self.with_split_want_function(
+            fn_want_type_instance,
+            |inner_ctx, param_type_instance, result_want_type_instance| {
+                let (param_pat_type_instance, param_bindings) =
+                    inner_ctx.infer_pattern_type_instance_and_bindings(param_pat)?;
+                inner_ctx.with_want_type_instance(
+                    param_pat_type_instance,
+                    |inner_ctx2, want_param_pat_type_instance| {
+                        let param_have_type_instance =
+                            inner_ctx2.convert_to_have_type_instance(param_type_instance);
+                        inner_ctx2.check_want_have(
+                            want_param_pat_type_instance,
+                            param_have_type_instance,
+                        )
+                    },
+                )?;
+                // let param_var_bindings = param_bindings.into_iter().map(|(param_name, param_type_instance)| (param_name, VariableType::Instance(param_type_instance))).collect::<Vec<_>>();
+                inner(inner_ctx, param_bindings, result_want_type_instance)
             },
         )
     }
@@ -1053,7 +1084,7 @@ impl Context {
     pub fn split_type_decl_over_pattern<E>(
         &mut self,
         type_decl: &TypeDecl,
-        pattern: &crate::pattern::Pattern,
+        pattern: &Pattern,
     ) -> Result<Vec<(crate::names::ValueName, TypeDecl)>, Error<E>> {
         let mut variable_decls = Vec::with_capacity(pattern.iter_vars().count());
         self.do_split_type_decl_expr_over_pattern(
@@ -1068,9 +1099,9 @@ impl Context {
         &mut self,
         variable_decls: &mut Vec<(crate::names::ValueName, TypeDecl)>,
         type_decl_expr: &MetaTypeExpr,
-        pattern: &crate::pattern::Pattern,
+        pattern: &Pattern,
     ) -> Result<(), Error<E>> {
-        use crate::pattern::Pattern as P;
+        use Pattern as P;
         match pattern {
             P::Blank(_) => Ok(()),
             P::Var(var_name) => {
@@ -1147,7 +1178,7 @@ impl Context {
 
     pub fn infer_pattern_type_instance_and_bindings<E>(
         &mut self,
-        pattern: &crate::pattern::Pattern,
+        pattern: &Pattern,
     ) -> Result<(TypeInstance, Vec<(ValueName, TypeInstance)>), Error<E>> {
         let mut variable_instances = Vec::with_capacity(pattern.iter_vars().count());
         let type_instance =
@@ -1158,9 +1189,9 @@ impl Context {
     fn do_infer_pattern_type_instance_and_bindings<E>(
         &mut self,
         variable_instances: &mut Vec<(ValueName, TypeInstance)>,
-        pattern: &crate::pattern::Pattern,
+        pattern: &Pattern,
     ) -> Result<TypeInstance, Error<E>> {
-        use crate::pattern::Pattern as P;
+        use Pattern as P;
         match pattern {
             P::Blank(_) => Ok(self.create_inference_variable_type_instance()),
             P::Unit => Ok(TypeInstance::unit()),

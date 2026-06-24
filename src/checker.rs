@@ -716,26 +716,11 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     where F: FnOnce(&mut Self, Vec<VariableBinding>, WantTypeInstance) -> Result<(), Error>
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_split_want_function(
-            fn_want_type_instance,
-            |_, param_type_instance, result_want_type_instance| {
-                let (param_pat_type_instance, param_var_bindings) =
-                    self.infer_pattern_type_instance_and_variable_bindings(param_pat)?;
-                self.with_want_type_instance(
-                    param_pat_type_instance,
-                    |inner_ctx2, want_param_pat_type_instance| {
-                        let param_have_type_instance =
-                            inner_ctx2.convert_to_have_type_instance(param_type_instance);
-                        inner_ctx2.check_want_have(
-                            want_param_pat_type_instance,
-                            param_have_type_instance,
-                        )
-                    },
-                )?;
-                // let param_var_bindings = param_bindings.into_iter().map(|(param_name, param_type_instance)| (param_name, VariableType::Instance(param_type_instance))).collect::<Vec<_>>();
+        type_logic_context.with_split_want_function_over_param_pattern(
+            fn_want_type_instance, param_pat, |_, param_bindings, result_want_type_instance| {
+                let param_var_bindings = param_bindings.into_iter().map(|(param_name,param_type_instance)| (param_name, VariableType::Instance(param_type_instance))).collect::<Vec<_>>();
                 inner(self, param_var_bindings, result_want_type_instance)
-            },
-        )
+            })
     }
 
     fn with_split_want_tuple<F>(

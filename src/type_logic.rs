@@ -352,6 +352,12 @@ impl WantTypeInstance {
     pub fn convert_to_type_instance(self) -> TypeInstance {
         self.t
     }
+
+    pub fn unit() -> Self {
+        Self {
+            t: TypeInstance::unit()
+        }
+    }
 }
 
 /* We similarly wrap have type instances so that we can force further

@@ -1145,17 +1145,17 @@ impl Context {
 
     /* If we don't have a type declaraton, we can synthesize a type from the pattern itself. */
 
-    pub fn infer_type_instance_and_bindings_for_pattern<E>(
+    pub fn infer_pattern_type_instance_and_bindings<E>(
         &mut self,
         pattern: &crate::pattern::Pattern,
     ) -> Result<(TypeInstance, Vec<(ValueName, TypeInstance)>), Error<E>> {
         let mut variable_instances = Vec::with_capacity(pattern.iter_vars().count());
         let type_instance =
-            self.do_infer_type_instance_and_bindings_for_pattern(&mut variable_instances, pattern)?;
+            self.do_infer_pattern_type_instance_and_bindings(&mut variable_instances, pattern)?;
         Ok((type_instance, variable_instances))
     }
 
-    fn do_infer_type_instance_and_bindings_for_pattern<E>(
+    fn do_infer_pattern_type_instance_and_bindings<E>(
         &mut self,
         variable_instances: &mut Vec<(ValueName, TypeInstance)>,
         pattern: &crate::pattern::Pattern,
@@ -1181,7 +1181,7 @@ impl Context {
                 let type_instances = elements
                     .iter()
                     .map(|e| {
-                        self.do_infer_type_instance_and_bindings_for_pattern(variable_instances, e)
+                        self.do_infer_pattern_type_instance_and_bindings(variable_instances, e)
                     })
                     .collect::<Result<Vec<_>, Error<E>>>()?;
                 Ok(TypeInstance::tuple(&type_instances))

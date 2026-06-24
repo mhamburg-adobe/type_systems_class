@@ -384,7 +384,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         body_expr: &Expr,
     ) -> Result<(), Error> {
         let (param_pat_type_instance, param_var_bindings) =
-            self.infer_pattern_type_and_variable_bindings(param_pat)?;
+            self.infer_pattern_type_instance_and_variable_bindings(param_pat)?;
         // We create the param and result types and then use inference to fill them in.
         let result_have_type_instance =
             self.with_vars_infer_expr_type(param_var_bindings, body_expr)?;
@@ -400,7 +400,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         body_expr: &Expr,
     ) -> Result<(), Error> {
         let (param_pat_type_instance, param_var_bindings) =
-            self.infer_pattern_type_and_variable_bindings(param_pat)?;
+            self.infer_pattern_type_instance_and_variable_bindings(param_pat)?;
         // We split the want type as a function and then check its logic.
         self.with_split_want_function(
             want_type_instance,
@@ -511,7 +511,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }
             None => {
                 let (def_type, body_var_types) =
-                    self.infer_pattern_type_and_variable_bindings(pattern)?;
+                    self.infer_pattern_type_instance_and_variable_bindings(pattern)?;
                 let def_var_types = if allow_recursion(def_expr) {
                     body_var_types.clone()
                 } else {
@@ -780,14 +780,14 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         Ok(variable_bindings)
     }
 
-    fn infer_pattern_type_and_variable_bindings(
+    fn infer_pattern_type_instance_and_variable_bindings(
         &mut self,
         pattern: &Pattern,
     ) -> Result<(TypeInstance, Vec<VariableBinding>), Error> {
         let (type_instance, variable_instances) = self
             .type_logic_context
             .get_mut()
-            .infer_type_instance_and_bindings_for_pattern(pattern)?;
+            .infer_pattern_type_instance_and_bindings(pattern)?;
         let variable_bindings = variable_instances
             .into_iter()
             .map(|(var_name, var_instance)| (var_name, VariableType::Instance(var_instance)))

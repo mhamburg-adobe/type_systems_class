@@ -379,10 +379,10 @@ impl HaveTypeInstance {
         }
     }
 
-    pub fn tuple(elements: &[Self]) -> Self {
+    pub fn tuple(elements: Vec<Self>) -> Self {
         let elements_type_instances = elements
-            .iter()
-            .map(|have_element| have_element.t.clone())
+            .into_iter()
+            .map(|have_element| have_element.t)
             .collect::<Vec<_>>();
         Self {
             t: TypeInstance::tuple(&elements_type_instances),

@@ -79,7 +79,8 @@ pub fn check_value_definition<ENV: EnvLookup>(
                 inference_variable_type_instance.clone(),
                 def_expr,
             )?;
-            let inference_variable_have_type_instance = ctx.convert_to_have_type_instance(inference_variable_type_instance);
+            let inference_variable_have_type_instance =
+                ctx.convert_to_have_type_instance(inference_variable_type_instance);
             let inferred_global_type_decl =
                 ctx.generalize_type_instance(inference_variable_have_type_instance);
             Ok(inferred_global_type_decl)
@@ -92,7 +93,7 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-use type_logic::{TypeDecl, TypeInstance, UnresolvedInference, WantTypeInstance, HaveTypeInstance};
+use type_logic::{HaveTypeInstance, TypeDecl, TypeInstance, UnresolvedInference, WantTypeInstance};
 
 /* Most of our checking handles both a check path and an inference path. They
 use much the same logic but the inference path potentially exploits the fact
@@ -198,20 +199,19 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .find(|(lname, _)| lname == var_name)
             .map(|(_, lv_type)| lv_type)
             .cloned();
-        let type_instance =
-            match opt_var_type {
-                None => match self.global_env.lookup_global_value(var_name) {
-                    Some(global_type_decl) => Ok(self.instantiate_global_type_decl(&global_type_decl)),
-                    None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
-                },
-                Some(VariableType::Instance(instance)) => Ok(instance),
-                Some(VariableType::Declaration(type_decl)) => {
-                    Ok(self.instantiate_type_decl(&type_decl))
-                }
-                Some(VariableType::IllegalRecursion) => {
-                    Err(Error::Ext(ErrorExt::IllegalRecursion(var_name.clone())))
-                }
-            }?;
+        let type_instance = match opt_var_type {
+            None => match self.global_env.lookup_global_value(var_name) {
+                Some(global_type_decl) => Ok(self.instantiate_global_type_decl(&global_type_decl)),
+                None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
+            },
+            Some(VariableType::Instance(instance)) => Ok(instance),
+            Some(VariableType::Declaration(type_decl)) => {
+                Ok(self.instantiate_type_decl(&type_decl))
+            }
+            Some(VariableType::IllegalRecursion) => {
+                Err(Error::Ext(ErrorExt::IllegalRecursion(var_name.clone())))
+            }
+        }?;
         Ok(self.convert_to_have_type_instance(type_instance))
     }
 
@@ -236,7 +236,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         expr_want_type_instance: WantTypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
-            self.check_expr(CheckType::Check(expr_want_type_instance), expr)
+        self.check_expr(CheckType::Check(expr_want_type_instance), expr)
     }
 
     fn check_expr_type_decl(&mut self, type_decl: TypeDecl, def_expr: &Expr) -> Result<(), Error> {
@@ -278,7 +278,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }
             E::Unit => {
                 let unit_type_instance = self.unit_type_instance();
-                let unit_have_type_instance = self.convert_to_have_type_instance(unit_type_instance);
+                let unit_have_type_instance =
+                    self.convert_to_have_type_instance(unit_type_instance);
                 self.check_have_type(check_type, unit_have_type_instance)
             }
             E::Tuple(element_exprs) => match check_type {
@@ -298,7 +299,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }
             E::Apply(apply_expr) => check_type.eval_with_type_instance(|result_type_instance| {
                 let param_type_instance = self.create_inference_variable_type_instance();
-                let fn_type_instance = TypeInstance::func( param_type_instance.clone(), result_type_instance );
+                let fn_type_instance =
+                    TypeInstance::func(param_type_instance.clone(), result_type_instance);
                 self.check_expr_type(fn_type_instance, &apply_expr.fn_expr)?;
                 self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
             }),
@@ -350,7 +352,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .iter()
             .map(|element_expr| self.infer_expr_type(element_expr))
             .collect::<Result<Vec<HaveTypeInstance>, Error>>()?;
-        let tuple_have_type_instance = HaveTypeInstance::tuple(&inferred_element_have_type_instances);
+        let tuple_have_type_instance =
+            HaveTypeInstance::tuple(&inferred_element_have_type_instances);
         self.resolve_inference_variable(unresolved_inference, tuple_have_type_instance)
     }
 
@@ -365,9 +368,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             |inner_ctx, element_type_instances| {
                 // Check each element. split_tuple should have ensured that the counts match.
                 assert!(element_exprs.len() == element_type_instances.len());
-                for (expr, expr_type_instance) in
-                    element_exprs.iter().zip(element_type_instances)
-                {
+                for (expr, expr_type_instance) in element_exprs.iter().zip(element_type_instances) {
                     // We need to clone because we may not own the slice inside element_type_instances.
                     inner_ctx.check_expr_type(expr_type_instance, expr)?;
                 }
@@ -388,7 +389,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         // We create the param and result types and then use inference to fill them in.
         let result_have_type_instance =
             self.with_vars_infer_expr_type(&param_var_bindings, body_expr)?;
-        let func_have_type_instance = HaveTypeInstance::func(param_pat_type_instance, result_have_type_instance);
+        let func_have_type_instance =
+            HaveTypeInstance::func(param_pat_type_instance, result_have_type_instance);
         self.resolve_inference_variable(unresolved_inference, func_have_type_instance)
     }
 
@@ -415,7 +417,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                             inner_ctx2.convert_to_have_type_instance(split_param_type_instance);
                         inner_ctx2.check_want_have(
                             want_param_pat_type_instance,
-                            split_param_have_type_instance
+                            split_param_have_type_instance,
                         )
                     },
                 )?;
@@ -644,7 +646,9 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     }
 
     fn convert_to_have_type_instance(&mut self, type_instance: TypeInstance) -> HaveTypeInstance {
-        self.type_logic_context.get_mut().convert_to_have_type_instance(type_instance)
+        self.type_logic_context
+            .get_mut()
+            .convert_to_have_type_instance(type_instance)
     }
 
     fn with_want_type_instance<F>(
@@ -809,8 +813,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     }
 
     fn instantiate_const(&mut self, type_name: &TypeName) -> HaveTypeInstance {
-        let instantiated =
-        self.type_logic_context
+        let instantiated = self
+            .type_logic_context
             .get_mut()
             .instantiate_const(type_name);
         self.convert_to_have_type_instance(instantiated)

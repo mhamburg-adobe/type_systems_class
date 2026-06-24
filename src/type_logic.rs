@@ -364,22 +364,28 @@ impl HaveTypeInstance {
     pub fn convert_to_type_instance(self) -> TypeInstance {
         self.t
     }
-    
-    pub fn func( param_type_instance: TypeInstance, result_have_type_instance: Self ) -> Self {
+
+    pub fn func(param_type_instance: TypeInstance, result_have_type_instance: Self) -> Self {
         /* The parameter of a functional have type instance can be anything. The result must be a have type instance. */
         HaveTypeInstance {
-            t : TypeInstance::func( param_type_instance, result_have_type_instance.t )
+            t: TypeInstance::func(param_type_instance, result_have_type_instance.t),
         }
     }
-    
-    pub fn tuple( elements: &[Self] ) -> Self {
-        let elements_type_instances =
-            elements.iter().map(|have_element| have_element.t.clone()).collect::<Vec<_>>();
-        Self { t : TypeInstance::tuple( &elements_type_instances) }
+
+    pub fn tuple(elements: &[Self]) -> Self {
+        let elements_type_instances = elements
+            .iter()
+            .map(|have_element| have_element.t.clone())
+            .collect::<Vec<_>>();
+        Self {
+            t: TypeInstance::tuple(&elements_type_instances),
+        }
     }
 
     pub fn meta_var(mv: MetaVar) -> Self {
-        Self { t : TypeInstance::meta_var(mv) }
+        Self {
+            t: TypeInstance::meta_var(mv),
+        }
     }
 }
 
@@ -495,7 +501,8 @@ impl Context {
         unresolved_inference: UnresolvedInference,
         proposed_resolution: HaveTypeInstance,
     ) -> Result<(), Error<E>> {
-        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution.t) {
+        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution.t)
+        {
             ResolutionResult::Success => Ok(()),
             ResolutionResult::BadResolution(error) => Err(error),
             ResolutionResult::AlreadyResolved(_) => {
@@ -794,7 +801,10 @@ impl Context {
 /* Generalization */
 
 impl Context {
-    pub fn generalize_type_instance(&mut self, have_type_instance: HaveTypeInstance) -> GlobalTypeDecl {
+    pub fn generalize_type_instance(
+        &mut self,
+        have_type_instance: HaveTypeInstance,
+    ) -> GlobalTypeDecl {
         let pruned = self.prune_resolved_inferences(have_type_instance.t);
         let mut synthetic_variables: HashMap<InferenceId, GlobalTypeDeclExpr> = HashMap::new();
         let mut synthetic_counter = 0;
@@ -868,19 +878,17 @@ impl Context {
     where
         F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>>,
     {
-        inner(
-            self,
-            WantTypeInstance {
-                t: type_instance,
-            },
-        )
+        inner(self, WantTypeInstance { t: type_instance })
     }
 }
 
 /* HaveTypeInstance construction */
 
 impl Context {
-    pub fn convert_to_have_type_instance(&mut self, type_instance: TypeInstance) -> HaveTypeInstance {
+    pub fn convert_to_have_type_instance(
+        &mut self,
+        type_instance: TypeInstance,
+    ) -> HaveTypeInstance {
         HaveTypeInstance { t: type_instance }
     }
 }
@@ -916,8 +924,12 @@ impl Context {
         let split_type_instance =
             TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
         self.unify(&fn_want_type_instance.t, &split_type_instance)?;
-        self.with_want_type_instance(result_type_instance, |inner_ctx, result_want_type_instance|
-        inner(inner_ctx, param_type_instance, result_want_type_instance))
+        self.with_want_type_instance(
+            result_type_instance,
+            |inner_ctx, result_want_type_instance| {
+                inner(inner_ctx, param_type_instance, result_want_type_instance)
+            },
+        )
     }
 
     pub fn with_split_want_tuple<E, F>(
@@ -933,10 +945,7 @@ impl Context {
             .take(tuple_size)
             .collect::<Vec<TypeInstance>>();
         let new_tuple_type_instance = TypeInstance::tuple(&elements);
-        self.unify(
-            &tuple_want_type_instance.t,
-            &new_tuple_type_instance,
-        )?;
+        self.unify(&tuple_want_type_instance.t, &new_tuple_type_instance)?;
         inner(self, elements)
     }
 }

@@ -908,7 +908,7 @@ impl Context {
         inner: F,
     ) -> Result<(), Error<E>>
     where
-        F: FnOnce(&mut Self, TypeInstance, TypeInstance) -> Result<(), Error<E>>,
+        F: FnOnce(&mut Self, TypeInstance, WantTypeInstance) -> Result<(), Error<E>>,
     {
         // FIXME: Must recognize the case where the function we are splitting is a type instance
         let param_type_instance = self.create_inference_variable_type_instance();
@@ -916,7 +916,8 @@ impl Context {
         let split_type_instance =
             TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
         self.unify(&fn_want_type_instance.t, &split_type_instance)?;
-        inner(self, param_type_instance, result_type_instance)
+        self.with_want_type_instance(result_type_instance, |inner_ctx, result_want_type_instance|
+        inner(inner_ctx, param_type_instance, result_want_type_instance))
     }
 
     pub fn with_split_want_tuple<E, F>(

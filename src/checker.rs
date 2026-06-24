@@ -403,7 +403,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         // We split the want type as a function and then check its logic.
         self.with_split_want_function(
             want_type_instance,
-            |inner_ctx, split_param_type_instance, split_result_type_instance| {
+            |inner_ctx, split_param_type_instance, split_result_want_type_instance| {
                 // FIXME: Is this how I want to proceed with the parameter types? Do I
                 // have the right ordering. This almost certainly works for the rank-1
                 // case but it may need further thought and testing for the higher-ranks
@@ -419,9 +419,9 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                         )
                     },
                 )?;
-                inner_ctx.with_vars_check_expr_type(
+                inner_ctx.with_vars_check_expr_want_type(
                     &param_var_bindings,
-                    split_result_type_instance,
+                    split_result_want_type_instance,
                     body_expr,
                 )
             },
@@ -542,6 +542,17 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     ) -> Result<(), Error> {
         self.with_vars(var_types, |inner_ctx| {
             inner_ctx.check_expr_type(expr_type_instance, expr)
+        })
+    }
+
+    fn with_vars_check_expr_want_type(
+        &mut self,
+        var_types: &[VariableBinding],
+        expr_want_type_instance: WantTypeInstance,
+        expr: &Expr,
+    ) -> Result<(), Error> {
+        self.with_vars(var_types, |inner_ctx| {
+            inner_ctx.check_expr_want_type(expr_want_type_instance, expr)
         })
     }
 
@@ -716,13 +727,13 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         inner: F,
     ) -> Result<(), Error>
     where
-        F: FnOnce(&mut Self, TypeInstance, TypeInstance) -> Result<(), Error>,
+        F: FnOnce(&mut Self, TypeInstance, WantTypeInstance) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
         type_logic_context.with_split_want_function(
             fn_want_type_instance,
-            |_, param_type_instance, result_type_instance| {
-                inner(self, param_type_instance, result_type_instance)
+            |_, param_type_instance, result_want_type_instance| {
+                inner(self, param_type_instance, result_want_type_instance)
             },
         )
     }

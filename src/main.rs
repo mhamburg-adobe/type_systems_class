@@ -181,9 +181,6 @@ impl std::fmt::Display for Error {
                     type_decl_expr
                 )
             }
-            Error::Checker(checker::Error::Ext(checker::ErrorExt::LetUnitIsNonSensical)) => {
-                write!(f, "let () is non-sensical because it defines no variables")
-            }
             Error::Checker(checker::Error::InternalErrorUnresolvedAlreadyResolved) => write!(
                 f,
                 "Internal Error: We failed to prevent multiple resolutions of a type inference variable"

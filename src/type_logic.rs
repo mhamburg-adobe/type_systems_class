@@ -355,7 +355,7 @@ impl WantTypeInstance {
 
     pub fn unit() -> Self {
         Self {
-            t: TypeInstance::unit()
+            t: TypeInstance::unit(),
         }
     }
 }

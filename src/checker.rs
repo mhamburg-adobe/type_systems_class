@@ -48,11 +48,16 @@ pub fn check_value_definition<ENV: EnvLookup>(
         Some(global_type_decl) => {
             let local_type_decl =
                 ctx.import_global_type_decl_as_lexical_type_decl(global_type_decl);
-            ctx.check_possibly_recursive_var_definition(value_name.clone(), local_type_decl, def_expr)?;
+            ctx.check_possibly_recursive_var_definition(
+                value_name.clone(),
+                local_type_decl,
+                def_expr,
+            )?;
             Ok(global_type_decl.clone())
         }
         None => {
-            let inferred_have_type_instance = ctx.infer_possibly_recursive_var_definition(value_name.clone(), def_expr)?;
+            let inferred_have_type_instance =
+                ctx.infer_possibly_recursive_var_definition(value_name.clone(), def_expr)?;
             Ok(ctx.generalize_type_instance(inferred_have_type_instance))
         }
     }
@@ -186,27 +191,43 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         }
     }
 
-    fn check_possibly_recursive_var_definition(&mut self, var_name: ValueName, type_decl: TypeDecl, def_expr: &Expr) -> Result<(), Error>
-    {
+    fn check_possibly_recursive_var_definition(
+        &mut self,
+        var_name: ValueName,
+        type_decl: TypeDecl,
+        def_expr: &Expr,
+    ) -> Result<(), Error> {
         let var_type = if allow_recursion(def_expr) {
             VariableType::Declaration(type_decl.clone())
         } else {
             VariableType::IllegalRecursion
         };
-        self.with_vars_check_expr_type_decl( vec![(var_name, var_type)], type_decl, def_expr)
+        self.with_vars_check_expr_type_decl(vec![(var_name, var_type)], type_decl, def_expr)
     }
 
-    fn infer_possibly_recursive_var_definition(&mut self, var_name: ValueName, def_expr: &Expr) -> Result<HaveTypeInstance, Error>
-    {
+    fn infer_possibly_recursive_var_definition(
+        &mut self,
+        var_name: ValueName,
+        def_expr: &Expr,
+    ) -> Result<HaveTypeInstance, Error> {
         if allow_recursion(def_expr) {
             /* When recursive, we need to create a type inference variable to close the loop and then check
             against it. */
             let variable_type_instance = self.create_inference_variable_type_instance();
-            self.with_vars_check_expr_type( vec![(var_name, VariableType::Instance(variable_type_instance.clone()))],
-                variable_type_instance.clone(), def_expr)?;
+            self.with_vars_check_expr_type(
+                vec![(
+                    var_name,
+                    VariableType::Instance(variable_type_instance.clone()),
+                )],
+                variable_type_instance.clone(),
+                def_expr,
+            )?;
             Ok(self.convert_to_have_type_instance(variable_type_instance))
         } else {
-            self.with_vars_infer_expr_type(vec![(var_name, VariableType::IllegalRecursion)], def_expr)
+            self.with_vars_infer_expr_type(
+                vec![(var_name, VariableType::IllegalRecursion)],
+                def_expr,
+            )
         }
     }
 
@@ -294,12 +315,17 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                         |inner_ctx, element_type_instances| {
                             // Check each element. split_tuple should have ensured that the counts match.
                             assert!(element_exprs.len() == element_type_instances.len());
-                            for (expr, expr_type_instance) in element_exprs.iter().zip(element_type_instances) {
+                            for (expr, expr_type_instance) in
+                                element_exprs.iter().zip(element_type_instances)
+                            {
                                 // We need to clone because we may not own the slice inside element_type_instances.
                                 inner_ctx.check_expr_type(expr_type_instance, expr)?;
                             }
                             // If successful, report it
-                            Ok(())})}
+                            Ok(())
+                        },
+                    )
+                }
             },
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
@@ -317,8 +343,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }),
             E::Lambda(lambda_expr) => match check_type {
                 CheckType::Infer(unresolved_inference) => {
-                    let (param_pat_type_instance, param_var_bindings) =
-                        self.infer_pattern_type_instance_and_variable_bindings(&lambda_expr.param_pat)?;
+                    let (param_pat_type_instance, param_var_bindings) = self
+                        .infer_pattern_type_instance_and_variable_bindings(
+                            &lambda_expr.param_pat,
+                        )?;
                     // We create the param and result types and then use inference to fill them in.
                     let result_have_type_instance =
                         self.with_vars_infer_expr_type(param_var_bindings, &lambda_expr.body_expr)?;
@@ -335,31 +363,42 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                             inner_ctx.with_vars_check_expr_want_type(
                                 param_var_bindings,
                                 result_want_type_instance,
-                                &lambda_expr.body_expr)
+                                &lambda_expr.body_expr,
+                            )
                         },
                     )
                 }
             },
             E::LetPat(let_pat_expr) => {
-                let body_var_bindings = self.check_let_pat_def(&let_pat_expr.pattern, &let_pat_expr.opt_type_decl, &let_pat_expr.def_expr )?;
-                self.with_vars_check_expr( body_var_bindings, check_type, &let_pat_expr.body_expr )   
+                let body_var_bindings = self.check_let_pat_def(
+                    &let_pat_expr.pattern,
+                    &let_pat_expr.opt_type_decl,
+                    &let_pat_expr.def_expr,
+                )?;
+                self.with_vars_check_expr(body_var_bindings, check_type, &let_pat_expr.body_expr)
             }
         }
     }
 
-    fn check_let_pat_def(&mut self, pattern: &Pattern, opt_global_type_decl: &Option<GlobalTypeDecl>, def_expr: &Expr) -> Result<Vec<VariableBinding>, Error>
-    {
-        let opt_lexical_type_decl = opt_global_type_decl.clone().map(|global_type_decl| self.import_global_type_decl_as_lexical_type_decl(&global_type_decl));
+    fn check_let_pat_def(
+        &mut self,
+        pattern: &Pattern,
+        opt_global_type_decl: &Option<GlobalTypeDecl>,
+        def_expr: &Expr,
+    ) -> Result<Vec<VariableBinding>, Error> {
+        let opt_lexical_type_decl = opt_global_type_decl.clone().map(|global_type_decl| {
+            self.import_global_type_decl_as_lexical_type_decl(&global_type_decl)
+        });
 
         match (pattern, opt_lexical_type_decl) {
             (Pattern::Unit, None) => {
-                self.check_expr_want_type( WantTypeInstance::unit(), def_expr)?;
+                self.check_expr_want_type(WantTypeInstance::unit(), def_expr)?;
                 Ok(vec![])
             }
             (Pattern::Unit, Some(type_decl)) => {
                 // Make sure the declared type fits with unit
                 self.check_expr_type_decl(type_decl.clone(), &Expr::Unit)?;
-                self.check_expr_want_type( WantTypeInstance::unit(), def_expr)?;
+                self.check_expr_want_type(WantTypeInstance::unit(), def_expr)?;
                 Ok(vec![])
             }
             (Pattern::Blank(_), None) => {
@@ -373,7 +412,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             (Pattern::Var(var_name), None) => {
                 let inferred_have_type_instance =
                     self.infer_possibly_recursive_var_definition(var_name.clone(), def_expr)?;
-                Ok(vec![(var_name.clone(), VariableType::Instance(inferred_have_type_instance.convert_to_type_instance()))])
+                Ok(vec![(
+                    var_name.clone(),
+                    VariableType::Instance(inferred_have_type_instance.convert_to_type_instance()),
+                )])
             }
             (pattern, None) => {
                 let (def_type, body_var_types) =
@@ -388,8 +430,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 Ok(body_var_types)
             }
             (pattern, Some(type_decl)) => {
-                let body_var_types =
-                    self.split_type_decl_over_pattern(&type_decl, pattern)?;
+                let body_var_types = self.split_type_decl_over_pattern(&type_decl, pattern)?;
                 let def_var_types = if allow_recursion(def_expr) {
                     body_var_types.clone()
                 } else {

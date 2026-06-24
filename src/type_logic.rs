@@ -362,7 +362,7 @@ impl WantTypeInstance {
 
     fn meta_var(mv: MetaVar) -> Self {
         Self {
-            t: TypeInstance::meta_var(mv)
+            t: TypeInstance::meta_var(mv),
         }
     }
 }
@@ -959,18 +959,24 @@ impl Context {
         match &fn_type_instance.t {
             TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
                 match self.inferences[inference_id.id].opt_resolution.clone() {
-                    Some(resolution) => self.split_function_over_param_pattern(&resolution, param_pat, inner ),
+                    Some(resolution) => {
+                        self.split_function_over_param_pattern(&resolution, param_pat, inner)
+                    }
                     None => {
                         let result_mv = self.create_inference_variable_meta_var();
-                        let ( param_type_instance, param_bindings ) = self.infer_pattern_type_instance_and_bindings(param_pat)?;
-                        let fn_type_instance = TypeInstance::func(param_type_instance, TypeInstance::meta_var(result_mv.clone()));
+                        let (param_type_instance, param_bindings) =
+                            self.infer_pattern_type_instance_and_bindings(param_pat)?;
+                        let fn_type_instance = TypeInstance::func(
+                            param_type_instance,
+                            TypeInstance::meta_var(result_mv.clone()),
+                        );
                         match self.try_resolve_inference(*inference_id, &fn_type_instance) {
-                            ResolutionResult::AlreadyResolved(resolution) =>
-                                self.split_function_over_param_pattern(&resolution, param_pat, inner),
-                            ResolutionResult::Success =>
-                                inner(self, param_bindings, WantTypeInstance::meta_var(result_mv)),
-                            ResolutionResult::BadResolution(error) =>
-                                Err(error)
+                            ResolutionResult::AlreadyResolved(resolution) => self
+                                .split_function_over_param_pattern(&resolution, param_pat, inner),
+                            ResolutionResult::Success => {
+                                inner(self, param_bindings, WantTypeInstance::meta_var(result_mv))
+                            }
+                            ResolutionResult::BadResolution(error) => Err(error),
                         }
                     }
                 }
@@ -978,20 +984,41 @@ impl Context {
             TypeExpr::Func(func_type_expr) => {
                 // FIXME: THe type instance construction should be fine -- the outer type instance has no free variables, so
                 // absent quantification, the inner one should not have them either
-                let param_bindings = self.split_type_instance_over_param_pattern(&TypeInstance{ t: func_type_expr.param.clone() }, param_pat)?;
-                self.with_want_type_instance( TypeInstance{ t: func_type_expr.result.clone() }, |inner_ctx, result_want_type_instance|
-                        inner(inner_ctx, param_bindings,result_want_type_instance ))
+                let param_bindings = self.split_type_instance_over_param_pattern(
+                    &TypeInstance {
+                        t: func_type_expr.param.clone(),
+                    },
+                    param_pat,
+                )?;
+                self.with_want_type_instance(
+                    TypeInstance {
+                        t: func_type_expr.result.clone(),
+                    },
+                    |inner_ctx, result_want_type_instance| {
+                        inner(inner_ctx, param_bindings, result_want_type_instance)
+                    },
+                )
             }
-            TypeExpr::Unit | TypeExpr::Apply(_) | TypeExpr::TypeVar(_) | TypeExpr::Tuple(_) | TypeExpr::Named(_)
-            | TypeExpr::Ext(MetaVar::Skolem(_)) =>
+            TypeExpr::Unit
+            | TypeExpr::Apply(_)
+            | TypeExpr::TypeVar(_)
+            | TypeExpr::Tuple(_)
+            | TypeExpr::Named(_)
+            | TypeExpr::Ext(MetaVar::Skolem(_)) => {
                 Err(Error::TypeIsNotAFunction(fn_type_instance.clone()))
+            }
         }
     }
 
-    fn split_type_instance_over_param_pattern<E>(&mut self, type_instance: &TypeInstance, pattern: &Pattern) -> Result<Vec<(ValueName,TypeInstance)>, Error<E>> {
+    fn split_type_instance_over_param_pattern<E>(
+        &mut self,
+        type_instance: &TypeInstance,
+        pattern: &Pattern,
+    ) -> Result<Vec<(ValueName, TypeInstance)>, Error<E>> {
         // FIXME: This should probably have a pattern directed implementation
-        let ( param_type_instance, param_bindings ) = self.infer_pattern_type_instance_and_bindings(pattern)?;
-        self.unify( &param_type_instance, type_instance )?;
+        let (param_type_instance, param_bindings) =
+            self.infer_pattern_type_instance_and_bindings(pattern)?;
+        self.unify(&param_type_instance, type_instance)?;
         Ok(param_bindings)
     }
 

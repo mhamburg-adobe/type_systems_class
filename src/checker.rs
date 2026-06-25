@@ -26,12 +26,14 @@ pub enum ErrorExt {
 impl std::fmt::Display for ErrorExt {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
-                ErrorExt::IllegalRecursion(value_name) =>
-                write!(f, "Illegal recursive definition for {}", value_name),
-            ErrorExt::VariableNotFound(var_name) =>
+            ErrorExt::IllegalRecursion(value_name) => {
+                write!(f, "Illegal recursive definition for {}", value_name)
+            }
+            ErrorExt::VariableNotFound(var_name) => {
                 write!(f, "No definition was found for {}", var_name)
+            }
         }
-}
+    }
 }
 
 /* We need to look up values in the global environment containing previously defined
@@ -101,11 +103,16 @@ type, but using this with a callback keeps the information flowing downward thro
 tree rather than floating off into a less certain environment. */
 
 impl CheckType {
-    fn with_fork<F>(self, inner: F) -> Result<(),Error>
-    where F : FnOnce(Self, Self) -> Result<(),Error>
+    fn with_fork<F>(self, inner: F) -> Result<(), Error>
+    where
+        F: FnOnce(Self, Self) -> Result<(), Error>,
     {
-        self.with_want_type_instance(|want_type_instance| want_type_instance.with_fork(|want_1, want_2| inner(CheckType::Check(want_1), CheckType::Check(want_2)))
-)    }
+        self.with_want_type_instance(|want_type_instance| {
+            want_type_instance.with_fork(|want_1, want_2| {
+                inner(CheckType::Check(want_1), CheckType::Check(want_2))
+            })
+        })
+    }
 }
 
 /* We can also convert to a want type instance.  */
@@ -115,11 +122,12 @@ impl CheckType {
     where
         F: FnOnce(WantTypeInstance) -> Result<(), Error>,
     {
-        let want_type = 
-            match self {
-                CheckType::Infer(unresolved_inference) => WantTypeInstance::new_from_unresolved_inference(unresolved_inference),
-                CheckType::Check(want_type_instance) => want_type_instance
-            };
+        let want_type = match self {
+            CheckType::Infer(unresolved_inference) => {
+                WantTypeInstance::new_from_unresolved_inference(unresolved_inference)
+            }
+            CheckType::Check(want_type_instance) => want_type_instance,
+        };
         inner(want_type)
     }
 }
@@ -326,10 +334,16 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     self.resolve_inference_variable(unresolved_inference, tuple_have_type_instance)
                 }
                 CheckType::Check(want_type_instance) => {
-                    let split_type_instances = self.split_want_tuple(element_exprs.len(), want_type_instance)?;
+                    let split_type_instances =
+                        self.split_want_tuple(element_exprs.len(), want_type_instance)?;
                     // Check each element. split_tuple should have ensured that the counts match.
                     assert!(element_exprs.len() == split_type_instances.len());
-                    split_type_instances.into_iter().zip(element_exprs).try_for_each(|(type_instance,expr)| self.check_expr_type(type_instance, expr))
+                    split_type_instances
+                        .into_iter()
+                        .zip(element_exprs)
+                        .try_for_each(|(type_instance, expr)| {
+                            self.check_expr_type(type_instance, expr)
+                        })
                 }
             },
             E::IfThenElse(if_expr) => {
@@ -339,12 +353,17 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     self.check_expr(check_type_2, &if_expr.alternative_expr)
                 })
             }
-            E::Apply(apply_expr) => check_type.with_want_type_instance(|result_want_type_instance| {
-                let param_type_instance = self.create_inference_variable_type_instance();
-                let fn_want_type_instance = WantTypeInstance::func(param_type_instance.clone(), result_want_type_instance);
-                self.check_expr_want_type(fn_want_type_instance, &apply_expr.fn_expr)?;
-                self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
-            }),
+            E::Apply(apply_expr) => {
+                check_type.with_want_type_instance(|result_want_type_instance| {
+                    let param_type_instance = self.create_inference_variable_type_instance();
+                    let fn_want_type_instance = WantTypeInstance::func(
+                        param_type_instance.clone(),
+                        result_want_type_instance,
+                    );
+                    self.check_expr_want_type(fn_want_type_instance, &apply_expr.fn_expr)?;
+                    self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
+                })
+            }
             E::Lambda(lambda_expr) => match check_type {
                 CheckType::Infer(unresolved_inference) => {
                     let (param_pat_type_instance, param_var_bindings) = self
@@ -429,8 +448,15 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             (Pattern::Var(var_name), Some(type_decl)) => {
                 // NOTE: This is actually the same as the typed pattern case but it is optimized
                 // for clarity
-                self.check_possibly_recursive_var_definition(var_name.clone(), type_decl.clone(), def_expr)?;
-                Ok(vec![( var_name.clone(), VariableType::Declaration(type_decl))])
+                self.check_possibly_recursive_var_definition(
+                    var_name.clone(),
+                    type_decl.clone(),
+                    def_expr,
+                )?;
+                Ok(vec![(
+                    var_name.clone(),
+                    VariableType::Declaration(type_decl),
+                )])
             }
             (Pattern::Unit, None) => {
                 self.check_expr_want_type(WantTypeInstance::unit(), def_expr)?;
@@ -683,7 +709,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             fn_want_type_instance,
             param_pat,
             |_, param_bindings, result_want_type_instance| {
-                let param_var_bindings = map_second( param_bindings, VariableType::Instance);
+                let param_var_bindings = map_second(param_bindings, VariableType::Instance);
                 inner(self, param_var_bindings, result_want_type_instance)
             },
         )
@@ -693,8 +719,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         &mut self,
         tuple_size: usize,
         tuple_want_type_instance: WantTypeInstance,
-    ) -> Result<Vec<TypeInstance>, Error>
-    {
+    ) -> Result<Vec<TypeInstance>, Error> {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
         type_logic_context.split_want_tuple(tuple_size, tuple_want_type_instance)
     }
@@ -710,7 +735,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .type_logic_context
             .get_mut()
             .split_type_decl_over_pattern(type_decl, pattern)?;
-        let variable_bindings = map_second( variable_decls, VariableType::Declaration);
+        let variable_bindings = map_second(variable_decls, VariableType::Declaration);
         Ok(variable_bindings)
     }
 
@@ -722,7 +747,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .type_logic_context
             .get_mut()
             .infer_pattern_type_instance_and_bindings(pattern)?;
-        let variable_bindings = map_second( variable_instances, VariableType::Instance);
+        let variable_bindings = map_second(variable_instances, VariableType::Instance);
         Ok((type_instance, variable_bindings))
     }
 
@@ -799,8 +824,9 @@ binding if only it knew about variable bindings. So, we provide a utility to do 
 here in slightly less code space. This is actually totally generic about types since it's
 just a map function on vectors of pairs. */
 
-fn map_second<N,X,Y,F>( src_vec: Vec<(N, X)>, f : F) -> Vec<(N,Y)>
-    where F : Fn(X) -> Y
+fn map_second<N, X, Y, F>(src_vec: Vec<(N, X)>, f: F) -> Vec<(N, Y)>
+where
+    F: Fn(X) -> Y,
 {
-    src_vec.into_iter().map(|(n,x)| (n, f(x))).collect()
+    src_vec.into_iter().map(|(n, x)| (n, f(x))).collect()
 }

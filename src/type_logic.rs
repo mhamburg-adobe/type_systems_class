@@ -11,15 +11,14 @@ extending with other errors. This supports nested use of the type logic context.
 pub enum Error<E> {
     CyclicResolution,
     SkolemEscape(usize, TypeVarName),
-    TypeIsNotATuple(TypeInstance),
+    TypeIsNotATuple(MetaVarTypeExpr),
     TupleSizeMismatch(usize, usize),
     TypeNameMismatch(TypeName, TypeName),
     SkolemMismatch(usize, TypeVarName, usize, TypeVarName),
     TypeIsNotAFunction(TypeInstance),
     TypeMismatch(TypeInstance, TypeInstance),
     RepeatedVariableNameInPattern(ValueName),
-    TypeDeclarationDoesNotMatchUnitPattern(MetaVarTypeExpr),
-    TypeDeclarationDoesNotMatchTuplePattern(MetaVarTypeExpr),
+    TypeExprDoesNotMatchUnitPattern(MetaVarTypeExpr),
     InternalErrorUnresolvedAlreadyResolved,
     InternalErrorTypeVarsDisallowed,
     Ext(E),
@@ -457,10 +456,10 @@ impl HaveTypeInstance {
     }
 
     pub fn tuple(elements: Vec<Self>) -> Self {
-        let elements_type_instances = elements
+        let elements_type_instances : Vec<TypeInstance>= elements
             .into_iter()
             .map(|have_element| have_element.t)
-            .collect::<Vec<_>>();
+            .collect();
         Self {
             t: TypeInstance::tuple(&elements_type_instances),
         }
@@ -999,35 +998,44 @@ impl Context {
         tuple_want_type_instance: WantTypeInstance,
     ) -> Result<Vec<TypeInstance>, Error<E>>
     {
-        self.split_type_instance_tuple(tuple_size, &tuple_want_type_instance.t)
+        self.split_type_instance_tuple(tuple_size,&tuple_want_type_instance.t)
     }
 
-    fn split_type_instance_tuple<E>(&mut self, tuple_size: usize, type_instance: &TypeInstance) -> Result<Vec<TypeInstance>, Error<E>>
+    pub fn split_type_instance_tuple<E> (&mut self,tuple_size: usize, type_instance: &TypeInstance ) -> Result<Vec<TypeInstance>, Error<E>>
     {
-        match &type_instance.t {
+        let element_exprs = self.split_type_expr_tuple(tuple_size, &type_instance.t)?;
+        // We split a type instance -- something that is defined by not having type variables -- so the
+        // pieces must not have type variables.
+        let element_instances = element_exprs.into_iter().map(TypeInstance::new_trust_me).collect();
+        Ok(element_instances)
+    }
+
+    fn split_type_expr_tuple<E>(&mut self, tuple_size: usize, type_expr: &MetaVarTypeExpr) -> Result<Vec<MetaVarTypeExpr>, Error<E>>
+    {
+        match &type_expr {
             MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
                 match &self.get_opt_resolution(*inference_id) {
-                    Some(resolution) => self.split_type_instance_tuple(tuple_size, resolution),
+                    Some(resolution) => self.split_type_expr_tuple(tuple_size, &resolution.t),
                     None => {
                         let ( tuple_type_instance, tuple_elements ) = self.infer_tuple_type_instance(tuple_size);
                         match self.try_resolve_inference(*inference_id, &tuple_type_instance) {
-                            ResolutionResult::Success => Ok(tuple_elements),
+                            ResolutionResult::Success => Ok(tuple_elements.into_iter().map(|instance| instance.t).collect()),
                             ResolutionResult::BadResolution(error) => Err(error),
                             ResolutionResult::AlreadyResolved(existing_resolution) =>
-                                self.split_type_instance_tuple(tuple_size, &existing_resolution),
+                                self.split_type_expr_tuple(tuple_size, &existing_resolution.t),
                         }
                     }
                 }
             }
             MetaVarTypeExpr::Tuple(elements) => {
                 if elements.len() == tuple_size {
-                    Ok(elements.iter().cloned().map(TypeInstance::new_trust_me).collect())
+                    Ok(elements.to_vec())
                 } else {
                     Err(Error::TupleSizeMismatch( tuple_size, elements.len()))
                 }
             }
             MetaVarTypeExpr::Unit | MetaVarTypeExpr::TypeVar(_) | MetaVarTypeExpr::Ext(MetaVar::Skolem(_)) | MetaVarTypeExpr::Named(_) | MetaVarTypeExpr::Func(_) | MetaVarTypeExpr::Apply(_) =>
-                Err(Error::TypeIsNotATuple(type_instance.clone()))
+                Err(Error::TypeIsNotATuple(type_expr.clone()))
         }
     }
 
@@ -1152,14 +1160,18 @@ impl Context {
     }
 
     /* Split a type declaration over a pattern returning a mapping from pattern variable names
-    to type declarations. */
+    to type declarations. We could do this by inferring the pattern type and then unifying but
+    our unification logic strives to keep free type variables out of the unification path and
+    this case specifically needs to include free type variables.  */
 
     pub fn split_type_decl_over_pattern<E>(
         &mut self,
         type_decl: &TypeDecl,
         pattern: &Pattern,
-    ) -> Result<Vec<(crate::names::ValueName, TypeDecl)>, Error<E>> {
-        Err(Error::CyclicResolution)
+    ) -> Result<Vec<(ValueName, TypeDecl)>, Error<E>> {
+        let variable_exprs = self.split_type_expr_over_pattern(&type_decl.type_expr, pattern)?;
+        let variable_decls = map_second(variable_exprs, TypeDecl::new);
+        Ok(variable_decls)
     }
 
     /* We can split a wanted function type into a collection of type instance
@@ -1170,9 +1182,13 @@ impl Context {
         -> Result< (), Error<E>>
     where F: FnOnce(&mut Self, Vec<(ValueName, TypeInstance)>, WantTypeInstance) -> Result<(), Error<E>>
     {
-        // FIXME
-        inner(self, vec![], WantTypeInstance::unit())
+        let ( param_type_instance, result_type_instance ) = self.split_function_type_instance(&fn_wanted_type_instance.t)?;
+        let param_var_type_instances = self.split_type_instance_over_pattern(param_type_instance, pattern)?;
+        self.with_want_type_instance(result_type_instance,
+            |inner_self, result_want_type_instance| inner(inner_self, param_var_type_instances, result_want_type_instance))
     }
+
+    /* Inferring a pattern type and bindings is just a simple recursion over the pattern. */
 
     fn do_infer_pattern_type_instance_and_bindings<E>(
         &mut self,
@@ -1184,33 +1200,125 @@ impl Context {
             P::Blank(_) => Ok(self.create_inference_variable_type_instance()),
             P::Unit => Ok(TypeInstance::unit()),
             P::Var(var_name) => {
-                if variable_instances
-                    .iter()
-                    .find(|(bound_name, _)| bound_name == var_name)
-                    .is_some()
-                {
-                    Err(Error::RepeatedVariableNameInPattern(var_name.clone()))
-                } else {
-                    let type_instance = self.create_inference_variable_type_instance();
-                    variable_instances.push((var_name.clone(), type_instance.clone()));
-                    Ok(type_instance)
-                }
+                check_pattern_var_does_not_already_exist(variable_instances, var_name)?;
+                let type_instance = self.create_inference_variable_type_instance();
+                variable_instances.push((var_name.clone(), type_instance.clone()));
+                Ok(type_instance)
             }
             P::Tuple(elements) => {
-                let type_instances = elements
+                let type_instances : Vec<TypeInstance> = elements
                     .iter()
                     .map(|e| {
                         self.do_infer_pattern_type_instance_and_bindings(variable_instances, e)
                     })
-                    .collect::<Result<Vec<_>, Error<E>>>()?;
+                    .collect::<Result<Vec<TypeInstance>, Error<E>>>()?;
                 Ok(TypeInstance::tuple(&type_instances))
             }
         }
     }
 
-    fn project_type_expr_through_pattern<E>( &mut self, type_expr: &MetaVarTypeExpr, pattern: &Pattern) -> Result< Vec<(ValueName, MetaVarTypeExpr)>, Error<E> >
+    fn split_function_type_instance<E>(&mut self, type_instance: &TypeInstance) -> Result<(TypeInstance, TypeInstance), Error<E>>
     {
-        // FIXME: Must implement
-        Err(Error::CyclicResolution)
+        match &type_instance.t {
+            TypeExpr::Func(func_type_expr) => Ok((TypeInstance::new_trust_me(func_type_expr.param.clone()), TypeInstance::new_trust_me(func_type_expr.result.clone()))),
+            TypeExpr::Ext(MetaVar::Inference(inference_id)) =>
+                match &self.get_opt_resolution(*inference_id) {
+                    Some(resolution) => self.split_function_type_instance( resolution ),
+                    None => {
+                        let param_type_instance = self.create_inference_variable_type_instance();
+                        let result_type_instance = self.create_inference_variable_type_instance();
+                        let fn_type_instance = TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
+                        match self.try_resolve_inference(*inference_id, &fn_type_instance ) {
+                            ResolutionResult::Success => Ok((param_type_instance, result_type_instance)),
+                            ResolutionResult::AlreadyResolved(existing_resolution) =>
+                                self.split_function_type_instance(&existing_resolution),
+                            ResolutionResult::BadResolution(error) => Err(error)
+                        }
+                    }
+                }
+            TypeExpr::Unit | TypeExpr::Named(_) | TypeExpr::TypeVar(_) | TypeExpr::Apply(_) | TypeExpr::Tuple(_)
+            | TypeExpr::Ext(MetaVar::Skolem(_)) =>
+                Err(Error::TypeIsNotAFunction(type_instance.clone()))
+        }
     }
+
+    fn split_type_instance_over_pattern<E>(&mut self, type_instance: TypeInstance, pattern: &Pattern) ->
+        Result<Vec<(ValueName,TypeInstance)>, Error<E>>
+    {
+        let variable_exprs = self.split_type_expr_over_pattern(&type_instance.t, pattern)?;
+        /* The pieces came of of a type instance so they are all known to be type instances. */
+        let variable_instances = map_second( variable_exprs,TypeInstance::new_trust_me);
+        Ok(variable_instances)
+    }
+
+    fn split_type_expr_over_pattern<E>(&mut self, type_expr: &MetaVarTypeExpr, pattern: &Pattern) ->
+        Result<Vec<(ValueName,MetaVarTypeExpr)>, Error<E>>
+    {
+        let mut pattern_var_exprs = Vec::with_capacity(pattern.iter_vars().count());
+        self.do_split_type_expr_over_pattern(&mut pattern_var_exprs, type_expr, pattern)?;
+        Ok(pattern_var_exprs)
+    }
+
+    fn do_split_type_expr_over_pattern<E>(&mut self, variable_bindings: &mut Vec<(ValueName,MetaVarTypeExpr)>, type_expr: &MetaVarTypeExpr, pattern: &Pattern) -> Result<(), Error<E>> {
+        match pattern {
+            Pattern::Var(var_name) => {
+                check_pattern_var_does_not_already_exist(variable_bindings, var_name)?;
+                variable_bindings.push((var_name.clone(), type_expr.clone()));
+                Ok(())
+            }
+            Pattern::Blank(_) => Ok(()),
+            Pattern::Unit => self.check_expr_type_matches_unit_pattern(type_expr),
+            Pattern::Tuple(pattern_elements) => {
+                let element_type_exprs = self.split_type_expr_tuple(pattern_elements.len(), type_expr)?;
+                assert!(pattern_elements.len() == element_type_exprs.len());
+                element_type_exprs.iter().zip(pattern_elements).try_for_each(|(element_type_expr, pattern_element)|
+                    self.do_split_type_expr_over_pattern(variable_bindings, element_type_expr, pattern_element))
+            }
+        }
+    }
+
+    fn check_expr_type_matches_unit_pattern<E>(&mut self, type_expr: &MetaVarTypeExpr) -> Result<(), Error<E>> {
+        match type_expr {
+            TypeExpr::Unit => Ok(()),
+            TypeExpr::Ext(MetaVar::Inference(inference_id)) =>
+                match &self.get_opt_resolution(*inference_id) {
+                    Some(resolution) => self.check_expr_type_matches_unit_pattern( &resolution.t ),
+                    None => {
+                        match self.try_resolve_inference(*inference_id, &TypeInstance::unit() ) {
+                            ResolutionResult::Success => Ok(()),
+                            ResolutionResult::AlreadyResolved(existing_resolution) =>
+                                self.check_expr_type_matches_unit_pattern(&existing_resolution.t),
+                            ResolutionResult::BadResolution(error) => Err(error)
+                        }
+                    }
+                }
+            TypeExpr::Named(_) | TypeExpr::TypeVar(_) | TypeExpr::Apply(_) | TypeExpr::Func(_) | TypeExpr::Tuple(_)
+            | TypeExpr::Ext(MetaVar::Skolem(_)) =>
+                Err(Error::TypeExprDoesNotMatchUnitPattern(type_expr.clone()))
+        }
+    }
+}
+
+/* Utilities */
+
+/* We need to check for repeated variable names in patterns */
+
+fn check_pattern_var_does_not_already_exist<E,X>(bound_names: &[(ValueName,X)], var_name: &ValueName) -> Result<(), Error<E>>
+{
+    if bound_names.iter().find(|(bound_name, _)| bound_name == var_name).is_some() {
+        Err(Error::RepeatedVariableNameInPattern(var_name.clone()))
+    } else {
+        Ok(())
+    }
+}
+
+/* We have a couple places where the type logic provides us with what will become a variable
+binding if only it knew about variable bindings. So, we provide a utility to do the mapping
+here in slightly less code space. This is actually totally generic about types since it's
+just a map function on vectors of pairs. */
+
+fn map_second<N,X,Y,F>( src_vec: Vec<(N, X)>, f : F) -> Vec<(N,Y)>
+    where F : Fn(X) -> Y
+{
+    src_vec.into_iter().map(|(n,x)| (n, f(x))).collect()
 }

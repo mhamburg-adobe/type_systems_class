@@ -138,6 +138,9 @@ impl std::fmt::Display for Error {
             Error::Checker(checker::Error::TypeIsNotAFunction(type_instance)) => {
                 write!(f, "Type {} is not a pattern.", type_instance)
             }
+            Error::Checker(checker::Error::TypeIsNotATuple(type_instance)) => {
+                write!(f, "Type {} is not a tuple.", type_instance)
+            }
             Error::Checker(checker::Error::SkolemMismatch(
                 skolem_index_a,
                 skolem_type_var_name_a,

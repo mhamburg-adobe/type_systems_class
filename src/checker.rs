@@ -309,21 +309,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     self.resolve_inference_variable(unresolved_inference, tuple_have_type_instance)
                 }
                 CheckType::Check(want_type_instance) => {
-                    self.with_split_want_tuple(
-                        element_exprs.len(),
-                        want_type_instance,
-                        |inner_ctx, element_type_instances| {
-                            // Check each element. split_tuple should have ensured that the counts match.
-                            assert!(element_exprs.len() == element_type_instances.len());
-                            for (expr, expr_type_instance) in
-                                element_exprs.iter().zip(element_type_instances)
-                            {
-                                inner_ctx.check_expr_type(expr_type_instance, expr)?;
-                            }
-                            // If successful, report it
-                            Ok(())
-                        },
-                    )
+                    let split_type_instances = self.split_want_tuple(element_exprs.len(), want_type_instance)?;
+                    // Check each element. split_tuple should have ensured that the counts match.
+                    assert!(element_exprs.len() == split_type_instances.len());
+                    split_type_instances.into_iter().zip(element_exprs).try_for_each(|(type_instance,expr)| self.check_expr_type(type_instance, expr))
                 }
             },
             E::IfThenElse(if_expr) => {
@@ -678,32 +667,20 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             fn_want_type_instance,
             param_pat,
             |_, param_bindings, result_want_type_instance| {
-                let param_var_bindings = param_bindings
-                    .into_iter()
-                    .map(|(param_name, param_type_instance)| {
-                        (param_name, VariableType::Instance(param_type_instance))
-                    })
-                    .collect::<Vec<_>>();
+                let param_var_bindings = map_second( param_bindings, VariableType::Instance);
                 inner(self, param_var_bindings, result_want_type_instance)
             },
         )
     }
 
-    fn with_split_want_tuple<F>(
+    fn split_want_tuple(
         &mut self,
         tuple_size: usize,
         tuple_want_type_instance: WantTypeInstance,
-        inner: F,
-    ) -> Result<(), Error>
-    where
-        F: FnOnce(&mut Self, Vec<TypeInstance>) -> Result<(), Error>,
+    ) -> Result<Vec<TypeInstance>, Error>
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_split_want_tuple(
-            tuple_size,
-            tuple_want_type_instance,
-            |_, elements| inner(self, elements),
-        )
+        type_logic_context.split_want_tuple(tuple_size, tuple_want_type_instance)
     }
 
     /* Pattern support */
@@ -717,10 +694,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .type_logic_context
             .get_mut()
             .split_type_decl_over_pattern(type_decl, pattern)?;
-        let variable_bindings = variable_decls
-            .into_iter()
-            .map(|(var_name, var_decl)| (var_name, VariableType::Declaration(var_decl)))
-            .collect::<Vec<_>>();
+        let variable_bindings = map_second( variable_decls, VariableType::Declaration);
         Ok(variable_bindings)
     }
 
@@ -732,10 +706,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .type_logic_context
             .get_mut()
             .infer_pattern_type_instance_and_bindings(pattern)?;
-        let variable_bindings = variable_instances
-            .into_iter()
-            .map(|(var_name, var_instance)| (var_name, VariableType::Instance(var_instance)))
-            .collect::<Vec<_>>();
+        let variable_bindings = map_second( variable_instances, VariableType::Instance);
         Ok((type_instance, variable_bindings))
     }
 
@@ -803,4 +774,17 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .get_mut()
             .generalize_type_instance(have_type_instance)
     }
+}
+
+/* Utilities */
+
+/* We have a couple places where the type logic provides us with what will become a variable
+binding if only it knew about variable bindings. So, we provide a utility to do the mapping
+here in slightly less code space. This is actually totally generic about types since it's
+just a map function on vectors of pairs. */
+
+fn map_second<N,X,Y,F>( src_vec: Vec<(N, X)>, f : F) -> Vec<(N,Y)>
+    where F : Fn(X) -> Y
+{
+    src_vec.into_iter().map(|(n,x)| (n, f(x))).collect()
 }

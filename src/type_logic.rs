@@ -11,6 +11,7 @@ extending with other errors. This supports nested use of the type logic context.
 pub enum Error<E> {
     CyclicResolution,
     SkolemEscape(usize, TypeVarName),
+    TypeIsNotATuple(TypeInstance),
     TupleSizeMismatch(usize, usize),
     TypeNameMismatch(TypeName, TypeName),
     SkolemMismatch(usize, TypeVarName, usize, TypeVarName),
@@ -153,7 +154,7 @@ pub struct TypeInstance {
 }
 
 impl TypeInstance {
-    pub fn via_free_type_var_replacement<F>(
+    fn via_free_type_var_replacement<F>(
         type_expr: &MetaVarTypeExpr,
         gen_replacement: &mut F,
     ) -> (Self, Vec<ActiveTypeVarEntry>)
@@ -164,18 +165,20 @@ impl TypeInstance {
             type_expr.replace_free_type_vars(&mut |tv_name| Some(gen_replacement(tv_name)));
         (Self { t: final_type_expr }, var_replacements)
     }
-    pub fn new(t: TypeExpr<MetaVar>) -> Self {
+    fn new_trust_me(t: MetaVarTypeExpr) -> Self {
         Self { t }
     }
 
-    pub fn meta_var(mv: MetaVar) -> Self {
+    fn meta_var(mv: MetaVar) -> Self {
         Self {
             t: TypeExpr::ext(mv),
         }
     }
 
     pub fn named(type_name: &TypeName) -> Self {
-        Self::new(TypeExpr::named(type_name))
+        Self {
+            t: TypeExpr::named(type_name)
+        }
     }
 
     pub fn unit() -> Self {
@@ -805,8 +808,8 @@ impl Context {
             | (MetaVarTypeExpr::Apply(_), _)
             | (MetaVarTypeExpr::Tuple(_), _)
             | (MetaVarTypeExpr::Unit, _) => Err(Error::TypeMismatch(
-                TypeInstance::new(instance_expr_a.clone()),
-                TypeInstance::new(instance_expr_b.clone()),
+                TypeInstance::new_trust_me(instance_expr_a.clone()),
+                TypeInstance::new_trust_me(instance_expr_b.clone()),
             )),
         }
     }
@@ -920,123 +923,50 @@ impl Context {
     }
 }
 
-/* Type splitting: FIXME: These could be smarter about the happy case and generate better errors
-about the unhappy case. */
+/* Tuple support */
 
 impl Context {
-    /* Split a want type instance into a paramter and a result want type instance.
-    Further split the parameter type instance into a set of variable bindings. */
-
-    pub fn with_split_want_function_over_param_pattern<E, F>(
+    pub fn split_want_tuple<E>(
         &mut self,
-        fn_want_type_instance: WantTypeInstance,
-        param_pat: &Pattern,
-        inner: F,
-    ) -> Result<(), Error<E>>
-    where
-        F: FnOnce(
-            &mut Self,
-            Vec<(ValueName, TypeInstance)>,
-            WantTypeInstance,
-        ) -> Result<(), Error<E>>,
+        tuple_size: usize,
+        tuple_want_type_instance: WantTypeInstance,
+    ) -> Result<Vec<TypeInstance>, Error<E>>
     {
-        self.split_function_over_param_pattern(&fn_want_type_instance.t, param_pat, inner)
+        self.split_type_instance_tuple(tuple_size, &tuple_want_type_instance.t)
     }
 
-    pub fn split_function_over_param_pattern<E, F>(
-        &mut self,
-        fn_type_instance: &TypeInstance,
-        param_pat: &Pattern,
-        inner: F,
-    ) -> Result<(), Error<E>>
-    where
-        F: FnOnce(
-            &mut Self,
-            Vec<(ValueName, TypeInstance)>,
-            WantTypeInstance,
-        ) -> Result<(), Error<E>>,
+    fn split_type_instance_tuple<E>(&mut self, tuple_size: usize, type_instance: &TypeInstance) -> Result<Vec<TypeInstance>, Error<E>>
     {
-        match &fn_type_instance.t {
-            TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
-                match self.inferences[inference_id.id].opt_resolution.clone() {
-                    Some(resolution) => {
-                        self.split_function_over_param_pattern(&resolution, param_pat, inner)
-                    }
+        match &type_instance.t {
+            MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
+                match &self.get_opt_resolution(*inference_id) {
+                    Some(resolution) => self.split_type_instance_tuple(tuple_size, resolution),
                     None => {
-                        let result_mv = self.create_inference_variable_meta_var();
-                        let (param_type_instance, param_bindings) =
-                            self.infer_pattern_type_instance_and_bindings(param_pat)?;
-                        let fn_type_instance = TypeInstance::func(
-                            param_type_instance,
-                            TypeInstance::meta_var(result_mv.clone()),
-                        );
-                        match self.try_resolve_inference(*inference_id, &fn_type_instance) {
-                            ResolutionResult::AlreadyResolved(resolution) => self
-                                .split_function_over_param_pattern(&resolution, param_pat, inner),
-                            ResolutionResult::Success => {
-                                inner(self, param_bindings, WantTypeInstance::meta_var(result_mv))
-                            }
+                        let ( tuple_type_instance, tuple_elements ) = self.infer_tuple_type_instance(tuple_size);
+                        match self.try_resolve_inference(*inference_id, &tuple_type_instance) {
+                            ResolutionResult::Success => Ok(tuple_elements),
                             ResolutionResult::BadResolution(error) => Err(error),
+                            ResolutionResult::AlreadyResolved(existing_resolution) =>
+                                self.split_type_instance_tuple(tuple_size, &existing_resolution),
                         }
                     }
                 }
             }
-            TypeExpr::Func(func_type_expr) => {
-                // FIXME: THe type instance construction should be fine -- the outer type instance has no free variables, so
-                // absent quantification, the inner one should not have them either
-                let param_bindings = self.split_type_instance_over_param_pattern(
-                    &TypeInstance {
-                        t: func_type_expr.param.clone(),
-                    },
-                    param_pat,
-                )?;
-                self.with_want_type_instance(
-                    TypeInstance {
-                        t: func_type_expr.result.clone(),
-                    },
-                    |inner_ctx, result_want_type_instance| {
-                        inner(inner_ctx, param_bindings, result_want_type_instance)
-                    },
-                )
+            MetaVarTypeExpr::Tuple(elements) => {
+                if elements.len() == tuple_size {
+                    Ok(elements.iter().cloned().map(TypeInstance::new_trust_me).collect())
+                } else {
+                    Err(Error::TupleSizeMismatch( tuple_size, elements.len()))
+                }
             }
-            TypeExpr::Unit
-            | TypeExpr::Apply(_)
-            | TypeExpr::TypeVar(_)
-            | TypeExpr::Tuple(_)
-            | TypeExpr::Named(_)
-            | TypeExpr::Ext(MetaVar::Skolem(_)) => {
-                Err(Error::TypeIsNotAFunction(fn_type_instance.clone()))
-            }
+            MetaVarTypeExpr::Unit | MetaVarTypeExpr::TypeVar(_) | MetaVarTypeExpr::Ext(MetaVar::Skolem(_)) | MetaVarTypeExpr::Named(_) | MetaVarTypeExpr::Func(_) | MetaVarTypeExpr::Apply(_) =>
+                Err(Error::TypeIsNotATuple(type_instance.clone()))
         }
     }
 
-    fn split_type_instance_over_param_pattern<E>(
-        &mut self,
-        type_instance: &TypeInstance,
-        pattern: &Pattern,
-    ) -> Result<Vec<(ValueName, TypeInstance)>, Error<E>> {
-        // FIXME: This should probably have a pattern directed implementation
-        let (param_type_instance, param_bindings) =
-            self.infer_pattern_type_instance_and_bindings(pattern)?;
-        self.unify(&param_type_instance, type_instance)?;
-        Ok(param_bindings)
-    }
-
-    pub fn with_split_want_tuple<E, F>(
-        &mut self,
-        tuple_size: usize,
-        tuple_want_type_instance: WantTypeInstance,
-        inner: F,
-    ) -> Result<(), Error<E>>
-    where
-        F: FnOnce(&mut Self, Vec<TypeInstance>) -> Result<(), Error<E>>,
-    {
-        let elements = std::iter::repeat_with(|| self.create_inference_variable_type_instance())
-            .take(tuple_size)
-            .collect::<Vec<TypeInstance>>();
-        let new_tuple_type_instance = TypeInstance::tuple(&elements);
-        self.unify(&tuple_want_type_instance.t, &new_tuple_type_instance)?;
-        inner(self, elements)
+    pub fn infer_tuple_type_instance(&mut self, tuple_size: usize) -> (TypeInstance, Vec<TypeInstance>) {
+        let elements : Vec<TypeInstance> = std::iter::repeat_with(|| self.create_inference_variable_type_instance()).take(tuple_size).collect();
+        ( TypeInstance::tuple(&elements), elements)
     }
 }
 
@@ -1134,104 +1064,14 @@ impl Context {
     }
 }
 
-/* Pattern support */
+/* Pattern support. The key thing about patterns is that we can see them as defining a structural type
+built on leaf elements (unit, blanks, named values) combined recursively through tuples. This essentially
+defines a collection of functions, one for each named value, mapping the larger structual type to
+an individual leaf from within that structure. We can then think of specializing it by unifying the
+structural type with the declared type -- if any -- and thereby producing a projected type for the
+variable. */
 
 impl Context {
-    /* Split a type declaration over a pattern returning a mapping from pattern variable names
-    to type declarations. */
-
-    pub fn split_type_decl_over_pattern<E>(
-        &mut self,
-        type_decl: &TypeDecl,
-        pattern: &Pattern,
-    ) -> Result<Vec<(crate::names::ValueName, TypeDecl)>, Error<E>> {
-        let mut variable_decls = Vec::with_capacity(pattern.iter_vars().count());
-        self.do_split_type_decl_expr_over_pattern(
-            &mut variable_decls,
-            &type_decl.type_expr,
-            pattern,
-        )?;
-        Ok(variable_decls)
-    }
-
-    fn do_split_type_decl_expr_over_pattern<E>(
-        &mut self,
-        variable_decls: &mut Vec<(crate::names::ValueName, TypeDecl)>,
-        type_decl_expr: &MetaVarTypeExpr,
-        pattern: &Pattern,
-    ) -> Result<(), Error<E>> {
-        use Pattern as P;
-        match pattern {
-            P::Blank(_) => Ok(()),
-            P::Var(var_name) => {
-                if variable_decls
-                    .iter()
-                    .find(|(bound_name, _)| bound_name == var_name)
-                    .is_some()
-                {
-                    Err(Error::RepeatedVariableNameInPattern(var_name.clone()))
-                } else {
-                    variable_decls.push((var_name.clone(), TypeDecl::new(type_decl_expr.clone())));
-                    Ok(())
-                }
-            }
-            P::Unit => match type_decl_expr {
-                // FIXME: Could we not extend metavariables here to match the desired target?
-                MetaVarTypeExpr::Unit => Ok(()),
-                MetaVarTypeExpr::Apply(_)
-                | MetaVarTypeExpr::Func(_)
-                | MetaVarTypeExpr::Ext(_)
-                | MetaVarTypeExpr::Named(_)
-                | MetaVarTypeExpr::TypeVar(_)
-                | MetaVarTypeExpr::Tuple(_) => Err(Error::TypeDeclarationDoesNotMatchUnitPattern(
-                    type_decl_expr.clone(),
-                )),
-            },
-            P::Tuple(pattern_elements) => {
-                let type_decl_expr_elements =
-                    self.split_type_decl_expr_tuple(pattern_elements.len(), type_decl_expr)?;
-                pattern_elements
-                    .iter()
-                    .zip(type_decl_expr_elements.iter())
-                    .try_for_each(|(pattern_element, type_decl_expr_element)| {
-                        self.do_split_type_decl_expr_over_pattern(
-                            variable_decls,
-                            type_decl_expr_element,
-                            pattern_element,
-                        )
-                    })
-            }
-        }
-    }
-
-    fn split_type_decl_expr_tuple<E>(
-        &mut self,
-        count: usize,
-        type_decl_expr: &MetaVarTypeExpr,
-    ) -> Result<Vec<MetaVarTypeExpr>, Error<E>> {
-        match type_decl_expr {
-            MetaVarTypeExpr::Unit
-            | MetaVarTypeExpr::Named(_)
-            | MetaVarTypeExpr::Apply(_)
-            | MetaVarTypeExpr::Func(_)
-            | MetaVarTypeExpr::TypeVar(_)
-            | MetaVarTypeExpr::Ext(MetaVar::Skolem(_)) => Err(
-                Error::TypeDeclarationDoesNotMatchTuplePattern(type_decl_expr.clone()),
-            ),
-            // FIXME: Split the tuple or recurse on the resolution
-            MetaVarTypeExpr::Ext(MetaVar::Inference(_)) => Err(
-                Error::TypeDeclarationDoesNotMatchTuplePattern(type_decl_expr.clone()),
-            ),
-            MetaVarTypeExpr::Tuple(elements) => {
-                if elements.len() == count {
-                    Ok(elements.to_vec())
-                } else {
-                    Err(Error::TupleSizeMismatch(count, elements.len()))
-                }
-            }
-        }
-    }
-
     /* If we don't have a type declaraton, we can synthesize a type from the pattern itself. */
 
     pub fn infer_pattern_type_instance_and_bindings<E>(
@@ -1242,6 +1082,29 @@ impl Context {
         let type_instance =
             self.do_infer_pattern_type_instance_and_bindings(&mut variable_instances, pattern)?;
         Ok((type_instance, variable_instances))
+    }
+
+    /* Split a type declaration over a pattern returning a mapping from pattern variable names
+    to type declarations. */
+
+    pub fn split_type_decl_over_pattern<E>(
+        &mut self,
+        type_decl: &TypeDecl,
+        pattern: &Pattern,
+    ) -> Result<Vec<(crate::names::ValueName, TypeDecl)>, Error<E>> {
+        Err(Error::CyclicResolution)
+    }
+
+    /* We can split a wanted function type into a collection of type instance
+    bindings for the variables in the function type and wanted type instance
+    for the result. */
+
+    pub fn with_split_want_function_over_param_pattern<E,F>(&mut self, fn_wanted_type_instance: WantTypeInstance, pattern: &Pattern, inner: F)
+        -> Result< (), Error<E>>
+    where F: FnOnce(&mut Self, Vec<(ValueName, TypeInstance)>, WantTypeInstance) -> Result<(), Error<E>>
+    {
+        // FIXME
+        inner(self, vec![], WantTypeInstance::unit())
     }
 
     fn do_infer_pattern_type_instance_and_bindings<E>(
@@ -1276,5 +1139,11 @@ impl Context {
                 Ok(TypeInstance::tuple(&type_instances))
             }
         }
+    }
+
+    fn project_type_expr_through_pattern<E>( &mut self, type_expr: &MetaVarTypeExpr, pattern: &Pattern) -> Result< Vec<(ValueName, MetaVarTypeExpr)>, Error<E> >
+    {
+        // FIXME: Must implement
+        Err(Error::CyclicResolution)
     }
 }

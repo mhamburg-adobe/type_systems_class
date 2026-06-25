@@ -17,8 +17,8 @@ pub enum Error<E> {
     TypeIsNotAFunction(TypeInstance),
     TypeMismatch(TypeInstance, TypeInstance),
     RepeatedVariableNameInPattern(ValueName),
-    TypeDeclarationDoesNotMatchUnitPattern(MetaTypeExpr),
-    TypeDeclarationDoesNotMatchTuplePattern(MetaTypeExpr),
+    TypeDeclarationDoesNotMatchUnitPattern(MetaVarTypeExpr),
+    TypeDeclarationDoesNotMatchTuplePattern(MetaVarTypeExpr),
     InternalErrorUnresolvedAlreadyResolved,
     InternalErrorTypeVarsDisallowed,
     Ext(E),
@@ -58,9 +58,9 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-type MetaTypeExpr = TypeExpr<MetaVar>;
+type MetaVarTypeExpr = TypeExpr<MetaVar>;
 
-impl MetaTypeExpr {
+impl MetaVarTypeExpr {
     /* We can transform a meta type expression replacing free type variables
     with meta variables. Such replacement is optional. */
 
@@ -149,12 +149,12 @@ to error out. */
 
 #[derive(Clone)]
 pub struct TypeInstance {
-    t: MetaTypeExpr,
+    t: MetaVarTypeExpr,
 }
 
 impl TypeInstance {
     pub fn via_free_type_var_replacement<F>(
-        type_expr: &MetaTypeExpr,
+        type_expr: &MetaVarTypeExpr,
         gen_replacement: &mut F,
     ) -> (Self, Vec<ActiveTypeVarEntry>)
     where
@@ -295,11 +295,11 @@ declaration can have free type variables and a type instance should not. */
 
 #[derive(Clone)]
 pub struct TypeDecl {
-    type_expr: MetaTypeExpr,
+    type_expr: MetaVarTypeExpr,
 }
 
 impl TypeDecl {
-    pub fn new(type_expr: MetaTypeExpr) -> Self {
+    pub fn new(type_expr: MetaVarTypeExpr) -> Self {
         Self { type_expr }
     }
 }
@@ -616,7 +616,7 @@ impl Context {
     fn reduce_reachable_from_depth_for_type_instance(
         &mut self,
         new_depth: ScopeDepth,
-        type_instance_expr: &MetaTypeExpr,
+        type_instance_expr: &MetaVarTypeExpr,
     ) {
         type_instance_expr
             .iter_extensions()
@@ -670,7 +670,7 @@ impl Context {
 
 struct PrunedIter<'a> {
     ctx: &'a Context,
-    stack: Vec<&'a MetaTypeExpr>,
+    stack: Vec<&'a MetaVarTypeExpr>,
 }
 
 impl<'a> std::iter::Iterator for PrunedIter<'a> {
@@ -679,7 +679,7 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         while let Some(top_instance) = self.stack.pop() {
             match top_instance {
-                MetaTypeExpr::Ext(mv) => match mv {
+                MetaVarTypeExpr::Ext(mv) => match mv {
                     MetaVar::Inference(inference_id) => {
                         match &self.ctx.inferences[inference_id.id].opt_resolution {
                             Some(res) => self.stack.push(&res.t),
@@ -688,18 +688,18 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
                     }
                     MetaVar::Skolem(_) => return Some(mv),
                 },
-                MetaTypeExpr::Unit => (),
-                MetaTypeExpr::Named(_) => (),
-                MetaTypeExpr::TypeVar(_) => (),
-                MetaTypeExpr::Func(func_expr) => {
+                MetaVarTypeExpr::Unit => (),
+                MetaVarTypeExpr::Named(_) => (),
+                MetaVarTypeExpr::TypeVar(_) => (),
+                MetaVarTypeExpr::Func(func_expr) => {
                     self.stack.push(&func_expr.result);
                     self.stack.push(&func_expr.param);
                 }
-                MetaTypeExpr::Apply(apply_expr) => {
+                MetaVarTypeExpr::Apply(apply_expr) => {
                     self.stack.push(&apply_expr.arg);
                     self.stack.push(&apply_expr.constructor);
                 }
-                MetaTypeExpr::Tuple(elements) => {
+                MetaVarTypeExpr::Tuple(elements) => {
                     for element in elements.iter().rev() {
                         self.stack.push(element)
                     }
@@ -724,14 +724,14 @@ impl Context {
 
     fn unify_instance_expr<E>(
         &mut self,
-        instance_expr_a: &MetaTypeExpr,
-        instance_expr_b: &MetaTypeExpr,
+        instance_expr_a: &MetaVarTypeExpr,
+        instance_expr_b: &MetaVarTypeExpr,
     ) -> Result<(), Error<E>> {
         match (instance_expr_a, instance_expr_b) {
-            (MetaTypeExpr::TypeVar(_), _) | (_, MetaTypeExpr::TypeVar(_)) => {
+            (MetaVarTypeExpr::TypeVar(_), _) | (_, MetaVarTypeExpr::TypeVar(_)) => {
                 Err(Error::InternalErrorTypeVarsDisallowed)
             }
-            (MetaTypeExpr::Ext(MetaVar::Inference(inference_id_a)), _) => {
+            (MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id_a)), _) => {
                 match self.try_resolve_inference(
                     *inference_id_a,
                     &TypeInstance {
@@ -745,24 +745,24 @@ impl Context {
                     ResolutionResult::BadResolution(error) => Err(error),
                 }
             }
-            (_, MetaTypeExpr::Ext(MetaVar::Inference(_))) => {
+            (_, MetaVarTypeExpr::Ext(MetaVar::Inference(_))) => {
                 /* Unify is symmetric, so we just swap the roles of a and b and recurse to hit the
                 first branch case.  */
                 self.unify_instance_expr(instance_expr_b, instance_expr_a)
             }
-            (MetaTypeExpr::Unit, MetaTypeExpr::Unit) => Ok(()),
-            (MetaTypeExpr::Func(fn_type_expr_a), MetaTypeExpr::Func(fn_type_expr_b)) => {
+            (MetaVarTypeExpr::Unit, MetaVarTypeExpr::Unit) => Ok(()),
+            (MetaVarTypeExpr::Func(fn_type_expr_a), MetaVarTypeExpr::Func(fn_type_expr_b)) => {
                 self.unify_instance_expr(&fn_type_expr_a.param, &fn_type_expr_b.param)?;
                 self.unify_instance_expr(&fn_type_expr_a.result, &fn_type_expr_b.result)
             }
-            (MetaTypeExpr::Apply(apply_type_expr_a), MetaTypeExpr::Apply(apply_type_expr_b)) => {
+            (MetaVarTypeExpr::Apply(apply_type_expr_a), MetaVarTypeExpr::Apply(apply_type_expr_b)) => {
                 self.unify_instance_expr(
                     &apply_type_expr_a.constructor,
                     &apply_type_expr_b.constructor,
                 )?;
                 self.unify_instance_expr(&apply_type_expr_a.arg, &apply_type_expr_b.arg)
             }
-            (MetaTypeExpr::Tuple(elements_a), MetaTypeExpr::Tuple(elements_b)) => {
+            (MetaVarTypeExpr::Tuple(elements_a), MetaVarTypeExpr::Tuple(elements_b)) => {
                 let len_a = elements_a.len();
                 let len_b = elements_b.len();
                 if len_a == len_b {
@@ -774,7 +774,7 @@ impl Context {
                     Err(Error::TupleSizeMismatch(len_a, len_b))
                 }
             }
-            (MetaTypeExpr::Named(type_name_a), MetaTypeExpr::Named(type_name_b)) => {
+            (MetaVarTypeExpr::Named(type_name_a), MetaVarTypeExpr::Named(type_name_b)) => {
                 if type_name_a == type_name_b {
                     Ok(())
                 } else {
@@ -785,8 +785,8 @@ impl Context {
                 }
             }
             (
-                MetaTypeExpr::Ext(MetaVar::Skolem(skolem_id_a)),
-                MetaTypeExpr::Ext(MetaVar::Skolem(skolem_id_b)),
+                MetaVarTypeExpr::Ext(MetaVar::Skolem(skolem_id_a)),
+                MetaVarTypeExpr::Ext(MetaVar::Skolem(skolem_id_b)),
             ) => {
                 if skolem_id_a == skolem_id_b {
                     Ok(())
@@ -799,12 +799,12 @@ impl Context {
                     ))
                 }
             }
-            (MetaTypeExpr::Ext(MetaVar::Skolem(_)), _)
-            | (MetaTypeExpr::Named(_), _)
-            | (MetaTypeExpr::Func(_), _)
-            | (MetaTypeExpr::Apply(_), _)
-            | (MetaTypeExpr::Tuple(_), _)
-            | (MetaTypeExpr::Unit, _) => Err(Error::TypeMismatch(
+            (MetaVarTypeExpr::Ext(MetaVar::Skolem(_)), _)
+            | (MetaVarTypeExpr::Named(_), _)
+            | (MetaVarTypeExpr::Func(_), _)
+            | (MetaVarTypeExpr::Apply(_), _)
+            | (MetaVarTypeExpr::Tuple(_), _)
+            | (MetaVarTypeExpr::Unit, _) => Err(Error::TypeMismatch(
                 TypeInstance::new(instance_expr_a.clone()),
                 TypeInstance::new(instance_expr_b.clone()),
             )),
@@ -1105,7 +1105,7 @@ impl Context {
 
 impl Context {
     fn convert_global_type_decl_to_type_decl(global_type_decl: &GlobalTypeDecl) -> TypeDecl {
-        let type_decl_expr: MetaTypeExpr = global_type_decl.to_type_expr();
+        let type_decl_expr: MetaVarTypeExpr = global_type_decl.to_type_expr();
         TypeDecl::new(type_decl_expr)
     }
 
@@ -1157,7 +1157,7 @@ impl Context {
     fn do_split_type_decl_expr_over_pattern<E>(
         &mut self,
         variable_decls: &mut Vec<(crate::names::ValueName, TypeDecl)>,
-        type_decl_expr: &MetaTypeExpr,
+        type_decl_expr: &MetaVarTypeExpr,
         pattern: &Pattern,
     ) -> Result<(), Error<E>> {
         use Pattern as P;
@@ -1176,13 +1176,14 @@ impl Context {
                 }
             }
             P::Unit => match type_decl_expr {
-                MetaTypeExpr::Unit => Ok(()),
-                MetaTypeExpr::Apply(_)
-                | MetaTypeExpr::Func(_)
-                | MetaTypeExpr::Ext(_)
-                | MetaTypeExpr::Named(_)
-                | MetaTypeExpr::TypeVar(_)
-                | MetaTypeExpr::Tuple(_) => Err(Error::TypeDeclarationDoesNotMatchUnitPattern(
+                // FIXME: Could we not extend metavariables here to match the desired target?
+                MetaVarTypeExpr::Unit => Ok(()),
+                MetaVarTypeExpr::Apply(_)
+                | MetaVarTypeExpr::Func(_)
+                | MetaVarTypeExpr::Ext(_)
+                | MetaVarTypeExpr::Named(_)
+                | MetaVarTypeExpr::TypeVar(_)
+                | MetaVarTypeExpr::Tuple(_) => Err(Error::TypeDeclarationDoesNotMatchUnitPattern(
                     type_decl_expr.clone(),
                 )),
             },
@@ -1203,27 +1204,25 @@ impl Context {
         }
     }
 
-    // FIXME: Compare with
-
     fn split_type_decl_expr_tuple<E>(
         &mut self,
         count: usize,
-        type_decl_expr: &MetaTypeExpr,
-    ) -> Result<Vec<MetaTypeExpr>, Error<E>> {
+        type_decl_expr: &MetaVarTypeExpr,
+    ) -> Result<Vec<MetaVarTypeExpr>, Error<E>> {
         match type_decl_expr {
-            MetaTypeExpr::Unit
-            | MetaTypeExpr::Named(_)
-            | MetaTypeExpr::Apply(_)
-            | MetaTypeExpr::Func(_)
-            | MetaTypeExpr::TypeVar(_)
-            | MetaTypeExpr::Ext(MetaVar::Skolem(_)) => Err(
+            MetaVarTypeExpr::Unit
+            | MetaVarTypeExpr::Named(_)
+            | MetaVarTypeExpr::Apply(_)
+            | MetaVarTypeExpr::Func(_)
+            | MetaVarTypeExpr::TypeVar(_)
+            | MetaVarTypeExpr::Ext(MetaVar::Skolem(_)) => Err(
                 Error::TypeDeclarationDoesNotMatchTuplePattern(type_decl_expr.clone()),
             ),
             // FIXME: Split the tuple or recurse on the resolution
-            MetaTypeExpr::Ext(MetaVar::Inference(_)) => Err(
+            MetaVarTypeExpr::Ext(MetaVar::Inference(_)) => Err(
                 Error::TypeDeclarationDoesNotMatchTuplePattern(type_decl_expr.clone()),
             ),
-            MetaTypeExpr::Tuple(elements) => {
+            MetaVarTypeExpr::Tuple(elements) => {
                 if elements.len() == count {
                     Ok(elements.to_vec())
                 } else {

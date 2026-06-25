@@ -136,8 +136,12 @@ impl MetaVarTypeExpr {
         F: FnMut(&TypeVarName) -> Option<MetaVar>,
     {
         let mut type_var_replacements: Vec<(TypeVarName, Option<MetaVar>)> = Vec::new();
-        let new_meta_type_expr =
-            self.do_replace_free_type_vars(&mut type_var_replacements, gen_replacement);
+        let mut bound_type_vars: Vec<TypeVarName> = Vec::new();
+        let new_meta_type_expr = self.do_replace_free_type_vars(
+            &mut type_var_replacements,
+            &mut bound_type_vars,
+            gen_replacement,
+        );
         let final_type_var_replacements = type_var_replacements
             .into_iter()
             .filter_map(|(type_var_name, opt_replacement)| {
@@ -151,6 +155,7 @@ impl MetaVarTypeExpr {
     fn do_replace_free_type_vars<F>(
         &self,
         type_var_replacements: &mut Vec<(TypeVarName, Option<MetaVar>)>,
+        bound_type_vars: &mut Vec<TypeVarName>,
         gen_replacement: &mut F,
     ) -> Self
     where
@@ -159,52 +164,84 @@ impl MetaVarTypeExpr {
         match self {
             TypeExpr::Unit | TypeExpr::Named(_) | TypeExpr::Ext(_) => self.clone(),
             TypeExpr::TypeVar(type_var_name) => {
-                let opt_opt_replacement = type_var_replacements
-                    .iter()
-                    .find(|(tv_name, _)| tv_name == type_var_name)
-                    .map(|(_, replacement)| replacement);
-                match opt_opt_replacement {
-                    // If we have a replacement metavar, use it.
-                    Some(Some(replacement_meta_var)) => TypeExpr::ext(replacement_meta_var.clone()),
-                    // If we've preciously tried to replace it and did not get a replacement, stick with the type var.
-                    Some(None) => self.clone(),
-                    // If we haven't tried to replace it, try to generate a replacement and use it.
-                    None => {
-                        let opt_meta_var = gen_replacement(type_var_name);
-                        type_var_replacements.push((type_var_name.clone(), opt_meta_var.clone()));
-                        match opt_meta_var {
-                            Some(meta_var) => TypeExpr::ext(meta_var),
-                            None => self.clone(),
+                if bound_type_vars.contains(type_var_name) {
+                    self.clone()
+                } else {
+                    let opt_opt_replacement = type_var_replacements
+                        .iter()
+                        .find(|(tv_name, _)| tv_name == type_var_name)
+                        .map(|(_, replacement)| replacement);
+                    match opt_opt_replacement {
+                        // If we have a replacement metavar, use it.
+                        Some(Some(replacement_meta_var)) => {
+                            TypeExpr::ext(replacement_meta_var.clone())
+                        }
+                        // If we've preciously tried to replace it and did not get a replacement, stick with the type var.
+                        Some(None) => self.clone(),
+                        // If we haven't tried to replace it, try to generate a replacement and use it.
+                        None => {
+                            let opt_meta_var = gen_replacement(type_var_name);
+                            type_var_replacements
+                                .push((type_var_name.clone(), opt_meta_var.clone()));
+                            match opt_meta_var {
+                                Some(meta_var) => TypeExpr::ext(meta_var),
+                                None => self.clone(),
+                            }
                         }
                     }
                 }
             }
             TypeExpr::Func(func_type_expr) => {
-                let param_type_expr = func_type_expr
-                    .param
-                    .do_replace_free_type_vars(type_var_replacements, gen_replacement);
-                let result_type_expr = func_type_expr
-                    .result
-                    .do_replace_free_type_vars(type_var_replacements, gen_replacement);
+                let param_type_expr = func_type_expr.param.do_replace_free_type_vars(
+                    type_var_replacements,
+                    bound_type_vars,
+                    gen_replacement,
+                );
+                let result_type_expr = func_type_expr.result.do_replace_free_type_vars(
+                    type_var_replacements,
+                    bound_type_vars,
+                    gen_replacement,
+                );
                 TypeExpr::func(param_type_expr, result_type_expr)
             }
             TypeExpr::Apply(apply_type_expr) => {
-                let constructor_type_expr = apply_type_expr
-                    .constructor
-                    .do_replace_free_type_vars(type_var_replacements, gen_replacement);
-                let arg_type_expr = apply_type_expr
-                    .arg
-                    .do_replace_free_type_vars(type_var_replacements, gen_replacement);
+                let constructor_type_expr = apply_type_expr.constructor.do_replace_free_type_vars(
+                    type_var_replacements,
+                    bound_type_vars,
+                    gen_replacement,
+                );
+                let arg_type_expr = apply_type_expr.arg.do_replace_free_type_vars(
+                    type_var_replacements,
+                    bound_type_vars,
+                    gen_replacement,
+                );
                 TypeExpr::apply(constructor_type_expr, arg_type_expr)
             }
             TypeExpr::Tuple(src_elements) => {
                 let dst_elements = src_elements
                     .iter()
                     .map(|element| {
-                        element.do_replace_free_type_vars(type_var_replacements, gen_replacement)
+                        element.do_replace_free_type_vars(
+                            type_var_replacements,
+                            bound_type_vars,
+                            gen_replacement,
+                        )
                     })
                     .collect::<Vec<_>>();
                 TypeExpr::tuple(dst_elements)
+            }
+            TypeExpr::ForAll(for_all) => {
+                let old_height = bound_type_vars.len();
+                for tv in for_all.type_vars.iter() {
+                    bound_type_vars.push(tv.clone());
+                }
+                let sub_expr = for_all.sub_expr.do_replace_free_type_vars(
+                    type_var_replacements,
+                    bound_type_vars,
+                    gen_replacement,
+                );
+                bound_type_vars.truncate(old_height);
+                TypeExpr::for_all(&for_all.type_vars, sub_expr)
             }
         }
     }
@@ -658,7 +695,7 @@ impl Context {
 
         let target_reachable_from_depth = self.get_reachable_from_depth(target_inference_id);
 
-        for mv in self.pruned_iter_type_instance(proposed_resolution) {
+        for mv in self.pruned_iter_type_instance_meta_vars(proposed_resolution) {
             match mv {
                 MetaVar::Inference(leaf_inference_id) => {
                     if *leaf_inference_id == target_inference_id {
@@ -728,16 +765,15 @@ impl Context {
     replacement is a type instance, so we end with a type instance. */
 
     fn prune_resolved_inferences(&mut self, type_instance: TypeInstance) -> TypeInstance {
-        TypeInstance::new_trust_me(
-            type_instance.t.bind(&mut |mv| match mv {
-                MetaVar::Inference(inference_id) => {
-                    match self.inferences[inference_id.id].opt_resolution.clone() {
-                        Some(resolution) => self.prune_resolved_inferences(resolution).t,
-                        None => TypeExpr::ext(mv.clone()),
-                    }
+        TypeInstance::new_trust_me(type_instance.t.bind(&mut |mv| match mv {
+            MetaVar::Inference(inference_id) => {
+                match self.inferences[inference_id.id].opt_resolution.clone() {
+                    Some(resolution) => self.prune_resolved_inferences(resolution).t,
+                    None => TypeExpr::ext(mv.clone()),
                 }
-                MetaVar::Skolem(_) => TypeExpr::ext(mv.clone()),
-            }))
+            }
+            MetaVar::Skolem(_) => TypeExpr::ext(mv.clone()),
+        }))
     }
 }
 
@@ -745,20 +781,23 @@ impl Context {
 and reporting type extensions. */
 
 impl Context {
-    fn pruned_iter_type_instance<'a>(&'a self, type_instance: &'a TypeInstance) -> PrunedIter<'a> {
-        PrunedIter {
+    fn pruned_iter_type_instance_meta_vars<'a>(
+        &'a self,
+        type_instance: &'a TypeInstance,
+    ) -> PrunedIterMetaVars<'a> {
+        PrunedIterMetaVars {
             ctx: self,
             stack: vec![&type_instance.t],
         }
     }
 }
 
-struct PrunedIter<'a> {
+struct PrunedIterMetaVars<'a> {
     ctx: &'a Context,
     stack: Vec<&'a MetaVarTypeExpr>,
 }
 
-impl<'a> std::iter::Iterator for PrunedIter<'a> {
+impl<'a> std::iter::Iterator for PrunedIterMetaVars<'a> {
     type Item = &'a MetaVar;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -789,6 +828,7 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
                         self.stack.push(element)
                     }
                 }
+                MetaVarTypeExpr::ForAll(for_all) => self.stack.push(&for_all.sub_expr),
             }
         }
 
@@ -823,7 +863,9 @@ impl Context {
             }
             (MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id_a)), _) => {
                 match self.try_resolve_inference(
-                    *inference_id_a, &TypeInstance::new_trust_me(instance_expr_b.clone())) {
+                    *inference_id_a,
+                    &TypeInstance::new_trust_me(instance_expr_b.clone()),
+                ) {
                     ResolutionResult::Success => Ok(()),
                     ResolutionResult::AlreadyResolved(existing_resolution) => {
                         self.unify_instance_expr(&existing_resolution.t, instance_expr_b)
@@ -888,16 +930,71 @@ impl Context {
                     ))
                 }
             }
+            (MetaVarTypeExpr::ForAll(for_all_a), MetaVarTypeExpr::ForAll(for_all_b)) => {
+                /* Check both ways */
+                self.unify_want_have_for_all(
+                    &for_all_a.type_vars,
+                    &for_all_a.sub_expr,
+                    &for_all_b.type_vars,
+                    &for_all_b.sub_expr,
+                )?;
+                self.unify_want_have_for_all(
+                    &for_all_b.type_vars,
+                    &for_all_b.sub_expr,
+                    &for_all_a.type_vars,
+                    &for_all_a.sub_expr,
+                )
+            }
             (MetaVarTypeExpr::Ext(MetaVar::Skolem(_)), _)
             | (MetaVarTypeExpr::Named(_), _)
             | (MetaVarTypeExpr::Func(_), _)
             | (MetaVarTypeExpr::Apply(_), _)
             | (MetaVarTypeExpr::Tuple(_), _)
+            | (MetaVarTypeExpr::ForAll(_), _)
             | (MetaVarTypeExpr::Unit, _) => Err(Error::TypeMismatch(
                 TypeInstance::new_trust_me(instance_expr_a.clone()),
                 TypeInstance::new_trust_me(instance_expr_b.clone()),
             )),
         }
+    }
+
+    fn unify_want_have_for_all<E>(
+        &mut self,
+        want_type_vars: &[TypeVarName],
+        want_sub_expr: &MetaVarTypeExpr,
+        have_type_vars: &[TypeVarName],
+        have_sub_expr: &MetaVarTypeExpr,
+    ) -> Result<(), Error<E>> {
+        self.with_skolemized_type_vars(
+            want_type_vars,
+            want_sub_expr,
+            |inner_self, skolemized_want_sub_expr| {
+                let instantiated_have_sub_expr =
+                    inner_self.instantiate_type_vars(have_type_vars, have_sub_expr);
+                inner_self
+                    .unify_instance_expr(&skolemized_want_sub_expr, &instantiated_have_sub_expr)
+            },
+        )
+    }
+
+    fn with_skolemized_type_vars<E, F>(
+        &mut self,
+        type_vars: &[TypeVarName],
+        sub_expr: &MetaVarTypeExpr,
+        inner: F,
+    ) -> Result<(), Error<E>>
+    where
+        F: FnOnce(&mut Self, MetaVarTypeExpr) -> Result<(), Error<E>>,
+    {
+        todo!()
+    }
+
+    fn instantiate_type_vars(
+        &mut self,
+        type_vars: &[TypeVarName],
+        sub_expr: &MetaVarTypeExpr,
+    ) -> MetaVarTypeExpr {
+        todo!()
     }
 }
 
@@ -1040,7 +1137,7 @@ impl Context {
         tuple_size: usize,
         type_expr: &MetaVarTypeExpr,
     ) -> Result<Vec<MetaVarTypeExpr>, Error<E>> {
-        match &type_expr {
+        match type_expr {
             MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
                 match &self.get_opt_resolution(*inference_id) {
                     Some(resolution) => self.split_type_expr_tuple(tuple_size, &resolution.t),
@@ -1066,6 +1163,15 @@ impl Context {
                 } else {
                     Err(Error::TupleSizeMismatch(tuple_size, elements.len()))
                 }
+            }
+            MetaVarTypeExpr::ForAll(for_all) => {
+                /* Push the quantization down into the elements */
+                let tuple_elements = self.split_type_expr_tuple(tuple_size, &for_all.sub_expr)?;
+                let quantified_elements = tuple_elements
+                    .into_iter()
+                    .map(|element| TypeExpr::for_all(&for_all.type_vars, element))
+                    .collect();
+                Ok(quantified_elements)
             }
             MetaVarTypeExpr::Unit
             | MetaVarTypeExpr::TypeVar(_)
@@ -1315,6 +1421,7 @@ impl Context {
             | TypeExpr::TypeVar(_)
             | TypeExpr::Apply(_)
             | TypeExpr::Tuple(_)
+            | TypeExpr::ForAll(_)
             | TypeExpr::Ext(MetaVar::Skolem(_)) => {
                 Err(Error::TypeIsNotAFunction(type_instance.clone()))
             }
@@ -1392,6 +1499,9 @@ impl Context {
                     ResolutionResult::BadResolution(error) => Err(error),
                 },
             },
+            TypeExpr::ForAll(for_all) => {
+                self.check_expr_type_matches_unit_pattern(&for_all.sub_expr)
+            }
             TypeExpr::Named(_)
             | TypeExpr::TypeVar(_)
             | TypeExpr::Apply(_)

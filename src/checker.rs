@@ -318,7 +318,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                             for (expr, expr_type_instance) in
                                 element_exprs.iter().zip(element_type_instances)
                             {
-                                // We need to clone because we may not own the slice inside element_type_instances.
                                 inner_ctx.check_expr_type(expr_type_instance, expr)?;
                             }
                             // If successful, report it

@@ -138,8 +138,8 @@ impl<X: Clone> TypeExpr<X> {
         self.bind_result(&mut |x| f(x).map(TypeExpr::ext))
     }
 
-    /* And a version working with optional results. FIXME: This should be unifiable but the
-    Rust APIs to do so are reportedly unstable. */
+    /* And a version working with optional results. (DEFERRED: This should be unifiable but the
+    Rust APIs to do so are reportedly unstable.) */
 
     pub fn bind_option<Y: Clone, F>(&self, f: &mut F) -> Option<TypeExpr<Y>>
     where

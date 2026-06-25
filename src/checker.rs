@@ -23,6 +23,17 @@ pub enum ErrorExt {
     VariableNotFound(ValueName),
 }
 
+impl std::fmt::Display for ErrorExt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+                ErrorExt::IllegalRecursion(value_name) =>
+                write!(f, "Illegal recursive definition for {}", value_name),
+            ErrorExt::VariableNotFound(var_name) =>
+                write!(f, "No definition was found for {}", var_name)
+        }
+}
+}
+
 /* We need to look up values in the global environment containing previously defined
 value names etc. */
 

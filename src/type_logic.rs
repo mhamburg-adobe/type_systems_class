@@ -25,6 +25,73 @@ pub enum Error<E> {
     Ext(E),
 }
 
+impl<E: std::fmt::Display> std::fmt::Display for Error<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+            Error::CyclicResolution => write!(f, "Cyclic type resolution"),
+            Error::SkolemEscape(skolem_index, type_var_name) => write!(
+                f,
+                "Insufficient polymorphsm. The rigid type (skolem) {}:{} escaped its context.",
+                type_var_name, skolem_index
+            ),
+            Error::TupleSizeMismatch(size_a, size_b) => write!(
+                f,
+                "Could not unify tuples of sizes {} and {}.",
+                size_a, size_b
+            ),
+            Error::TypeNameMismatch(type_name_a, type_name_b) => write!(
+                f,
+                "Could not unify types with names {} and {}.",
+                type_name_a, type_name_b
+            ),
+            Error::TypeIsNotAFunction(type_instance) => {
+                write!(f, "Type {} is not a pattern.", type_instance)
+            }
+            Error::TypeIsNotATuple(type_instance) => {
+                write!(f, "Type {} is not a tuple.", type_instance)
+            }
+            Error::SkolemMismatch(
+                skolem_index_a,
+                skolem_type_var_name_a,
+                skolem_index_b,
+                skolem_type_var_name_b,
+            ) => write!(
+                f,
+                "Could not unify the rigid types (skolems) with {}:{} and {}:{}.",
+                skolem_type_var_name_a, skolem_index_a, skolem_type_var_name_b, skolem_index_b
+            ),
+            Error::TypeMismatch(type_instance_a, type_instance_b) => {
+                write!(
+                    f,
+                    "Could not unify the types {:#?} and {:#?}.",
+                    type_instance_a, type_instance_b
+                )
+            }
+            Error::RepeatedVariableNameInPattern(var_name) => write!(
+                f,
+                "The variable {} appears multiple times within the pattern",
+                var_name
+            ),
+            Error::TypeExprDoesNotMatchUnitPattern(type_expr) => {
+                write!(
+                    f,
+                    "The type expression {} does not match the unit pattern",
+                    type_expr
+                )
+            }
+            Error::Ext(e) => write!(f, "{}", e),
+            Error::InternalErrorUnresolvedAlreadyResolved => write!(
+                f,
+                "Internal Error: We failed to prevent multiple resolutions of a type inference variable"
+            ),
+            Error::InternalErrorTypeVarsDisallowed => write!(
+                f,
+                "Internal Error: We should have eliminated type variables before attempting unification"
+            ),
+        }
+    }
+}
+
 // FIXME: Update and revise
 
 /* We track scope levels when reasoning. This is primarily used to detect skolem

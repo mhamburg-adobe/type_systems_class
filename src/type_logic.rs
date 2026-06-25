@@ -669,8 +669,9 @@ impl Context {
 
         // We should not have mutated the target inference entry, but the reduce
         // reachability call has changed other fields, so we check again.
-        // FIXME: Multiple vectors so that we can choose not to change the
-        // resolutions?
+        // We could address this with multiple vectors so that we can choose not to
+        // change the resolutions, but then we have a bigger handwave about keeping
+        // things in sync.
 
         match self.get_opt_resolution(target_inference_id) {
             Some(existing_resolution) => ResolutionResult::AlreadyResolved(existing_resolution),

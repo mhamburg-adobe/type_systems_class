@@ -728,8 +728,8 @@ impl Context {
     replacement is a type instance, so we end with a type instance. */
 
     fn prune_resolved_inferences(&mut self, type_instance: TypeInstance) -> TypeInstance {
-        TypeInstance {
-            t: type_instance.t.bind(&mut |mv| match mv {
+        TypeInstance::new_trust_me(
+            type_instance.t.bind(&mut |mv| match mv {
                 MetaVar::Inference(inference_id) => {
                     match self.inferences[inference_id.id].opt_resolution.clone() {
                         Some(resolution) => self.prune_resolved_inferences(resolution).t,
@@ -737,8 +737,7 @@ impl Context {
                     }
                 }
                 MetaVar::Skolem(_) => TypeExpr::ext(mv.clone()),
-            }),
-        }
+            }))
     }
 }
 
@@ -797,7 +796,12 @@ impl<'a> std::iter::Iterator for PrunedIter<'a> {
     }
 }
 
-/* Unification */
+/* Unification: When we want to force two types to be equal to each other. Use the check_want_have logic when we
+only care that one satisfies the other.
+
+Note that we work with type instances but we instantly unwrap them into type expressions. This makes type
+variables an error, but if we have handled the instance logic correctly, that should have been guaranteed above.
+We will rewrap as type instances if need be since we know the parts came from type instances. */
 
 impl Context {
     fn unify<E>(
@@ -819,11 +823,7 @@ impl Context {
             }
             (MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id_a)), _) => {
                 match self.try_resolve_inference(
-                    *inference_id_a,
-                    &TypeInstance {
-                        t: instance_expr_b.clone(),
-                    },
-                ) {
+                    *inference_id_a, &TypeInstance::new_trust_me(instance_expr_b.clone())) {
                     ResolutionResult::Success => Ok(()),
                     ResolutionResult::AlreadyResolved(existing_resolution) => {
                         self.unify_instance_expr(&existing_resolution.t, instance_expr_b)

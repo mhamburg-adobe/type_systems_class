@@ -379,6 +379,29 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         }
     }
 
+    /* Checking let expressions could be simple: infer or check the type of the definition and then
+    make it available in the body. Checking the body is actually consistent. We need to get the
+    right variable types to make available and then we check the expression against the supplied
+    CheckType. There are options where we could do this before checking the definition and that
+    might make more information available in the definition, but it also makes the progression
+    through the code less consistent. So, we keep that final check of the body in place above
+    and focus instead on the range of cases in checking the definition. For the case where
+    we are defining a single variable, the logic is almost identical to the top level
+    definition checks and it's just our result that differs. After that, we have
+    two cases where we won't be defining any variables: the blank case and the unit
+    case. The difference between these two is that the unit case needs to constrain
+    the declared type if any to be unit as well and it always checks the definition
+    against unit. The blank case, in contrast, can work with any type up to the limits
+    of the type declaration. Without a type declaration, we just want to know that the
+    definition compiles though in a pure language that wouldn't really matter since we
+    will not need the value. With a type declaration, we want to know that it compiles
+    to an expression producing a value that matches the type declaration but again
+    that's just a check on code correctness since we do not actually produce the value.
+    It's patterns where things get interesting since a pattern can either define
+    the type or constrain a declared type and it can define zero or more final
+    named values needing variable bindings in the definition for recursion and
+    in the body for usage. */
+
     fn check_let_pat_def(
         &mut self,
         pattern: &Pattern,
@@ -390,6 +413,20 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         });
 
         match (pattern, opt_lexical_type_decl) {
+            (Pattern::Var(var_name), None) => {
+                let inferred_have_type_instance =
+                    self.infer_possibly_recursive_var_definition(var_name.clone(), def_expr)?;
+                Ok(vec![(
+                    var_name.clone(),
+                    VariableType::Instance(inferred_have_type_instance.convert_to_type_instance()),
+                )])
+            }
+            (Pattern::Var(var_name), Some(type_decl)) => {
+                // NOTE: This is actually the same as the typed pattern case but it is optimized
+                // for clarity
+                self.check_possibly_recursive_var_definition(var_name.clone(), type_decl.clone(), def_expr)?;
+                Ok(vec![( var_name.clone(), VariableType::Declaration(type_decl))])
+            }
             (Pattern::Unit, None) => {
                 self.check_expr_want_type(WantTypeInstance::unit(), def_expr)?;
                 Ok(vec![])
@@ -407,14 +444,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             (Pattern::Blank(_), Some(type_decl)) => {
                 self.check_expr_type_decl(type_decl.clone(), def_expr)?;
                 Ok(vec![])
-            }
-            (Pattern::Var(var_name), None) => {
-                let inferred_have_type_instance =
-                    self.infer_possibly_recursive_var_definition(var_name.clone(), def_expr)?;
-                Ok(vec![(
-                    var_name.clone(),
-                    VariableType::Instance(inferred_have_type_instance.convert_to_type_instance()),
-                )])
             }
             (pattern, None) => {
                 let (def_type, body_var_types) =

@@ -96,25 +96,31 @@ impl CheckType {
     }
 }
 
-/* Convert a check type into a type instance for use elsewhere — e.g.,
-combining with a type inference variable instance to create a function.
-This consumes the unresolved instance in the inference case, so it
-always consumes the CheckType value including in the checking case
-where we are working with a WantTypeInstance. */
+/* We could just provide a mechanism, here and in WantTypeInstance, to allow duplication of the
+type, but using this with a callback keeps the information flowing downward through the call
+tree rather than floating off into a less certain environment. */
 
 impl CheckType {
-    fn eval_with_type_instance<F>(self, inner: F) -> Result<(), Error>
-    where
-        F: FnOnce(TypeInstance) -> Result<(), Error>,
+    fn with_fork<F>(self, inner: F) -> Result<(),Error>
+    where F : FnOnce(Self, Self) -> Result<(),Error>
     {
-        match self {
-            CheckType::Infer(unresolved_inference) => {
-                inner(unresolved_inference.convert_to_inference_variable_type_instance())
-            }
-            CheckType::Check(want_type_instance) => {
-                inner(want_type_instance.convert_to_type_instance())
-            }
-        }
+        self.with_want_type_instance(|want_type_instance| want_type_instance.with_fork(|want_1, want_2| inner(CheckType::Check(want_1), CheckType::Check(want_2)))
+)    }
+}
+
+/* We can also convert to a want type instance.  */
+
+impl CheckType {
+    fn with_want_type_instance<F>(self, inner: F) -> Result<(), Error>
+    where
+        F: FnOnce(WantTypeInstance) -> Result<(), Error>,
+    {
+        let want_type = 
+            match self {
+                CheckType::Infer(unresolved_inference) => WantTypeInstance::new_from_unresolved_inference(unresolved_inference),
+                CheckType::Check(want_type_instance) => want_type_instance
+            };
+        inner(want_type)
     }
 }
 
@@ -328,16 +334,15 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             },
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
-                check_type.eval_with_type_instance(|check_type_instance| {
-                    self.check_expr_type(check_type_instance.clone(), &if_expr.consequent_expr)?;
-                    self.check_expr_type(check_type_instance, &if_expr.alternative_expr)
+                check_type.with_fork(|check_type_1, check_type_2| {
+                    self.check_expr(check_type_1, &if_expr.consequent_expr)?;
+                    self.check_expr(check_type_2, &if_expr.alternative_expr)
                 })
             }
-            E::Apply(apply_expr) => check_type.eval_with_type_instance(|result_type_instance| {
+            E::Apply(apply_expr) => check_type.with_want_type_instance(|result_want_type_instance| {
                 let param_type_instance = self.create_inference_variable_type_instance();
-                let fn_type_instance =
-                    TypeInstance::func(param_type_instance.clone(), result_type_instance);
-                self.check_expr_type(fn_type_instance, &apply_expr.fn_expr)?;
+                let fn_want_type_instance = WantTypeInstance::func(param_type_instance.clone(), result_want_type_instance);
+                self.check_expr_want_type(fn_want_type_instance, &apply_expr.fn_expr)?;
                 self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
             }),
             E::Lambda(lambda_expr) => match check_type {

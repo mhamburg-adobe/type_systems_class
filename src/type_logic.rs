@@ -354,7 +354,7 @@ pub struct UnresolvedInference {
 }
 
 impl UnresolvedInference {
-    pub fn convert_to_inference_variable_type_instance(self) -> TypeInstance {
+    fn convert_to_inference_variable_type_instance(self) -> TypeInstance {
         TypeInstance::meta_var(MetaVar::Inference(self.inference_id))
     }
 }
@@ -413,16 +413,13 @@ pub struct WantTypeInstance {
     t: TypeInstance,
 }
 
-/* We can extract the underlying TypeInstance back out of a WantTypeInstance.
-Doing so consumes the WantTypeInstance. */
-
-// FIXME: Maybe we should make this go away?
-
 impl WantTypeInstance {
-    pub fn convert_to_type_instance(self) -> TypeInstance {
-        self.t
+    pub fn new_from_unresolved_inference(unresolved_inference: UnresolvedInference) -> Self {
+        Self {
+            t: unresolved_inference.convert_to_inference_variable_type_instance()
+        }
     }
-
+    
     pub fn unit() -> Self {
         Self {
             t: TypeInstance::unit(),
@@ -434,6 +431,23 @@ impl WantTypeInstance {
             t: TypeInstance::meta_var(mv),
         }
     }
+    /* We can construct a want type instance by placing a normal type
+    instance ahead of it. */
+
+    pub fn func(param_type_instance: TypeInstance, result_want_type_instance: Self) -> Self {
+        Self{ t: TypeInstance::func( param_type_instance, result_want_type_instance.t)}
+    }
+
+    /* We can clone a want type instance and flow it down two branches
+    for type checking. */
+
+    pub fn with_fork<E,F>(self, inner: F) -> Result<(),Error<E>>
+    where F: FnOnce(Self, Self) -> Result<(),Error<E>>
+    {
+        let other = Self{ t: self.t.clone() };
+        inner(self, other)
+    }
+
 }
 
 /* We similarly wrap have type instances so that we can force further

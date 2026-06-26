@@ -89,7 +89,7 @@ impl<X: Clone> TypeExpr<X> {
         match self {
             Self::Ext(x) => f(x),
             Self::Unit => TypeExpr::Unit,
-            Self::Named(type_name) => TypeExpr::named(type_name),
+            Self::Named(type_name) => TypeExpr::named(type_name.clone()),
             Self::TypeVar(type_name) => TypeExpr::type_var(type_name.clone()),
             Self::Tuple(elements) => {
                 let mapped_elements = elements
@@ -133,7 +133,7 @@ impl<X: Clone> TypeExpr<X> {
         match self {
             Self::Ext(x) => f(x),
             Self::Unit => Ok(TypeExpr::Unit),
-            Self::Named(type_name) => Ok(TypeExpr::named(type_name)),
+            Self::Named(type_name) => Ok(TypeExpr::named(type_name.clone())),
             Self::TypeVar(type_var_name) => Ok(TypeExpr::type_var(type_var_name.clone())),
             Self::Tuple(elements) => elements
                 .iter()
@@ -174,7 +174,7 @@ impl<X: Clone> TypeExpr<X> {
         match self {
             Self::Ext(x) => f(x),
             Self::Unit => Some(TypeExpr::Unit),
-            Self::Named(type_name) => Some(TypeExpr::named(type_name)),
+            Self::Named(type_name) => Some(TypeExpr::named(type_name.clone())),
             Self::TypeVar(type_var_name) => Some(TypeExpr::type_var(type_var_name.clone())),
             Self::Tuple(elements) => elements
                 .iter()

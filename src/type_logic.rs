@@ -1067,6 +1067,15 @@ impl Context {
     where
         F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>>,
     {
+        // FIXME: This needs to make sure that the top level type
+        // is not a forall. There is an argument to do this deeply and
+        // chain through function results. Since we will also restrict
+        // unification from resolving inference variables as quantified,
+        // we know that this state will be permament. That could help
+        // with splitting want functions. This is essentially a form of
+        // deep skolemization. We could also dive into tuples. This would
+        // then leave the quantized status only active for function
+        // parameters (or constructor arguments).
         inner(self, WantTypeInstance { t: type_instance })
     }
 }
@@ -1248,12 +1257,8 @@ impl Context {
         &self,
         global_type_decl: &GlobalTypeDecl,
     ) -> TypeDecl {
-        let (lexical_type_decl_expr, _) =
-            global_type_decl
-                .to_type_expr()
-                .replace_free_type_vars(&mut |type_var_name| {
-                    self.find_active_type_var_replacement(type_var_name)
-                });
+        let lexical_type_decl_expr =
+            global_type_decl.to_type_expr().replace_free_type_vars(&self.active_type_vars);
         TypeDecl::new(lexical_type_decl_expr)
     }
 }

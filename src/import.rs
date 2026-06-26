@@ -153,7 +153,7 @@ impl Context {
         match type_expr {
             STE::Unit => GlobalTypeDeclExpr::unit(),
             STE::Parens(sub_type_expr) => self.import_global_type_decl_expr(sub_type_expr),
-            STE::Named(type_name) => GlobalTypeDeclExpr::named(type_name),
+            STE::Named(type_name) => GlobalTypeDeclExpr::named(type_name.clone()),
             STE::Var(type_var_name) => GlobalTypeDeclExpr::type_var(type_var_name.clone()),
             STE::Func(type_expr_func) => {
                 let param_type_decl_expr =

@@ -131,13 +131,13 @@ impl MetaVarTypeExpr {
     /* We can transform a meta type expression replacing free type variables
     with meta variables. Such replacement is optional. */
 
-    fn replace_free_type_vars<F>(&self, gen_replacement: &mut F) -> (Self, Vec<ActiveTypeVarEntry>)
+    fn logic_replace_free_type_vars<F>(&self, gen_replacement: &mut F) -> (Self, Vec<ActiveTypeVarEntry>)
     where
         F: FnMut(&TypeVarName) -> Option<MetaVar>,
     {
         let mut type_var_replacements: Vec<(TypeVarName, Option<MetaVar>)> = Vec::new();
         let mut bound_type_vars: Vec<TypeVarName> = Vec::new();
-        let new_meta_type_expr = self.do_replace_free_type_vars(
+        let new_meta_type_expr = self.do_logic_replace_free_type_vars(
             &mut type_var_replacements,
             &mut bound_type_vars,
             gen_replacement,
@@ -152,7 +152,7 @@ impl MetaVarTypeExpr {
         (new_meta_type_expr, final_type_var_replacements)
     }
 
-    fn do_replace_free_type_vars<F>(
+    fn do_logic_replace_free_type_vars<F>(
         &self,
         type_var_replacements: &mut Vec<(TypeVarName, Option<MetaVar>)>,
         bound_type_vars: &mut Vec<TypeVarName>,
@@ -205,12 +205,12 @@ impl MetaVarTypeExpr {
                 TypeExpr::func(param_type_expr, result_type_expr)
             }
             TypeExpr::Apply(apply_type_expr) => {
-                let constructor_type_expr = apply_type_expr.constructor.do_replace_free_type_vars(
+                let constructor_type_expr = apply_type_expr.constructor.do_logic_replace_free_type_vars(
                     type_var_replacements,
                     bound_type_vars,
                     gen_replacement,
                 );
-                let arg_type_expr = apply_type_expr.arg.do_replace_free_type_vars(
+                let arg_type_expr = apply_type_expr.arg.do_logic_replace_free_type_vars(
                     type_var_replacements,
                     bound_type_vars,
                     gen_replacement,
@@ -221,7 +221,7 @@ impl MetaVarTypeExpr {
                 let dst_elements = src_elements
                     .iter()
                     .map(|element| {
-                        element.do_replace_free_type_vars(
+                        element.do_logic_replace_free_type_vars(
                             type_var_replacements,
                             bound_type_vars,
                             gen_replacement,
@@ -235,7 +235,7 @@ impl MetaVarTypeExpr {
                 for tv in for_all.type_vars.iter() {
                     bound_type_vars.push(tv.clone());
                 }
-                let sub_expr = for_all.sub_expr.do_replace_free_type_vars(
+                let sub_expr = for_all.sub_expr.do_logic_replace_free_type_vars(
                     type_var_replacements,
                     bound_type_vars,
                     gen_replacement,
@@ -265,7 +265,7 @@ impl TypeInstance {
         F: FnMut(&TypeVarName) -> MetaVar,
     {
         let (final_type_expr, var_replacements) =
-            type_expr.replace_free_type_vars(&mut |tv_name| Some(gen_replacement(tv_name)));
+            type_expr.logic_replace_free_type_vars(&mut |tv_name| Some(gen_replacement(tv_name)));
         (Self { t: final_type_expr }, var_replacements)
     }
     fn new_trust_me(t: MetaVarTypeExpr) -> Self {

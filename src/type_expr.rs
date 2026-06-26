@@ -45,8 +45,8 @@ impl<X: Clone> TypeExpr<X> {
         Self::Unit
     }
 
-    pub fn named(type_name: &TypeName) -> Self {
-        Self::Named(type_name.clone())
+    pub fn named(type_name: TypeName) -> Self {
+        Self::Named(type_name)
     }
 
     pub fn type_var(type_var_name: TypeVarName) -> Self {

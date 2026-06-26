@@ -192,12 +192,12 @@ impl MetaVarTypeExpr {
                 }
             }
             TypeExpr::Func(func_type_expr) => {
-                let param_type_expr = func_type_expr.param.do_replace_free_type_vars(
+                let param_type_expr = func_type_expr.param.do_logic_replace_free_type_vars(
                     type_var_replacements,
                     bound_type_vars,
                     gen_replacement,
                 );
-                let result_type_expr = func_type_expr.result.do_replace_free_type_vars(
+                let result_type_expr = func_type_expr.result.do_logic_replace_free_type_vars(
                     type_var_replacements,
                     bound_type_vars,
                     gen_replacement,
@@ -1048,22 +1048,11 @@ impl Context {
     {
         let old_active_type_vars_height = self.active_type_vars.len();
         for entry in new_active_type_vars {
-            self.active_type_vars.push(entry.clone());
+            self.active_type_vars.push((entry.type_var_name, MetaVarTypeExpr::ext(entry.meta_var)));
         }
         let r = inner(self);
         self.active_type_vars.truncate(old_active_type_vars_height);
         r
-    }
-
-    /* We will search the stack using a linear search. This should not be expensive since there
-    are generally few type variables in play. */
-
-    fn find_active_type_var_replacement(&self, type_var_name: &TypeVarName) -> Option<MetaVar> {
-        self.active_type_vars
-            .iter()
-            .rev()
-            .find(|entry| entry.type_var_name == *type_var_name)
-            .map(|entry| entry.meta_var.clone())
     }
 }
 
@@ -1191,25 +1180,6 @@ impl Context {
                 .take(tuple_size)
                 .collect();
         (TypeInstance::tuple(&elements), elements)
-    }
-}
-
-/* Type instances for constants and primitives */
-
-impl Context {
-    /* Constants are simply defined by type names for now. */
-    pub fn instantiate_const(&mut self, type_name: &TypeName) -> TypeInstance {
-        TypeInstance::named(type_name)
-    }
-
-    /* We need booleans when checking if/then/else expressions. */
-    pub fn bool_type_instance(&mut self) -> TypeInstance {
-        self.instantiate_const(&TypeName::new("Bool"))
-    }
-
-    /* We need unit because we want it to be independent of the empty tuple. */
-    pub fn unit_type_instance(&mut self) -> TypeInstance {
-        TypeInstance::unit()
     }
 }
 

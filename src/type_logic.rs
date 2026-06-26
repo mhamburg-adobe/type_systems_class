@@ -278,7 +278,7 @@ impl TypeInstance {
         }
     }
 
-    pub fn named(type_name: &TypeName) -> Self {
+    pub fn named(type_name: TypeName) -> Self {
         Self {
             t: TypeExpr::named(type_name),
         }
@@ -463,6 +463,12 @@ impl WantTypeInstance {
         }
     }
 
+    pub fn named(type_name: TypeName) -> Self {
+        Self {
+            t: TypeInstance::named(type_name),
+        }
+    }
+
     fn meta_var(mv: MetaVar) -> Self {
         Self {
             t: TypeInstance::meta_var(mv),
@@ -523,13 +529,21 @@ impl HaveTypeInstance {
             t: TypeInstance::meta_var(mv),
         }
     }
+
+    pub fn unit() -> Self {
+        Self { t: TypeInstance::unit() }
+    }
+
+    pub fn named(type_name: TypeName) -> Self {
+        Self { t: TypeInstance::named(type_name) }
+    }
 }
 
 pub struct Context {
     current_scope_depth: ScopeDepth,
     inferences: Vec<InferenceEntry>,
     skolems: Vec<SkolemEntry>,
-    active_type_vars: Vec<ActiveTypeVarEntry>,
+    active_type_vars: Vec<(TypeVarName,MetaVarTypeExpr)>,
 }
 
 impl Context {

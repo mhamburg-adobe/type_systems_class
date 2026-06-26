@@ -287,8 +287,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     }
 
     fn check_bool(&mut self, expr: &Expr) -> Result<(), Error> {
-        let bool_type_instance = self.bool_type_instance();
-        self.check_expr_type(bool_type_instance, expr)
+        let bool_want_type_instance = self.bool_want_type_instance();
+        self.check_expr_want_type(bool_want_type_instance, expr)
     }
 
     fn check_have_type(
@@ -318,9 +318,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 self.check_have_type(check_type, instantiated)
             }
             E::Unit => {
-                let unit_type_instance = self.unit_type_instance();
-                let unit_have_type_instance =
-                    self.convert_to_have_type_instance(unit_type_instance);
+                let unit_have_type_instance = self.unit_have_type_instance();
                 self.check_have_type(check_type, unit_have_type_instance)
             }
             E::Tuple(element_exprs) => match check_type {
@@ -772,19 +770,15 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     }
 
     fn instantiate_const(&mut self, type_name: &TypeName) -> HaveTypeInstance {
-        let instantiated = self
-            .type_logic_context
-            .get_mut()
-            .instantiate_const(type_name);
-        self.convert_to_have_type_instance(instantiated)
+        HaveTypeInstance::named(type_name.clone())
     }
 
-    fn bool_type_instance(&mut self) -> TypeInstance {
-        self.type_logic_context.get_mut().bool_type_instance()
+    fn bool_want_type_instance(&mut self) -> WantTypeInstance {
+        WantTypeInstance::named(TypeName::new("Bool"))
     }
 
-    fn unit_type_instance(&mut self) -> TypeInstance {
-        self.type_logic_context.get_mut().unit_type_instance()
+    fn unit_have_type_instance(&mut self) -> HaveTypeInstance {
+        HaveTypeInstance::unit()
     }
 
     pub fn check_want_have(

@@ -131,119 +131,22 @@ impl MetaVarTypeExpr {
     /* We can transform a meta type expression replacing free type variables
     with meta variables. Such replacement is optional. */
 
-    fn logic_replace_free_type_vars<F>(&self, gen_replacement: &mut F) -> (Self, Vec<ActiveTypeVarEntry>)
+    fn gen_and_replace_free_type_vars<F>(&self, gen_replacement: &mut F) -> (Self, Vec<ActiveTypeVarEntry>)
     where
-        F: FnMut(&TypeVarName) -> Option<MetaVar>,
+        F: FnMut(&TypeVarName) -> Option<MetaVarTypeExpr>,
     {
-        let mut type_var_replacements: Vec<(TypeVarName, Option<MetaVar>)> = Vec::new();
-        let mut bound_type_vars: Vec<TypeVarName> = Vec::new();
-        let new_meta_type_expr = self.do_logic_replace_free_type_vars(
-            &mut type_var_replacements,
-            &mut bound_type_vars,
-            gen_replacement,
-        );
-        let final_type_var_replacements = type_var_replacements
-            .into_iter()
-            .filter_map(|(type_var_name, opt_replacement)| {
-                opt_replacement
-                    .map(|replacement| ActiveTypeVarEntry::new(type_var_name, replacement))
+        let free_type_vars = self.find_free_type_vars();
+        let replacements = free_type_vars.into_iter().filter_map(|free_type_var_name|
+            match gen_replacement(&free_type_var_name) {
+                Some(replacement) => Some((free_type_var_name, replacement)),
+                None => None
             })
             .collect::<Vec<_>>();
-        (new_meta_type_expr, final_type_var_replacements)
-    }
-
-    fn do_logic_replace_free_type_vars<F>(
-        &self,
-        type_var_replacements: &mut Vec<(TypeVarName, Option<MetaVar>)>,
-        bound_type_vars: &mut Vec<TypeVarName>,
-        gen_replacement: &mut F,
-    ) -> Self
-    where
-        F: FnMut(&TypeVarName) -> Option<MetaVar>,
-    {
-        match self {
-            TypeExpr::Unit | TypeExpr::Named(_) | TypeExpr::Ext(_) => self.clone(),
-            TypeExpr::TypeVar(type_var_name) => {
-                if bound_type_vars.contains(type_var_name) {
-                    self.clone()
-                } else {
-                    let opt_opt_replacement = type_var_replacements
-                        .iter()
-                        .find(|(tv_name, _)| tv_name == type_var_name)
-                        .map(|(_, replacement)| replacement);
-                    match opt_opt_replacement {
-                        // If we have a replacement metavar, use it.
-                        Some(Some(replacement_meta_var)) => {
-                            TypeExpr::ext(replacement_meta_var.clone())
-                        }
-                        // If we've preciously tried to replace it and did not get a replacement, stick with the type var.
-                        Some(None) => self.clone(),
-                        // If we haven't tried to replace it, try to generate a replacement and use it.
-                        None => {
-                            let opt_meta_var = gen_replacement(type_var_name);
-                            type_var_replacements
-                                .push((type_var_name.clone(), opt_meta_var.clone()));
-                            match opt_meta_var {
-                                Some(meta_var) => TypeExpr::ext(meta_var),
-                                None => self.clone(),
-                            }
-                        }
-                    }
-                }
-            }
-            TypeExpr::Func(func_type_expr) => {
-                let param_type_expr = func_type_expr.param.do_logic_replace_free_type_vars(
-                    type_var_replacements,
-                    bound_type_vars,
-                    gen_replacement,
-                );
-                let result_type_expr = func_type_expr.result.do_logic_replace_free_type_vars(
-                    type_var_replacements,
-                    bound_type_vars,
-                    gen_replacement,
-                );
-                TypeExpr::func(param_type_expr, result_type_expr)
-            }
-            TypeExpr::Apply(apply_type_expr) => {
-                let constructor_type_expr = apply_type_expr.constructor.do_logic_replace_free_type_vars(
-                    type_var_replacements,
-                    bound_type_vars,
-                    gen_replacement,
-                );
-                let arg_type_expr = apply_type_expr.arg.do_logic_replace_free_type_vars(
-                    type_var_replacements,
-                    bound_type_vars,
-                    gen_replacement,
-                );
-                TypeExpr::apply(constructor_type_expr, arg_type_expr)
-            }
-            TypeExpr::Tuple(src_elements) => {
-                let dst_elements = src_elements
-                    .iter()
-                    .map(|element| {
-                        element.do_logic_replace_free_type_vars(
-                            type_var_replacements,
-                            bound_type_vars,
-                            gen_replacement,
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                TypeExpr::tuple(dst_elements)
-            }
-            TypeExpr::ForAll(for_all) => {
-                let old_height = bound_type_vars.len();
-                for tv in for_all.type_vars.iter() {
-                    bound_type_vars.push(tv.clone());
-                }
-                let sub_expr = for_all.sub_expr.do_logic_replace_free_type_vars(
-                    type_var_replacements,
-                    bound_type_vars,
-                    gen_replacement,
-                );
-                bound_type_vars.truncate(old_height);
-                TypeExpr::for_all(&for_all.type_vars, sub_expr)
-            }
-        }
+        let new_type_expr = self.replace_free_type_vars(&replacements);
+        let new_active_type_vars =
+            replacements.into_iter().map(|(type_var_name,replacement)| ActiveTypeVarEntry::new(type_var_name,replacement))
+            .collect::<Vec<_>>();
+        (new_type_expr, new_active_type_vars)
     }
 }
 
@@ -265,7 +168,7 @@ impl TypeInstance {
         F: FnMut(&TypeVarName) -> MetaVar,
     {
         let (final_type_expr, var_replacements) =
-            type_expr.logic_replace_free_type_vars(&mut |tv_name| Some(gen_replacement(tv_name)));
+            type_expr.gen_and_replace_free_type_vars(&mut |tv_name| Some(MetaVarTypeExpr::ext(gen_replacement(tv_name))));
         (Self { t: final_type_expr }, var_replacements)
     }
     fn new_trust_me(t: MetaVarTypeExpr) -> Self {
@@ -431,14 +334,14 @@ This structure is opaque to the client. */
 #[derive(Clone)]
 pub struct ActiveTypeVarEntry {
     type_var_name: TypeVarName,
-    meta_var: MetaVar,
+    replacement_type_expr: MetaVarTypeExpr,
 }
 
 impl ActiveTypeVarEntry {
-    fn new(type_var_name: TypeVarName, meta_var: MetaVar) -> Self {
+    fn new(type_var_name: TypeVarName, replacement_type_expr: MetaVarTypeExpr) -> Self {
         ActiveTypeVarEntry {
             type_var_name,
-            meta_var,
+            replacement_type_expr,
         }
     }
 }
@@ -1062,7 +965,7 @@ impl Context {
     {
         let old_active_type_vars_height = self.active_type_vars.len();
         for entry in new_active_type_vars {
-            self.active_type_vars.push((entry.type_var_name, MetaVarTypeExpr::ext(entry.meta_var)));
+            self.active_type_vars.push((entry.type_var_name, entry.replacement_type_expr));
         }
         let r = inner(self);
         self.active_type_vars.truncate(old_active_type_vars_height);

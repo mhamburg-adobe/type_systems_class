@@ -702,10 +702,15 @@ fn match_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypeParam>, 
 
 fn require_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Error<'a>> {
     parse_guarded(outer_tokens, |tokens| {
-        let leading_type_expr = require_simple_type_expr(tokens, true)?;
-        /*  Recursive because the function arrow is right associative. */
+        require_function_type_expr(tokens)
+    })
+}
+
+fn require_function_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Error<'a>> {
+    parse_guarded(outer_tokens, |tokens| {
+        let leading_type_expr = require_term_type_expr(tokens)?;
         if match_token(tokens, TkLightArrow) {
-            let result_type_expr = require_type_expr(tokens)?;
+            let result_type_expr = require_function_type_expr(tokens)?;
             let func_type_expr = TypeExpr::func(leading_type_expr, result_type_expr);
             Ok(func_type_expr)
         } else {
@@ -714,70 +719,51 @@ fn require_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Er
     })
 }
 
-fn require_simple_type_expr<'a>(
-    outer_tokens: &mut TokenSeq<'a>,
-    allow_arguments: bool,
-) -> Result<TypeExpr, Error<'a>> {
+fn require_term_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Error<'a>> {
     parse_guarded(outer_tokens, |tokens| match peek_token(tokens) {
         TkLeftParen => expect_parenthesized_type_expr(tokens),
         TkUpperIdent => {
             let type_name = expect_type_name(tokens)?;
             let named_type_expr = TypeExpr::named(type_name);
-            apply_type_arguments(tokens, named_type_expr, allow_arguments)
+            apply_type_arguments(tokens, named_type_expr)
         }
         TkLowerIdent => {
             let type_var_name = expect_type_var_name(tokens)?;
             let type_var_expr = TypeExpr::var(type_var_name);
-            apply_type_arguments(tokens, type_var_expr, allow_arguments)
+            apply_type_arguments(tokens, type_var_expr)
         }
         _ => Err(Error::FailureParsingTypeExpr(tokens)),
     })
 }
 
-fn peek_simple_type_expr(tokens: TokenSeq<'_>) -> bool {
-    matches!(
-        peek_token(tokens),
-        TkLeftParen | TkUpperIdent | TkLowerIdent
-    )
-}
-
-fn match_simple_type_expr<'a>(
-    tokens: &mut TokenSeq<'a>,
-    allow_arguments: bool,
-) -> Result<Option<TypeExpr>, Error<'a>> {
-    if peek_simple_type_expr(tokens) {
-        require_simple_type_expr(tokens, allow_arguments).map(Some)
-    } else {
-        Ok(None)
-    }
-}
-
-/* Apply type arguments if any and allowed to a head type constructor. */
-
-fn apply_type_arguments<'a>(
-    tokens: &mut TokenSeq<'a>,
-    head_type_expr: TypeExpr,
-    allow_arguments: bool,
-) -> Result<TypeExpr, Error<'a>> {
-    if allow_arguments {
+fn apply_type_arguments<'a>(outer_tokens: &mut TokenSeq<'a>, head_type_expr: TypeExpr) -> Result<TypeExpr, Error<'a>> {
+    parse_guarded(outer_tokens, |tokens| {
         let mut arg_type_exprs = Vec::new();
-        // Accumulate the arguments if any
-        while let Some(arg_type_expr) = match_simple_type_expr(tokens, false)? {
-            arg_type_exprs.push(arg_type_expr)
-        }
+        loop {
+            match peek_token(tokens) {
+                TkLeftParen => {
+                    let arg_type_expr = expect_parenthesized_type_expr(tokens)?;
+                    arg_type_exprs.push(arg_type_expr)
+                }
+                TkUpperIdent => {
+                    let type_name = expect_type_name(tokens)?;
+                    let named_type_expr = TypeExpr::named(type_name);
+                    arg_type_exprs.push(named_type_expr)
+                }
+                TkLowerIdent => {
+                    let type_var_name = expect_type_var_name(tokens)?;
+                    let type_var_expr = TypeExpr::var(type_var_name);
+                    arg_type_exprs.push(type_var_expr)
+                }
+                _ => break
+            }
+        };
         if arg_type_exprs.is_empty() {
             Ok(head_type_expr)
         } else {
             Ok(TypeExpr::apply(head_type_expr, &arg_type_exprs))
         }
-    // FIXME: This is balking at multi argument sequences, so it is clearly wrong
-    // Presumably what is happening is that it parses an argument without its own
-    // arguments and then becomes unhappy at the second argument
-    //} else if peek_simple_type_expr(tokens) {
-    //    Err(Error::TypeArgumentsDisallowed(tokens))
-    } else {
-        Ok(head_type_expr)
-    }
+    })
 }
 
 /* Unit, Parens, or Tuple */

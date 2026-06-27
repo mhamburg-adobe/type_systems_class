@@ -147,7 +147,7 @@ def test_rep_tuple_var_failure =
     let ( f, g, f ) = ( #Int, #Int, #Int );
     g
 
-def duple : a -> Pair a b c d ( List a )
+def long_type_args_list : a -> LotsOfParams a b c d ( List a )
 
 type ST t a
 

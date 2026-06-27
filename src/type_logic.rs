@@ -137,10 +137,7 @@ impl MetaVarTypeExpr {
     {
         let free_type_vars = self.find_free_type_vars();
         let replacements = free_type_vars.into_iter().filter_map(|free_type_var_name|
-            match gen_replacement(&free_type_var_name) {
-                Some(replacement) => Some((free_type_var_name, replacement)),
-                None => None
-            })
+            gen_replacement(&free_type_var_name).map(|replacement| (free_type_var_name, replacement)))
             .collect::<Vec<_>>();
         let new_type_expr = self.replace_free_type_vars(&replacements);
         let new_active_type_vars =

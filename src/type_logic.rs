@@ -872,16 +872,50 @@ impl Context {
 
     fn check_want_have_expr<E>(
         &mut self,
-        want_expr: &MetaVarTypeExpr,
-        have_expr: &MetaVarTypeExpr,
+        entry_want_expr: &MetaVarTypeExpr,
+        entry_have_expr: &MetaVarTypeExpr,
     ) -> Result<(), Error<E>> {
-        match (want_expr, have_expr) {
+        let pruned_want_expr = self.prune_expr(entry_want_expr);
+        let pruned_have_expr = self.prune_expr(entry_have_expr);
+
+        match (&pruned_want_expr, &pruned_have_expr) {
+            // Handle inference variables
+            (TypeExpr::Ext(MetaVar::Inference(want_inference_id)), _) => {
+                match self.try_resolve_inference(*want_inference_id, &TypeInstance::new_trust_me(pruned_have_expr.clone())) {
+                    ResolutionResult::Success => Ok(()),
+                    ResolutionResult::AlreadyResolved(resolution) =>
+                        self.check_want_have_expr(&resolution.t, &pruned_have_expr),
+                    ResolutionResult::BadResolution(error) => Err(error)
+                }
+            }
+            (_, TypeExpr::Ext(MetaVar::Inference(have_inference_id))) => {
+                match self.try_resolve_inference(*have_inference_id, &TypeInstance::new_trust_me(pruned_want_expr.clone())) {
+                    ResolutionResult::Success => Ok(()),
+                    ResolutionResult::AlreadyResolved(resolution) =>
+                        self.check_want_have_expr(&pruned_want_expr, &resolution.t),
+                    ResolutionResult::BadResolution(error) => Err(error)
+                }
+            }
+            // Handle function to function
+            (TypeExpr::Func(want_func_expr), TypeExpr::Func(have_func_expr)) => {
+                self.check_want_have_expr(&have_func_expr.param, &want_func_expr.param)?;
+                self.check_want_have_expr(&want_func_expr.result, &have_func_expr.result)
+            }
+            // Handle tuple-to-tuple
+            (TypeExpr::Tuple(want_elements), TypeExpr::Tuple(have_elements)) => {
+                if want_elements.len() == have_elements.len() {
+                    want_elements.iter().zip(have_elements.iter()).try_for_each( |(want_element, have_element)|
+                        self.check_want_have_expr(want_element, have_element ))
+                } else {
+                    Err(Error::TupleSizeMismatch( want_elements.len(),have_elements.len() ))
+                }
+            }
             // Deskolemize want
             (TypeExpr::ForAll(want_for_all_expr), _) => self.with_skolemized_type_vars(
                 &want_for_all_expr.type_vars,
                 &want_for_all_expr.sub_expr,
-                |inner_self, skolemized_sub_expr| {
-                    inner_self.check_want_have_expr(&skolemized_sub_expr, have_expr)
+                |inner_self, skolemized_want_sub_expr| {
+                    inner_self.check_want_have_expr(&skolemized_want_sub_expr, &pruned_have_expr)
                 },
             ),
             // Instantiate have
@@ -890,34 +924,27 @@ impl Context {
                     &have_for_all_expr.type_vars,
                     &have_for_all_expr.sub_expr,
                 );
-                self.check_want_have_expr(want_expr, &instantiated_have_sub_expr)
-            }
-            // Special processing for function types
-            (TypeExpr::Func(want_func_expr), TypeExpr::Func(have_func_expr)) => {
-                // Covariance means that parameters check in reverse order
-                self.check_want_have_expr(&have_func_expr.param, &want_func_expr.param)?;
-                self.check_want_have_expr(&want_func_expr.result, &have_func_expr.result)
-            }
-            // Special processing for tuple types
-            (TypeExpr::Tuple(want_elements), TypeExpr::Tuple(have_elements)) => {
-                if want_elements.len() == have_elements.len() {
-                    want_elements.iter().zip(have_elements.iter()).try_for_each(
-                        |(want_element, have_element)| {
-                            self.check_want_have_expr(want_element, have_element)
-                        },
-                    )
-                } else {
-                    Err(Error::TupleSizeMismatch(
-                        want_elements.len(),
-                        have_elements.len(),
-                    ))
-                }
+                self.check_want_have_expr(&pruned_want_expr, &instantiated_have_sub_expr)
             }
             // Otherwise, unify
-            _ => self.unify_expr(want_expr, have_expr),
+            _ => self.unify_expr(&pruned_want_expr, &pruned_have_expr),
         }
     }
-    
+
+    /* Pruning follows inference variable resolutions until we get to something that is either
+    not an inference variable or is not resolved.  */
+
+    fn prune_expr(&self, type_expr: &MetaVarTypeExpr) -> MetaVarTypeExpr {
+        if let MetaVarTypeExpr::Ext(MetaVar::Inference(inferenced_id)) = type_expr {
+            match &self.inferences[inferenced_id.id].opt_resolution {
+                Some(resolution) => self.prune_expr(&resolution.t),
+                None => type_expr.clone()
+            }
+        } else {
+            type_expr.clone()
+        }
+    }
+
     /* Unification: When we want to force two types to be equal to each other. Use the check_want_have logic when we
     only care that one satisfies the other.
 

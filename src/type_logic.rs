@@ -488,6 +488,10 @@ impl Context {
 
         MetaVar::Skolem(skolem_id)
     }
+
+    fn create_skolem_type_expr(&mut self, type_var_name: TypeVarName) -> MetaVarTypeExpr {
+        TypeExpr::ext(self.create_skolem_meta_var(type_var_name))
+    }
 }
 
 /* When we resolve an inference, we can succeed, we can fail because the resolution fails,

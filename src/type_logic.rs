@@ -529,6 +529,12 @@ impl Context {
         TypeInstance::meta_var(self.create_inference_variable_meta_var())
     }
 
+    pub fn create_inference_variable_type_expr(&mut self) -> MetaVarTypeExpr {
+        /* We create the type instance and de-reference because it's logic is
+        more restrictive about what it can create. */
+        self.create_inference_variable_type_instance().t
+    }
+
     fn get_opt_resolution(&self, inference_id: InferenceId) -> Option<TypeInstance> {
         self.inferences[inference_id.id].opt_resolution.clone()
     }
@@ -754,168 +760,6 @@ impl<'a> std::iter::Iterator for PrunedIterMetaVars<'a> {
     }
 }
 
-/* Unification: When we want to force two types to be equal to each other. Use the check_want_have logic when we
-only care that one satisfies the other.
-
-Note that we work with type instances but we instantly unwrap them into type expressions. This makes type
-variables an error, but if we have handled the instance logic correctly, that should have been guaranteed above.
-We will rewrap as type instances if need be since we know the parts came from type instances. */
-
-impl Context {
-    fn unify<E>(
-        &mut self,
-        type_instance_a: &TypeInstance,
-        type_instance_b: &TypeInstance,
-    ) -> Result<(), Error<E>> {
-        self.unify_instance_expr(&type_instance_a.t, &type_instance_b.t)
-    }
-
-    fn unify_instance_expr<E>(
-        &mut self,
-        instance_expr_a: &MetaVarTypeExpr,
-        instance_expr_b: &MetaVarTypeExpr,
-    ) -> Result<(), Error<E>> {
-        match (instance_expr_a, instance_expr_b) {
-            (MetaVarTypeExpr::TypeVar(_), _) | (_, MetaVarTypeExpr::TypeVar(_)) => {
-                Err(Error::InternalErrorTypeVarsDisallowed)
-            }
-            (MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id_a)), _) => {
-                match self.try_resolve_inference(
-                    *inference_id_a,
-                    &TypeInstance::new_trust_me(instance_expr_b.clone()),
-                ) {
-                    ResolutionResult::Success => Ok(()),
-                    ResolutionResult::AlreadyResolved(existing_resolution) => {
-                        self.unify_instance_expr(&existing_resolution.t, instance_expr_b)
-                    }
-                    ResolutionResult::BadResolution(error) => Err(error),
-                }
-            }
-            (_, MetaVarTypeExpr::Ext(MetaVar::Inference(_))) => {
-                /* Unify is symmetric, so we just swap the roles of a and b and recurse to hit the
-                first branch case.  */
-                self.unify_instance_expr(instance_expr_b, instance_expr_a)
-            }
-            (MetaVarTypeExpr::Unit, MetaVarTypeExpr::Unit) => Ok(()),
-            (MetaVarTypeExpr::Func(fn_type_expr_a), MetaVarTypeExpr::Func(fn_type_expr_b)) => {
-                self.unify_instance_expr(&fn_type_expr_a.param, &fn_type_expr_b.param)?;
-                self.unify_instance_expr(&fn_type_expr_a.result, &fn_type_expr_b.result)
-            }
-            (
-                MetaVarTypeExpr::Apply(apply_type_expr_a),
-                MetaVarTypeExpr::Apply(apply_type_expr_b),
-            ) => {
-                self.unify_instance_expr(
-                    &apply_type_expr_a.constructor,
-                    &apply_type_expr_b.constructor,
-                )?;
-                self.unify_instance_expr(&apply_type_expr_a.arg, &apply_type_expr_b.arg)
-            }
-            (MetaVarTypeExpr::Tuple(elements_a), MetaVarTypeExpr::Tuple(elements_b)) => {
-                let len_a = elements_a.len();
-                let len_b = elements_b.len();
-                if len_a == len_b {
-                    for idx in 0..len_a {
-                        self.unify_instance_expr(&elements_a[idx], &elements_b[idx])?
-                    }
-                    Ok(())
-                } else {
-                    Err(Error::TupleSizeMismatch(len_a, len_b))
-                }
-            }
-            (MetaVarTypeExpr::Named(type_name_a), MetaVarTypeExpr::Named(type_name_b)) => {
-                if type_name_a == type_name_b {
-                    Ok(())
-                } else {
-                    Err(Error::TypeNameMismatch(
-                        type_name_a.clone(),
-                        type_name_b.clone(),
-                    ))
-                }
-            }
-            (
-                MetaVarTypeExpr::Ext(MetaVar::Skolem(skolem_id_a)),
-                MetaVarTypeExpr::Ext(MetaVar::Skolem(skolem_id_b)),
-            ) => {
-                if skolem_id_a == skolem_id_b {
-                    Ok(())
-                } else {
-                    Err(Error::SkolemMismatch(
-                        skolem_id_a.id,
-                        self.skolems[skolem_id_a.id].type_var_name.clone(),
-                        skolem_id_b.id,
-                        self.skolems[skolem_id_b.id].type_var_name.clone(),
-                    ))
-                }
-            }
-            (MetaVarTypeExpr::ForAll(for_all_a), MetaVarTypeExpr::ForAll(for_all_b)) => {
-                /* Check both ways */
-                self.unify_want_have_for_all(
-                    &for_all_a.type_vars,
-                    &for_all_a.sub_expr,
-                    &for_all_b.type_vars,
-                    &for_all_b.sub_expr,
-                )?;
-                self.unify_want_have_for_all(
-                    &for_all_b.type_vars,
-                    &for_all_b.sub_expr,
-                    &for_all_a.type_vars,
-                    &for_all_a.sub_expr,
-                )
-            }
-            (MetaVarTypeExpr::Ext(MetaVar::Skolem(_)), _)
-            | (MetaVarTypeExpr::Named(_), _)
-            | (MetaVarTypeExpr::Func(_), _)
-            | (MetaVarTypeExpr::Apply(_), _)
-            | (MetaVarTypeExpr::Tuple(_), _)
-            | (MetaVarTypeExpr::ForAll(_), _)
-            | (MetaVarTypeExpr::Unit, _) => Err(Error::TypeMismatch(
-                TypeInstance::new_trust_me(instance_expr_a.clone()),
-                TypeInstance::new_trust_me(instance_expr_b.clone()),
-            )),
-        }
-    }
-
-    fn unify_want_have_for_all<E>(
-        &mut self,
-        want_type_vars: &[TypeVarName],
-        want_sub_expr: &MetaVarTypeExpr,
-        have_type_vars: &[TypeVarName],
-        have_sub_expr: &MetaVarTypeExpr,
-    ) -> Result<(), Error<E>> {
-        self.with_skolemized_type_vars(
-            want_type_vars,
-            want_sub_expr,
-            |inner_self, skolemized_want_sub_expr| {
-                let instantiated_have_sub_expr =
-                    inner_self.instantiate_type_vars(have_type_vars, have_sub_expr);
-                inner_self
-                    .unify_instance_expr(&skolemized_want_sub_expr, &instantiated_have_sub_expr)
-            },
-        )
-    }
-
-    fn with_skolemized_type_vars<E, F>(
-        &mut self,
-        type_vars: &[TypeVarName],
-        sub_expr: &MetaVarTypeExpr,
-        inner: F,
-    ) -> Result<(), Error<E>>
-    where
-        F: FnOnce(&mut Self, MetaVarTypeExpr) -> Result<(), Error<E>>,
-    {
-        todo!()
-    }
-
-    fn instantiate_type_vars(
-        &mut self,
-        type_vars: &[TypeVarName],
-        sub_expr: &MetaVarTypeExpr,
-    ) -> MetaVarTypeExpr {
-        todo!()
-    }
-}
-
 /* Generalization */
 
 impl Context {
@@ -974,7 +818,7 @@ impl Context {
     }
 }
 
-/* WantTypeInstance construction */
+/* WantTypeInstance construction. */
 
 impl Context {
     pub fn with_want_type_instance<E, F>(
@@ -985,16 +829,22 @@ impl Context {
     where
         F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>>,
     {
-        // FIXME: This needs to make sure that the top level type
-        // is not a forall. There is an argument to do this deeply and
-        // chain through function results. Since we will also restrict
-        // unification from resolving inference variables as quantified,
-        // we know that this state will be permament. That could help
-        // with splitting want functions. This is essentially a form of
-        // deep skolemization. We could also dive into tuples. This would
-        // then leave the quantized status only active for function
-        // parameters (or constructor arguments).
+        /* If we want a forall construct, then we can just as easily obtain
+        one by working with the skolemized type and doing this here pushes
+        the skolemization to an outer scope indicating that leakage is less
+        of a concern. This routine is written recursively so we could pick
+        other transforms to perform if we wanted to. For example, deep skolemization
+        would make sure that function results are also want type. */
+
+        if let TypeExpr::ForAll(for_all_expr) = &type_instance.t {
+            /* The trust me applies here because the type came from a type instance and hence
+            we cannot pickup new free type variables. */
+            self.with_skolemized_type_vars(&for_all_expr.type_vars, &for_all_expr.sub_expr,
+                |inner_self,skolemized_sub_expr| inner_self.with_want_type_instance(TypeInstance::new_trust_me(skolemized_sub_expr), inner))
+        } else {
         inner(self, WantTypeInstance { t: type_instance })
+        }
+
     }
 }
 
@@ -1017,8 +867,41 @@ impl Context {
         want_type_instance: WantTypeInstance,
         have_type_instance: HaveTypeInstance,
     ) -> Result<(), Error<E>> {
-        // Without higher-rank types, this just becomes unify
-        self.unify(&want_type_instance.t, &have_type_instance.t)
+        self.check_want_have_expr(&want_type_instance.t.t, &have_type_instance.t.t)
+    }
+
+
+    fn check_want_have_expr<E>(&mut self, want_expr: &MetaVarTypeExpr, have_expr: &MetaVarTypeExpr) -> Result<(), Error<E>>
+    {
+        match (want_expr, have_expr) {
+            // Deskolemize want
+            (TypeExpr::ForAll(want_for_all_expr), _) =>
+                self.with_skolemized_type_vars(&want_for_all_expr.type_vars, &want_for_all_expr.sub_expr,
+                    |inner_self, skolemized_sub_expr| inner_self.check_want_have_expr(&skolemized_sub_expr,have_expr)),
+            // Instantiate have
+            (_, TypeExpr::ForAll(have_for_all_expr)) => {
+                let instantiated_have_sub_expr = self.instantiate_type_vars(&have_for_all_expr.type_vars, &have_for_all_expr.sub_expr);
+                self.check_want_have_expr(want_expr,&instantiated_have_sub_expr)
+            }
+            // Special processing for function types
+            (TypeExpr::Func(want_func_expr), TypeExpr::Func(have_func_expr)) => {
+                // Covariance means that parameters check in reverse order
+                self.check_want_have_expr(&have_func_expr.param, &want_func_expr.param)?;
+                self.check_want_have_expr(&want_func_expr.result, &have_func_expr.result)
+            }
+            // Special processing for tuple types
+            (TypeExpr::Tuple(want_elements), TypeExpr::Tuple(have_elements)) => {
+                if want_elements.len() == have_elements.len() {
+                    want_elements.iter().zip(have_elements.iter()).try_for_each(
+                        |(want_element, have_element)| self.check_want_have_expr(want_element, have_element)
+                    )
+                } else {
+                    Err(Error::TupleSizeMismatch(want_elements.len(),have_elements.len() ))
+                }
+            }
+            // Otherwise, unify
+            _ => self.unify_expr(want_expr, have_expr)
+        }
     }
 }
 
@@ -1107,6 +990,163 @@ impl Context {
                 .take(tuple_size)
                 .collect();
         (TypeInstance::tuple(&elements), elements)
+    }
+
+    /* Unification: When we want to force two types to be equal to each other. Use the check_want_have logic when we
+    only care that one satisfies the other.
+
+    Note that we work with type instances but we instantly unwrap them into type expressions. This makes type
+    variables an error, but if we have handled the instance logic correctly, that should have been guaranteed above.
+    We will rewrap as type instances if need be since we know the parts came from type instances. */
+
+    /* Unification works on type expressions that are expected to derive from type instances — i.e., and
+    hence have no free type variables. */
+
+    fn unify_expr<E>(
+        &mut self,
+        expr_a: &MetaVarTypeExpr,
+        expr_b: &MetaVarTypeExpr,
+    ) -> Result<(), Error<E>> {
+        match (expr_a, expr_b) {
+            /* We should not have free type variables at this point */
+            (MetaVarTypeExpr::TypeVar(_), _) | (_, MetaVarTypeExpr::TypeVar(_)) => {
+                Err(Error::InternalErrorTypeVarsDisallowed)
+            }
+            (MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id_a)), _) => {
+                match self.try_resolve_inference(
+                    *inference_id_a,
+                    &TypeInstance::new_trust_me(expr_b.clone()),
+                ) {
+                    ResolutionResult::Success => Ok(()),
+                    ResolutionResult::AlreadyResolved(existing_resolution) => {
+                        self.unify_expr(&existing_resolution.t, expr_b)
+                    }
+                    ResolutionResult::BadResolution(error) => Err(error),
+                }
+            }
+            (_, MetaVarTypeExpr::Ext(MetaVar::Inference(_))) => {
+                /* Unify is symmetric, so we just swap the roles of a and b and recurse to hit the
+                first branch case.  */
+                self.unify_expr(expr_b, expr_a)
+            }
+            (MetaVarTypeExpr::Unit, MetaVarTypeExpr::Unit) => Ok(()),
+            (MetaVarTypeExpr::Func(fn_type_expr_a), MetaVarTypeExpr::Func(fn_type_expr_b)) => {
+                self.unify_expr(&fn_type_expr_a.param, &fn_type_expr_b.param)?;
+                self.unify_expr(&fn_type_expr_a.result, &fn_type_expr_b.result)
+            }
+            (
+                MetaVarTypeExpr::Apply(apply_type_expr_a),
+                MetaVarTypeExpr::Apply(apply_type_expr_b),
+            ) => {
+                self.unify_expr(
+                    &apply_type_expr_a.constructor,
+                    &apply_type_expr_b.constructor,
+                )?;
+                self.unify_expr(&apply_type_expr_a.arg, &apply_type_expr_b.arg)
+            }
+            (MetaVarTypeExpr::Tuple(elements_a), MetaVarTypeExpr::Tuple(elements_b)) => {
+                let len_a = elements_a.len();
+                let len_b = elements_b.len();
+                if len_a == len_b {
+                    for idx in 0..len_a {
+                        self.unify_expr(&elements_a[idx], &elements_b[idx])?
+                    }
+                    Ok(())
+                } else {
+                    Err(Error::TupleSizeMismatch(len_a, len_b))
+                }
+            }
+            (MetaVarTypeExpr::Named(type_name_a), MetaVarTypeExpr::Named(type_name_b)) => {
+                if type_name_a == type_name_b {
+                    Ok(())
+                } else {
+                    Err(Error::TypeNameMismatch(
+                        type_name_a.clone(),
+                        type_name_b.clone(),
+                    ))
+                }
+            }
+            (
+                MetaVarTypeExpr::Ext(MetaVar::Skolem(skolem_id_a)),
+                MetaVarTypeExpr::Ext(MetaVar::Skolem(skolem_id_b)),
+            ) => {
+                if skolem_id_a == skolem_id_b {
+                    Ok(())
+                } else {
+                    Err(Error::SkolemMismatch(
+                        skolem_id_a.id,
+                        self.skolems[skolem_id_a.id].type_var_name.clone(),
+                        skolem_id_b.id,
+                        self.skolems[skolem_id_b.id].type_var_name.clone(),
+                    ))
+                }
+            }
+            (MetaVarTypeExpr::ForAll(_), MetaVarTypeExpr::ForAll(_)) => {
+                /* Check both ways */
+                self.check_want_have_expr(expr_a, expr_b)?;
+                self.check_want_have_expr(expr_b, expr_a)
+            }
+            (MetaVarTypeExpr::Ext(MetaVar::Skolem(_)), _)
+            | (MetaVarTypeExpr::Named(_), _)
+            | (MetaVarTypeExpr::Func(_), _)
+            | (MetaVarTypeExpr::Apply(_), _)
+            | (MetaVarTypeExpr::Tuple(_), _)
+            | (MetaVarTypeExpr::ForAll(_), _)
+            | (MetaVarTypeExpr::Unit, _) => Err(Error::TypeMismatch(
+                TypeInstance::new_trust_me(expr_a.clone()),
+                TypeInstance::new_trust_me(expr_b.clone()),
+            )),
+        }
+    }
+
+    fn with_skolemized_type_vars<E, F>(
+        &mut self,
+        type_vars: &[TypeVarName],
+        sub_expr: &MetaVarTypeExpr,
+        inner: F,
+    ) -> Result<(), Error<E>>
+    where
+        F: FnOnce(&mut Self, MetaVarTypeExpr) -> Result<(), Error<E>>,
+    {
+        if type_vars.is_empty() {
+            inner(self, sub_expr.clone())
+        } else {
+            self.with_nested_scope(|inner_self| {
+                let skolemized_type_vars: Vec<(TypeVarName,MetaVarTypeExpr)> =
+                type_vars
+                    .iter()
+                    .map(|tv_name|
+                        (tv_name.clone(), inner_self.create_skolem_type_expr(tv_name.clone()))
+                    )
+                    .collect();
+                let skolemized_sub_expr = sub_expr.replace_free_type_vars(&skolemized_type_vars);
+                if let TypeExpr::ForAll(for_all_expr) = &skolemized_sub_expr {
+                    inner_self.with_skolemized_type_vars(&for_all_expr.type_vars, &for_all_expr.sub_expr,inner)
+                } else {
+                    inner(inner_self, skolemized_sub_expr)
+                }
+            })
+        }
+    }
+
+    fn instantiate_type_vars(
+        &mut self,
+        type_vars: &[TypeVarName],
+        sub_expr: &MetaVarTypeExpr,
+    ) -> MetaVarTypeExpr {
+        let instantiated_type_vars: Vec<(TypeVarName,MetaVarTypeExpr)> =
+        type_vars
+            .iter()
+            .map(|tv_name|
+                (tv_name.clone(), self.create_inference_variable_type_expr())
+            )
+            .collect();
+        let instantiated_sub_expr = sub_expr.replace_free_type_vars(&instantiated_type_vars);
+        if let TypeExpr::ForAll(for_all_expr) = &instantiated_sub_expr {
+            self.instantiate_type_vars(&for_all_expr.type_vars, &for_all_expr.sub_expr)
+        } else {
+            instantiated_sub_expr
+        }
     }
 }
 

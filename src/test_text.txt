@@ -159,6 +159,7 @@ def writeVar : STVar t a -> a -> ST t ()
 def fbindST : ST t a -> (a -> ST t b) -> ST t b
 def fmapST : ST t a -> (a -> b) -> ST t b
 def successST : a -> ST t a
+def runST : (forall t . ST t a) -> a
 
 def progST =
     lam y =>
@@ -181,3 +182,6 @@ def genAndDoubleSTVar =
         fbindST (doubleSTVar var) (lam () =>
         successST var end) end)
     end
+
+def run_prog =
+    lam z => runST (progST z) end

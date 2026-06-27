@@ -870,47 +870,47 @@ impl Context {
     pub fn check_want_have<E>(
         &mut self,
         want_type_instance: WantTypeInstance,
-        have_type_instance: HaveTypeInstance,
-    ) -> Result<(), Error<E>> {
-        self.check_want_have_expr(&want_type_instance.t.t, &have_type_instance.t.t)
+        have_type_instance: HaveTypeInstance) -> Result<(), Error<E>>
+    {
+        self.check_want_have_instance( want_type_instance.t, have_type_instance.t )
     }
 
-    fn check_want_have_expr<E>(
+    fn check_want_have_instance<E>(
         &mut self,
-        entry_want_expr: &MetaVarTypeExpr,
-        entry_have_expr: &MetaVarTypeExpr,
+        entry_want_type_instance: TypeInstance,
+        entry_have_type_instance: TypeInstance,
     ) -> Result<(), Error<E>> {
-        let pruned_want_expr = self.prune_expr(entry_want_expr);
-        let pruned_have_expr = self.prune_expr(entry_have_expr);
+        let pruned_want_instance = self.prune_instance(entry_want_type_instance);
+        let pruned_have_instance = self.prune_instance(entry_have_type_instance);
 
-        match (&pruned_want_expr, &pruned_have_expr) {
+        match (&pruned_want_instance.t, &pruned_have_instance.t) {
             // Handle inference variables
             (TypeExpr::Ext(MetaVar::Inference(want_inference_id)), _) => {
-                match self.try_resolve_inference(*want_inference_id, &TypeInstance::new_trust_me(pruned_have_expr.clone())) {
+                match self.try_resolve_inference(*want_inference_id, &pruned_have_instance) {
                     ResolutionResult::Success => Ok(()),
                     ResolutionResult::AlreadyResolved(resolution) =>
-                        self.check_want_have_expr(&resolution.t, &pruned_have_expr),
+                        self.check_want_have_instance(resolution, pruned_have_instance),
                     ResolutionResult::BadResolution(error) => Err(error)
                 }
             }
             (_, TypeExpr::Ext(MetaVar::Inference(have_inference_id))) => {
-                match self.try_resolve_inference(*have_inference_id, &TypeInstance::new_trust_me(pruned_want_expr.clone())) {
+                match self.try_resolve_inference(*have_inference_id, &pruned_want_instance) {
                     ResolutionResult::Success => Ok(()),
                     ResolutionResult::AlreadyResolved(resolution) =>
-                        self.check_want_have_expr(&pruned_want_expr, &resolution.t),
+                        self.check_want_have_instance(pruned_want_instance, resolution),
                     ResolutionResult::BadResolution(error) => Err(error)
                 }
             }
             // Handle function to function
             (TypeExpr::Func(want_func_expr), TypeExpr::Func(have_func_expr)) => {
-                self.check_want_have_expr(&have_func_expr.param, &want_func_expr.param)?;
-                self.check_want_have_expr(&want_func_expr.result, &have_func_expr.result)
+                self.check_want_have_instance(TypeInstance::new_trust_me(have_func_expr.param.clone()), TypeInstance::new_trust_me(want_func_expr.param.clone()))?;
+                self.check_want_have_instance(TypeInstance::new_trust_me(want_func_expr.result.clone()), TypeInstance::new_trust_me(have_func_expr.result.clone()))
             }
             // Handle tuple-to-tuple
             (TypeExpr::Tuple(want_elements), TypeExpr::Tuple(have_elements)) => {
                 if want_elements.len() == have_elements.len() {
                     want_elements.iter().zip(have_elements.iter()).try_for_each( |(want_element, have_element)|
-                        self.check_want_have_expr(want_element, have_element ))
+                        self.check_want_have_instance(TypeInstance::new_trust_me(want_element.clone()), TypeInstance::new_trust_me(have_element.clone())))
                 } else {
                     Err(Error::TupleSizeMismatch( want_elements.len(),have_elements.len() ))
                 }
@@ -920,7 +920,7 @@ impl Context {
                 &want_for_all_expr.type_vars,
                 &want_for_all_expr.sub_expr,
                 |inner_self, skolemized_want_sub_expr| {
-                    inner_self.check_want_have_expr(&skolemized_want_sub_expr, &pruned_have_expr)
+                    inner_self.check_want_have_instance(TypeInstance::new_trust_me(skolemized_want_sub_expr), pruned_have_instance)
                 },
             ),
             // Instantiate have
@@ -930,24 +930,24 @@ impl Context {
                     &have_for_all_expr.sub_expr,
                     ScopeDepth::MAX
                 );
-                self.check_want_have_expr(&pruned_want_expr, &instantiated_have_sub_expr)
+                self.check_want_have_instance(pruned_want_instance, TypeInstance::new_trust_me(instantiated_have_sub_expr))
             }
             // Otherwise, unify
-            _ => self.unify_expr(&pruned_want_expr, &pruned_have_expr),
+            _ => self.unify(pruned_want_instance, pruned_have_instance),
         }
     }
 
     /* Pruning follows inference variable resolutions until we get to something that is either
     not an inference variable or is not resolved.  */
 
-    fn prune_expr(&self, type_expr: &MetaVarTypeExpr) -> MetaVarTypeExpr {
-        if let MetaVarTypeExpr::Ext(MetaVar::Inference(inferenced_id)) = type_expr {
-            match &self.inferences[inferenced_id.id].opt_resolution {
-                Some(resolution) => self.prune_expr(&resolution.t),
-                None => type_expr.clone()
+    fn prune_instance(&self, type_instance: TypeInstance) -> TypeInstance {
+        if let MetaVarTypeExpr::Ext(MetaVar::Inference(inferenced_id)) = &type_instance.t {
+            match self.inferences[inferenced_id.id].opt_resolution.clone() {
+                Some(resolution) => self.prune_instance(resolution),
+                None => type_instance
             }
         } else {
-            type_expr.clone()
+            type_instance
         }
     }
 
@@ -961,12 +961,15 @@ impl Context {
     /* Unification works on type expressions that are expected to derive from type instances — i.e., and
     hence have no free type variables. */
 
-    fn unify_expr<E>(
+    fn unify<E>(
         &mut self,
-        expr_a: &MetaVarTypeExpr,
-        expr_b: &MetaVarTypeExpr,
+        entry_instance_a: TypeInstance,
+        entry_instance_b: TypeInstance,
     ) -> Result<(), Error<E>> {
-        match (expr_a, expr_b) {
+        let pruned_instance_a = self.prune_instance(entry_instance_a);
+        let pruned_instance_b = self.prune_instance( entry_instance_b);
+
+        match (&pruned_instance_a.t, &pruned_instance_b.t) {
             /* We should not have free type variables at this point */
             (MetaVarTypeExpr::TypeVar(_), _) | (_, MetaVarTypeExpr::TypeVar(_)) => {
                 Err(Error::InternalErrorTypeVarsDisallowed)
@@ -974,11 +977,11 @@ impl Context {
             (MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id_a)), _) => {
                 match self.try_resolve_inference(
                     *inference_id_a,
-                    &TypeInstance::new_trust_me(expr_b.clone()),
-                ) {
+                    &pruned_instance_b)
+                {
                     ResolutionResult::Success => Ok(()),
                     ResolutionResult::AlreadyResolved(existing_resolution) => {
-                        self.unify_expr(&existing_resolution.t, expr_b)
+                        self.unify(existing_resolution, pruned_instance_b)
                     }
                     ResolutionResult::BadResolution(error) => Err(error),
                 }
@@ -986,29 +989,29 @@ impl Context {
             (_, MetaVarTypeExpr::Ext(MetaVar::Inference(_))) => {
                 /* Unify is symmetric, so we just swap the roles of a and b and recurse to hit the
                 first branch case.  */
-                self.unify_expr(expr_b, expr_a)
+                self.unify(pruned_instance_b, pruned_instance_a)
             }
             (MetaVarTypeExpr::Unit, MetaVarTypeExpr::Unit) => Ok(()),
             (MetaVarTypeExpr::Func(fn_type_expr_a), MetaVarTypeExpr::Func(fn_type_expr_b)) => {
-                self.unify_expr(&fn_type_expr_a.param, &fn_type_expr_b.param)?;
-                self.unify_expr(&fn_type_expr_a.result, &fn_type_expr_b.result)
+                self.unify(TypeInstance::new_trust_me(fn_type_expr_a.param.clone()), TypeInstance::new_trust_me(fn_type_expr_b.param.clone()))?;
+                self.unify(TypeInstance::new_trust_me(fn_type_expr_a.result.clone()), TypeInstance::new_trust_me(fn_type_expr_b.result.clone()))
             }
             (
                 MetaVarTypeExpr::Apply(apply_type_expr_a),
                 MetaVarTypeExpr::Apply(apply_type_expr_b),
             ) => {
-                self.unify_expr(
-                    &apply_type_expr_a.constructor,
-                    &apply_type_expr_b.constructor,
+                self.unify(
+                    TypeInstance::new_trust_me(apply_type_expr_a.constructor.clone()),
+                    TypeInstance::new_trust_me(apply_type_expr_b.constructor.clone()),
                 )?;
-                self.unify_expr(&apply_type_expr_a.arg, &apply_type_expr_b.arg)
+                self.unify(TypeInstance::new_trust_me(apply_type_expr_a.arg.clone()), TypeInstance::new_trust_me(apply_type_expr_b.arg.clone()))
             }
             (MetaVarTypeExpr::Tuple(elements_a), MetaVarTypeExpr::Tuple(elements_b)) => {
                 let len_a = elements_a.len();
                 let len_b = elements_b.len();
                 if len_a == len_b {
                     for idx in 0..len_a {
-                        self.unify_expr(&elements_a[idx], &elements_b[idx])?
+                        self.unify(TypeInstance::new_trust_me(elements_a[idx].clone()), TypeInstance::new_trust_me(elements_b[idx].clone()))?
                     }
                     Ok(())
                 } else {
@@ -1042,8 +1045,8 @@ impl Context {
             }
             (MetaVarTypeExpr::ForAll(_), MetaVarTypeExpr::ForAll(_)) => {
                 /* Check both ways */
-                self.check_want_have_expr(expr_a, expr_b)?;
-                self.check_want_have_expr(expr_b, expr_a)
+                self.check_want_have_instance(pruned_instance_a.clone(), pruned_instance_b.clone())?;
+                self.check_want_have_instance(pruned_instance_b, pruned_instance_a)
             }
             (MetaVarTypeExpr::Ext(MetaVar::Skolem(_)), _)
             | (MetaVarTypeExpr::Named(_), _)
@@ -1051,10 +1054,7 @@ impl Context {
             | (MetaVarTypeExpr::Apply(_), _)
             | (MetaVarTypeExpr::Tuple(_), _)
             | (MetaVarTypeExpr::ForAll(_), _)
-            | (MetaVarTypeExpr::Unit, _) => Err(Error::TypeMismatch(
-                TypeInstance::new_trust_me(expr_a.clone()),
-                TypeInstance::new_trust_me(expr_b.clone()),
-            )),
+            | (MetaVarTypeExpr::Unit, _) => Err(Error::TypeMismatch(pruned_instance_a, pruned_instance_b)),
         }
     }
 }

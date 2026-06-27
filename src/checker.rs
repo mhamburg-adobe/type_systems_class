@@ -201,14 +201,14 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .cloned();
         match opt_var_type {
             None => match self.global_env.lookup_global_value(var_name) {
-                Some(global_type_decl) => Ok(self.instantiate_global_type_decl(&global_type_decl)),
+                Some(global_type_decl) => Ok(self.instantiate_global_type_decl_unscoped(&global_type_decl)),
                 None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
             },
             Some(VariableType::Instance(instance)) => {
                 Ok(self.convert_to_have_type_instance(instance))
             }
             Some(VariableType::Declaration(type_decl)) => {
-                Ok(self.instantiate_type_decl(&type_decl))
+                Ok(self.instantiate_type_decl_unscoped(&type_decl))
             }
             Some(VariableType::IllegalRecursion) => {
                 Err(Error::Ext(ErrorExt::IllegalRecursion(var_name.clone())))
@@ -238,7 +238,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         if allow_recursion(def_expr) {
             /* When recursive, we need to create a type inference variable to close the loop and then check
             against it. */
-            let variable_type_instance = self.create_inference_variable_type_instance();
+            let variable_type_instance = self.create_inference_variable_type_instance_at_current_scope();
             self.with_vars_check_expr_type(
                 vec![(
                     var_name,
@@ -257,6 +257,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     }
 
     fn infer_expr_type(&mut self, expr: &Expr) -> Result<HaveTypeInstance, Error> {
+        // FIXME: Is this always fine to use as unscoped?
         self.with_unresolved_inference(|inner_ctx, unresolved_inference| {
             inner_ctx.check_expr(CheckType::infer(unresolved_inference), expr)
         })
@@ -353,7 +354,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }
             E::Apply(apply_expr) => {
                 check_type.with_want_type_instance(|result_want_type_instance| {
-                    let param_type_instance = self.create_inference_variable_type_instance();
+                    let param_type_instance = self.create_inference_variable_type_instance_at_current_scope();
                     let fn_want_type_instance = WantTypeInstance::func(
                         param_type_instance.clone(),
                         result_want_type_instance,
@@ -365,7 +366,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             E::Lambda(lambda_expr) => match check_type {
                 CheckType::Infer(unresolved_inference) => {
                     let (param_pat_type_instance, param_var_bindings) = self
-                        .infer_pattern_type_instance_and_variable_bindings(
+                        .infer_pattern_type_instance_and_variable_bindings_at_current_scope(
                             &lambda_expr.param_pat,
                         )?;
                     // We create the param and result types and then use inference to fill them in.
@@ -476,7 +477,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }
             (pattern, None) => {
                 let (def_type, body_var_types) =
-                    self.infer_pattern_type_instance_and_variable_bindings(pattern)?;
+                    self.infer_pattern_type_instance_and_variable_bindings_at_current_scope(pattern)?;
                 let def_var_types = if allow_recursion(def_expr) {
                     body_var_types.clone()
                 } else {
@@ -603,10 +604,11 @@ fn disallow_recursion<V: Clone>(
 /* Type instance creation */
 
 impl<'a, ENV: EnvLookup> Context<'a, ENV> {
-    fn create_inference_variable_type_instance(&mut self) -> TypeInstance {
+    /* Create an inference variable at the current type scope. */
+    fn create_inference_variable_type_instance_at_current_scope(&mut self) -> TypeInstance {
         self.type_logic_context
             .get_mut()
-            .create_inference_variable_type_instance()
+            .create_inference_variable_type_instance_at_current_scope()
     }
 
     fn convert_to_have_type_instance(&mut self, type_instance: TypeInstance) -> HaveTypeInstance {
@@ -737,14 +739,14 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         Ok(variable_bindings)
     }
 
-    fn infer_pattern_type_instance_and_variable_bindings(
+    fn infer_pattern_type_instance_and_variable_bindings_at_current_scope(
         &mut self,
         pattern: &Pattern,
     ) -> Result<(TypeInstance, Vec<VariableBinding>), Error> {
         let (type_instance, variable_instances) = self
             .type_logic_context
             .get_mut()
-            .infer_pattern_type_instance_and_bindings(pattern)?;
+            .infer_pattern_type_instance_and_bindings_at_current_scope(pattern)?;
         let variable_bindings = map_second(variable_instances, VariableType::Instance);
         Ok((type_instance, variable_bindings))
     }
@@ -763,10 +765,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     /* Convert the free type variables in a declaration to type inference variables. */
 
-    fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> HaveTypeInstance {
+    fn instantiate_type_decl_unscoped(&mut self, type_decl: &TypeDecl) -> HaveTypeInstance {
         self.type_logic_context
             .get_mut()
-            .instantiate_type_decl(type_decl)
+            .instantiate_type_decl_unscoped(type_decl)
     }
 
     fn instantiate_const(&mut self, type_name: &TypeName) -> HaveTypeInstance {
@@ -793,13 +795,13 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     /* Instantiate a global type decl independent of the type variable stack. */
 
-    fn instantiate_global_type_decl(
+    fn instantiate_global_type_decl_unscoped(
         &mut self,
         global_type_decl: &GlobalTypeDecl,
     ) -> HaveTypeInstance {
         self.type_logic_context
             .get_mut()
-            .instantiate_global_type_decl(global_type_decl)
+            .instantiate_global_type_decl_unscoped(global_type_decl)
     }
 
     /* Convert back from a type instance to a global type declaration */

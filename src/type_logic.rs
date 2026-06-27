@@ -524,29 +524,33 @@ enum ResolutionResult<E> {
 /* Inference variables */
 
 impl Context {
-    fn create_inference_id(&mut self) -> InferenceId {
+    fn create_inference_id(&mut self, at_scope_depth: ScopeDepth) -> InferenceId {
         let inference_id = InferenceId {
             id: self.inferences.len(),
         };
         self.inferences.push(InferenceEntry {
-            reachable_from_depth: self.current_scope_depth,
+            reachable_from_depth: at_scope_depth,
             opt_resolution: None,
         });
         inference_id
     }
 
-    pub fn create_inference_variable_meta_var(&mut self) -> MetaVar {
-        MetaVar::Inference(self.create_inference_id())
+    fn create_inference_variable_meta_var(&mut self, at_scope_depth: ScopeDepth) -> MetaVar {
+        MetaVar::Inference(self.create_inference_id(at_scope_depth))
     }
 
-    pub fn create_inference_variable_type_instance(&mut self) -> TypeInstance {
-        TypeInstance::meta_var(self.create_inference_variable_meta_var())
+    fn create_inference_variable_type_instance(&mut self, at_scope_depth: ScopeDepth) -> TypeInstance {
+        TypeInstance::meta_var(self.create_inference_variable_meta_var(at_scope_depth))
     }
 
-    pub fn create_inference_variable_type_expr(&mut self) -> MetaVarTypeExpr {
+    pub fn create_inference_variable_type_instance_at_current_scope(&mut self) -> TypeInstance {
+        TypeInstance::meta_var(self.create_inference_variable_meta_var(self.current_scope_depth))
+    }
+
+    fn create_inference_variable_type_expr(&mut self, at_scope_depth: ScopeDepth) -> MetaVarTypeExpr {
         /* We create the type instance and de-reference because it's logic is
         more restrictive about what it can create. */
-        self.create_inference_variable_type_instance().t
+        self.create_inference_variable_type_instance(at_scope_depth).t
     }
 
     fn get_opt_resolution(&self, inference_id: InferenceId) -> Option<TypeInstance> {
@@ -561,7 +565,8 @@ impl Context {
     where
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), E>,
     {
-        let inference_id = self.create_inference_id();
+        // Until we release it, this is unreachable, so we use max scope depth.
+        let inference_id = self.create_inference_id(ScopeDepth::MAX);
         inner(self, UnresolvedInference { inference_id })?;
         // Do a little pruning in case this inference existed only to be resolved.
         match self.get_opt_resolution(inference_id) {
@@ -923,6 +928,7 @@ impl Context {
                 let instantiated_have_sub_expr = self.instantiate_type_vars(
                     &have_for_all_expr.type_vars,
                     &have_for_all_expr.sub_expr,
+                    ScopeDepth::MAX
                 );
                 self.check_want_have_expr(&pruned_want_expr, &instantiated_have_sub_expr)
             }
@@ -1090,7 +1096,7 @@ impl Context {
                     Some(resolution) => self.split_type_expr_tuple(tuple_size, &resolution.t),
                     None => {
                         let (tuple_type_instance, tuple_elements) =
-                            self.infer_tuple_type_instance(tuple_size);
+                            self.infer_tuple_type_instance(tuple_size,self.get_reachable_from_depth(*inference_id));
                         match self.try_resolve_inference(*inference_id, &tuple_type_instance) {
                             ResolutionResult::Success => Ok(tuple_elements
                                 .into_iter()
@@ -1129,12 +1135,13 @@ impl Context {
         }
     }
 
-    pub fn infer_tuple_type_instance(
+    fn infer_tuple_type_instance(
         &mut self,
         tuple_size: usize,
+        at_scope_depth: ScopeDepth
     ) -> (TypeInstance, Vec<TypeInstance>) {
         let elements: Vec<TypeInstance> =
-            std::iter::repeat_with(|| self.create_inference_variable_type_instance())
+            std::iter::repeat_with(|| self.create_inference_variable_type_instance(at_scope_depth))
                 .take(tuple_size)
                 .collect();
         (TypeInstance::tuple(&elements), elements)
@@ -1180,14 +1187,15 @@ impl Context {
         &mut self,
         type_vars: &[TypeVarName],
         sub_expr: &MetaVarTypeExpr,
+        at_scope_depth: ScopeDepth
     ) -> MetaVarTypeExpr {
         let instantiated_type_vars: Vec<(TypeVarName, MetaVarTypeExpr)> = type_vars
             .iter()
-            .map(|tv_name| (tv_name.clone(), self.create_inference_variable_type_expr()))
+            .map(|tv_name| (tv_name.clone(), self.create_inference_variable_type_expr(at_scope_depth)))
             .collect();
         let instantiated_sub_expr = sub_expr.replace_free_type_vars(&instantiated_type_vars);
         if let TypeExpr::ForAll(for_all_expr) = &instantiated_sub_expr {
-            self.instantiate_type_vars(&for_all_expr.type_vars, &for_all_expr.sub_expr)
+            self.instantiate_type_vars(&for_all_expr.type_vars, &for_all_expr.sub_expr, at_scope_depth)
         } else {
             instantiated_sub_expr
         }
@@ -1198,12 +1206,16 @@ impl Context {
 scope and so operates via callbacks. */
 
 impl Context {
-    pub fn instantiate_type_decl(&mut self, type_decl: &TypeDecl) -> HaveTypeInstance {
+    fn instantiate_type_decl(&mut self, type_decl: &TypeDecl, at_scope_depth: ScopeDepth) -> HaveTypeInstance {
         let (type_instance, _) =
             TypeInstance::via_free_type_var_replacement(&type_decl.type_expr, &mut |_| {
-                self.create_inference_variable_meta_var()
+                self.create_inference_variable_meta_var(at_scope_depth)
             });
         self.convert_to_have_type_instance(type_instance)
+    }
+
+    pub fn instantiate_type_decl_unscoped(&mut self, type_decl: &TypeDecl) -> HaveTypeInstance {
+        self.instantiate_type_decl(type_decl, self.current_scope_depth)
     }
 
     fn skolemize_type_decl(
@@ -1244,12 +1256,12 @@ impl Context {
         TypeDecl::new(type_decl_expr)
     }
 
-    pub fn instantiate_global_type_decl(
+    pub fn instantiate_global_type_decl_unscoped(
         &mut self,
         global_type_decl: &GlobalTypeDecl,
     ) -> HaveTypeInstance {
         let type_decl = Self::convert_global_type_decl_to_type_decl(global_type_decl);
-        self.instantiate_type_decl(&type_decl)
+        self.instantiate_type_decl_unscoped(&type_decl)
     }
 
     /* We can also import a GlobalTypeDecl as a lexical TypeDecl using a stack
@@ -1276,17 +1288,25 @@ variable. */
 impl Context {
     /* If we don't have a type declaraton, we can synthesize a type from the pattern itself. */
 
-    pub fn infer_pattern_type_instance_and_bindings<E>(
+    fn infer_pattern_type_instance_and_bindings<E>(
         &mut self,
         pattern: &Pattern,
+        at_scope_depth: ScopeDepth
     ) -> Result<(TypeInstance, Vec<(ValueName, TypeInstance)>), Error<E>> {
         let mut variable_instances = Vec::with_capacity(pattern.iter_vars().count());
         let type_instance =
-            self.do_infer_pattern_type_instance_and_bindings(&mut variable_instances, pattern)?;
+            self.do_infer_pattern_type_instance_and_bindings(&mut variable_instances, pattern, at_scope_depth)?;
         Ok((type_instance, variable_instances))
     }
 
-    /* Split a type declaration over a pattern returning a mapping from pattern variable names
+    pub fn infer_pattern_type_instance_and_bindings_at_current_scope<E>(
+        &mut self,
+        pattern: &Pattern
+    ) -> Result<(TypeInstance, Vec<(ValueName, TypeInstance)>), Error<E>> {
+        self.infer_pattern_type_instance_and_bindings(pattern, self.current_scope_depth)
+    }
+
+        /* Split a type declaration over a pattern returning a mapping from pattern variable names
     to type declarations. We could do this by inferring the pattern type and then unifying but
     our unification logic strives to keep free type variables out of the unification path and
     this case specifically needs to include free type variables.  */
@@ -1340,14 +1360,15 @@ impl Context {
         &mut self,
         variable_instances: &mut Vec<(ValueName, TypeInstance)>,
         pattern: &Pattern,
+        at_scope_depth: ScopeDepth
     ) -> Result<TypeInstance, Error<E>> {
         use Pattern as P;
         match pattern {
-            P::Blank(_) => Ok(self.create_inference_variable_type_instance()),
+            P::Blank(_) => Ok(self.create_inference_variable_type_instance(at_scope_depth)),
             P::Unit => Ok(TypeInstance::unit()),
             P::Var(var_name) => {
                 check_pattern_var_does_not_already_exist(variable_instances, var_name)?;
-                let type_instance = self.create_inference_variable_type_instance();
+                let type_instance = self.create_inference_variable_type_instance(at_scope_depth);
                 variable_instances.push((var_name.clone(), type_instance.clone()));
                 Ok(type_instance)
             }
@@ -1355,7 +1376,7 @@ impl Context {
                 let type_instances: Vec<TypeInstance> = elements
                     .iter()
                     .map(|e| {
-                        self.do_infer_pattern_type_instance_and_bindings(variable_instances, e)
+                        self.do_infer_pattern_type_instance_and_bindings(variable_instances, e, at_scope_depth)
                     })
                     .collect::<Result<Vec<TypeInstance>, Error<E>>>()?;
                 Ok(TypeInstance::tuple(&type_instances))
@@ -1376,8 +1397,9 @@ impl Context {
                 match &self.get_opt_resolution(*inference_id) {
                     Some(resolution) => self.split_function_type_instance(resolution),
                     None => {
-                        let param_type_instance = self.create_inference_variable_type_instance();
-                        let result_type_instance = self.create_inference_variable_type_instance();
+                        let scope_deth = self.get_reachable_from_depth(*inference_id);
+                        let param_type_instance = self.create_inference_variable_type_instance(scope_deth);
+                        let result_type_instance = self.create_inference_variable_type_instance(scope_deth);
                         let fn_type_instance = TypeInstance::func(
                             param_type_instance.clone(),
                             result_type_instance.clone(),

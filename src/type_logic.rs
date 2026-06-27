@@ -844,29 +844,7 @@ impl Context {
     where
         F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>>,
     {
-        /* If we want a forall construct, then we can just as easily obtain
-        one by working with the skolemized type and doing this here pushes
-        the skolemization to an outer scope indicating that leakage is less
-        of a concern. This routine is written recursively so we could pick
-        other transforms to perform if we wanted to. For example, deep skolemization
-        would make sure that function results are also want type. */
-
-        if let TypeExpr::ForAll(for_all_expr) = &type_instance.t {
-            /* The trust me applies here because the type came from a type instance and hence
-            we cannot pickup new free type variables. */
-            self.with_skolemized_type_vars(
-                &for_all_expr.type_vars,
-                &for_all_expr.sub_expr,
-                |inner_self, skolemized_sub_expr| {
-                    inner_self.with_want_type_instance(
-                        TypeInstance::new_trust_me(skolemized_sub_expr),
-                        inner,
-                    )
-                },
-            )
-        } else {
-            inner(self, WantTypeInstance { t: type_instance })
-        }
+        inner(self, WantTypeInstance { t: type_instance })
     }
 }
 

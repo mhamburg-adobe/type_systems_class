@@ -183,5 +183,17 @@ def genAndDoubleSTVar =
         successST var end) end)
     end
 
+def prog_instantiate =
+    progST #Int
+
+def prog_instantiate_fail =
+    progST #String
+
+def prog_result =
+    runST (progST #Int)
+
+def run_test =
+    lam q => runST q end
+
 def run_prog =
     lam z => runST (progST z) end

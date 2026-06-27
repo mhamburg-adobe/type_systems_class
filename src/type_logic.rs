@@ -1215,7 +1215,7 @@ impl Context {
     }
 
     pub fn instantiate_type_decl_unscoped(&mut self, type_decl: &TypeDecl) -> HaveTypeInstance {
-        self.instantiate_type_decl(type_decl, self.current_scope_depth)
+        self.instantiate_type_decl(type_decl, ScopeDepth::MAX)
     }
 
     fn skolemize_type_decl(

@@ -131,17 +131,25 @@ impl MetaVarTypeExpr {
     /* We can transform a meta type expression replacing free type variables
     with meta variables. Such replacement is optional. */
 
-    fn gen_and_replace_free_type_vars<F>(&self, gen_replacement: &mut F) -> (Self, Vec<ActiveTypeVarEntry>)
+    fn gen_and_replace_free_type_vars<F>(
+        &self,
+        gen_replacement: &mut F,
+    ) -> (Self, Vec<ActiveTypeVarEntry>)
     where
         F: FnMut(&TypeVarName) -> Option<MetaVarTypeExpr>,
     {
         let free_type_vars = self.find_free_type_vars();
-        let replacements = free_type_vars.into_iter().filter_map(|free_type_var_name|
-            gen_replacement(&free_type_var_name).map(|replacement| (free_type_var_name, replacement)))
+        let replacements = free_type_vars
+            .into_iter()
+            .filter_map(|free_type_var_name| {
+                gen_replacement(&free_type_var_name)
+                    .map(|replacement| (free_type_var_name, replacement))
+            })
             .collect::<Vec<_>>();
         let new_type_expr = self.replace_free_type_vars(&replacements);
-        let new_active_type_vars =
-            replacements.into_iter().map(|(type_var_name,replacement)| ActiveTypeVarEntry::new(type_var_name,replacement))
+        let new_active_type_vars = replacements
+            .into_iter()
+            .map(|(type_var_name, replacement)| ActiveTypeVarEntry::new(type_var_name, replacement))
             .collect::<Vec<_>>();
         (new_type_expr, new_active_type_vars)
     }
@@ -165,7 +173,9 @@ impl TypeInstance {
         F: FnMut(&TypeVarName) -> MetaVar,
     {
         let (final_type_expr, var_replacements) =
-            type_expr.gen_and_replace_free_type_vars(&mut |tv_name| Some(MetaVarTypeExpr::ext(gen_replacement(tv_name))));
+            type_expr.gen_and_replace_free_type_vars(&mut |tv_name| {
+                Some(MetaVarTypeExpr::ext(gen_replacement(tv_name)))
+            });
         (Self { t: final_type_expr }, var_replacements)
     }
     fn new_trust_me(t: MetaVarTypeExpr) -> Self {
@@ -431,11 +441,15 @@ impl HaveTypeInstance {
     }
 
     pub fn unit() -> Self {
-        Self { t: TypeInstance::unit() }
+        Self {
+            t: TypeInstance::unit(),
+        }
     }
 
     pub fn named(type_name: TypeName) -> Self {
-        Self { t: TypeInstance::named(type_name) }
+        Self {
+            t: TypeInstance::named(type_name),
+        }
     }
 }
 
@@ -443,7 +457,7 @@ pub struct Context {
     current_scope_depth: ScopeDepth,
     inferences: Vec<InferenceEntry>,
     skolems: Vec<SkolemEntry>,
-    active_type_vars: Vec<(TypeVarName,MetaVarTypeExpr)>,
+    active_type_vars: Vec<(TypeVarName, MetaVarTypeExpr)>,
 }
 
 impl Context {
@@ -810,7 +824,8 @@ impl Context {
     {
         let old_active_type_vars_height = self.active_type_vars.len();
         for entry in new_active_type_vars {
-            self.active_type_vars.push((entry.type_var_name, entry.replacement_type_expr));
+            self.active_type_vars
+                .push((entry.type_var_name, entry.replacement_type_expr));
         }
         let r = inner(self);
         self.active_type_vars.truncate(old_active_type_vars_height);
@@ -839,12 +854,19 @@ impl Context {
         if let TypeExpr::ForAll(for_all_expr) = &type_instance.t {
             /* The trust me applies here because the type came from a type instance and hence
             we cannot pickup new free type variables. */
-            self.with_skolemized_type_vars(&for_all_expr.type_vars, &for_all_expr.sub_expr,
-                |inner_self,skolemized_sub_expr| inner_self.with_want_type_instance(TypeInstance::new_trust_me(skolemized_sub_expr), inner))
+            self.with_skolemized_type_vars(
+                &for_all_expr.type_vars,
+                &for_all_expr.sub_expr,
+                |inner_self, skolemized_sub_expr| {
+                    inner_self.with_want_type_instance(
+                        TypeInstance::new_trust_me(skolemized_sub_expr),
+                        inner,
+                    )
+                },
+            )
         } else {
-        inner(self, WantTypeInstance { t: type_instance })
+            inner(self, WantTypeInstance { t: type_instance })
         }
-
     }
 }
 
@@ -870,18 +892,27 @@ impl Context {
         self.check_want_have_expr(&want_type_instance.t.t, &have_type_instance.t.t)
     }
 
-
-    fn check_want_have_expr<E>(&mut self, want_expr: &MetaVarTypeExpr, have_expr: &MetaVarTypeExpr) -> Result<(), Error<E>>
-    {
+    fn check_want_have_expr<E>(
+        &mut self,
+        want_expr: &MetaVarTypeExpr,
+        have_expr: &MetaVarTypeExpr,
+    ) -> Result<(), Error<E>> {
         match (want_expr, have_expr) {
             // Deskolemize want
-            (TypeExpr::ForAll(want_for_all_expr), _) =>
-                self.with_skolemized_type_vars(&want_for_all_expr.type_vars, &want_for_all_expr.sub_expr,
-                    |inner_self, skolemized_sub_expr| inner_self.check_want_have_expr(&skolemized_sub_expr,have_expr)),
+            (TypeExpr::ForAll(want_for_all_expr), _) => self.with_skolemized_type_vars(
+                &want_for_all_expr.type_vars,
+                &want_for_all_expr.sub_expr,
+                |inner_self, skolemized_sub_expr| {
+                    inner_self.check_want_have_expr(&skolemized_sub_expr, have_expr)
+                },
+            ),
             // Instantiate have
             (_, TypeExpr::ForAll(have_for_all_expr)) => {
-                let instantiated_have_sub_expr = self.instantiate_type_vars(&have_for_all_expr.type_vars, &have_for_all_expr.sub_expr);
-                self.check_want_have_expr(want_expr,&instantiated_have_sub_expr)
+                let instantiated_have_sub_expr = self.instantiate_type_vars(
+                    &have_for_all_expr.type_vars,
+                    &have_for_all_expr.sub_expr,
+                );
+                self.check_want_have_expr(want_expr, &instantiated_have_sub_expr)
             }
             // Special processing for function types
             (TypeExpr::Func(want_func_expr), TypeExpr::Func(have_func_expr)) => {
@@ -893,14 +924,19 @@ impl Context {
             (TypeExpr::Tuple(want_elements), TypeExpr::Tuple(have_elements)) => {
                 if want_elements.len() == have_elements.len() {
                     want_elements.iter().zip(have_elements.iter()).try_for_each(
-                        |(want_element, have_element)| self.check_want_have_expr(want_element, have_element)
+                        |(want_element, have_element)| {
+                            self.check_want_have_expr(want_element, have_element)
+                        },
                     )
                 } else {
-                    Err(Error::TupleSizeMismatch(want_elements.len(),have_elements.len() ))
+                    Err(Error::TupleSizeMismatch(
+                        want_elements.len(),
+                        have_elements.len(),
+                    ))
                 }
             }
             // Otherwise, unify
-            _ => self.unify_expr(want_expr, have_expr)
+            _ => self.unify_expr(want_expr, have_expr),
         }
     }
 }
@@ -1112,16 +1148,22 @@ impl Context {
             inner(self, sub_expr.clone())
         } else {
             self.with_nested_scope(|inner_self| {
-                let skolemized_type_vars: Vec<(TypeVarName,MetaVarTypeExpr)> =
-                type_vars
+                let skolemized_type_vars: Vec<(TypeVarName, MetaVarTypeExpr)> = type_vars
                     .iter()
-                    .map(|tv_name|
-                        (tv_name.clone(), inner_self.create_skolem_type_expr(tv_name.clone()))
-                    )
+                    .map(|tv_name| {
+                        (
+                            tv_name.clone(),
+                            inner_self.create_skolem_type_expr(tv_name.clone()),
+                        )
+                    })
                     .collect();
                 let skolemized_sub_expr = sub_expr.replace_free_type_vars(&skolemized_type_vars);
                 if let TypeExpr::ForAll(for_all_expr) = &skolemized_sub_expr {
-                    inner_self.with_skolemized_type_vars(&for_all_expr.type_vars, &for_all_expr.sub_expr,inner)
+                    inner_self.with_skolemized_type_vars(
+                        &for_all_expr.type_vars,
+                        &for_all_expr.sub_expr,
+                        inner,
+                    )
                 } else {
                     inner(inner_self, skolemized_sub_expr)
                 }
@@ -1134,12 +1176,9 @@ impl Context {
         type_vars: &[TypeVarName],
         sub_expr: &MetaVarTypeExpr,
     ) -> MetaVarTypeExpr {
-        let instantiated_type_vars: Vec<(TypeVarName,MetaVarTypeExpr)> =
-        type_vars
+        let instantiated_type_vars: Vec<(TypeVarName, MetaVarTypeExpr)> = type_vars
             .iter()
-            .map(|tv_name|
-                (tv_name.clone(), self.create_inference_variable_type_expr())
-            )
+            .map(|tv_name| (tv_name.clone(), self.create_inference_variable_type_expr()))
             .collect();
         let instantiated_sub_expr = sub_expr.replace_free_type_vars(&instantiated_type_vars);
         if let TypeExpr::ForAll(for_all_expr) = &instantiated_sub_expr {
@@ -1215,8 +1254,9 @@ impl Context {
         &self,
         global_type_decl: &GlobalTypeDecl,
     ) -> TypeDecl {
-        let lexical_type_decl_expr =
-            global_type_decl.to_type_expr().replace_free_type_vars(&self.active_type_vars);
+        let lexical_type_decl_expr = global_type_decl
+            .to_type_expr()
+            .replace_free_type_vars(&self.active_type_vars);
         TypeDecl::new(lexical_type_decl_expr)
     }
 }

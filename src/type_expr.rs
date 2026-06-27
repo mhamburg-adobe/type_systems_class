@@ -87,16 +87,20 @@ impl<X: Clone> TypeExpr<X> {
     /* Find all of the free type variables in a type expression. */
 
     pub fn find_free_type_vars(&self) -> Vec<TypeVarName> {
-        let mut type_vars : Vec<TypeVarName> = Vec::new();
+        let mut type_vars: Vec<TypeVarName> = Vec::new();
         // We also collect locally quantized type variables.
-        let mut locally_quantized : Vec<TypeVarName> = Vec::new();
+        let mut locally_quantized: Vec<TypeVarName> = Vec::new();
 
         self.do_find_free_type_vars(&mut type_vars, &mut locally_quantized);
 
         type_vars
     }
 
-    fn do_find_free_type_vars(&self, type_vars : &mut Vec<TypeVarName>, locally_quantized: &mut Vec<TypeVarName>) {
+    fn do_find_free_type_vars(
+        &self,
+        type_vars: &mut Vec<TypeVarName>,
+        locally_quantized: &mut Vec<TypeVarName>,
+    ) {
         match self {
             TypeExpr::TypeVar(tv_name) => {
                 // We expect the list to be short, so we do not de-duplicate.
@@ -107,16 +111,24 @@ impl<X: Clone> TypeExpr<X> {
             TypeExpr::Unit | TypeExpr::Named(_) => (),
             TypeExpr::Ext(_) => (),
             TypeExpr::Func(func_type_expr) => {
-                func_type_expr.param.do_find_free_type_vars( type_vars, locally_quantized );
-                func_type_expr.result.do_find_free_type_vars( type_vars, locally_quantized );
+                func_type_expr
+                    .param
+                    .do_find_free_type_vars(type_vars, locally_quantized);
+                func_type_expr
+                    .result
+                    .do_find_free_type_vars(type_vars, locally_quantized);
             }
             TypeExpr::Apply(apply_type_expr) => {
-                apply_type_expr.constructor.do_find_free_type_vars( type_vars, locally_quantized );
-                apply_type_expr.arg.do_find_free_type_vars( type_vars, locally_quantized );
+                apply_type_expr
+                    .constructor
+                    .do_find_free_type_vars(type_vars, locally_quantized);
+                apply_type_expr
+                    .arg
+                    .do_find_free_type_vars(type_vars, locally_quantized);
             }
             TypeExpr::Tuple(elements) => {
                 for element in elements.iter() {
-                    element.do_find_free_type_vars( type_vars, locally_quantized );
+                    element.do_find_free_type_vars(type_vars, locally_quantized);
                 }
             }
             TypeExpr::ForAll(for_all_expr) => {
@@ -124,54 +136,78 @@ impl<X: Clone> TypeExpr<X> {
                 for local_type_var_name in for_all_expr.type_vars.iter() {
                     locally_quantized.push(local_type_var_name.clone())
                 }
-                for_all_expr.sub_expr.do_find_free_type_vars(type_vars, locally_quantized);
-                locally_quantized.truncate( old_height );
+                for_all_expr
+                    .sub_expr
+                    .do_find_free_type_vars(type_vars, locally_quantized);
+                locally_quantized.truncate(old_height);
             }
         }
     }
 
     pub fn replace_free_type_vars(&self, replacements: &[(TypeVarName, Self)]) -> Self {
         // We also collect locally quantized type variables to screen them out.
-        let mut locally_quantized : Vec<TypeVarName> = Vec::new();
+        let mut locally_quantized: Vec<TypeVarName> = Vec::new();
         self.do_replace_free_type_vars(replacements, &mut locally_quantized)
     }
 
-    fn do_replace_free_type_vars(&self, replacements: &[(TypeVarName, Self)], locally_quantized: &mut Vec<TypeVarName> ) -> Self {
+    fn do_replace_free_type_vars(
+        &self,
+        replacements: &[(TypeVarName, Self)],
+        locally_quantized: &mut Vec<TypeVarName>,
+    ) -> Self {
         match self {
             TypeExpr::TypeVar(tv_name) => {
                 if locally_quantized.contains(tv_name) {
                     self.clone()
                 } else {
-                    let opt_replacement = replacements.iter().rev().find(|(type_var_name, _)| type_var_name == tv_name );
+                    let opt_replacement = replacements
+                        .iter()
+                        .rev()
+                        .find(|(type_var_name, _)| type_var_name == tv_name);
                     match opt_replacement {
                         Some((_, replacement)) => replacement.clone(),
-                        None => self.clone()
+                        None => self.clone(),
                     }
                 }
             }
             TypeExpr::Unit | TypeExpr::Named(_) => self.clone(),
             TypeExpr::Ext(_) => self.clone(),
             TypeExpr::Func(func_type_expr) => {
-                let param_expr = func_type_expr.param.do_replace_free_type_vars( replacements, locally_quantized );
-                let result_expr = func_type_expr.result.do_replace_free_type_vars( replacements, locally_quantized );
-                TypeExpr::func(param_expr,result_expr)
+                let param_expr = func_type_expr
+                    .param
+                    .do_replace_free_type_vars(replacements, locally_quantized);
+                let result_expr = func_type_expr
+                    .result
+                    .do_replace_free_type_vars(replacements, locally_quantized);
+                TypeExpr::func(param_expr, result_expr)
             }
             TypeExpr::Apply(apply_type_expr) => {
-                let constructor_expr = apply_type_expr.constructor.do_replace_free_type_vars( replacements, locally_quantized );
-                let arg_expr = apply_type_expr.arg.do_replace_free_type_vars( replacements, locally_quantized );
-                TypeExpr::apply(constructor_expr,arg_expr)
+                let constructor_expr = apply_type_expr
+                    .constructor
+                    .do_replace_free_type_vars(replacements, locally_quantized);
+                let arg_expr = apply_type_expr
+                    .arg
+                    .do_replace_free_type_vars(replacements, locally_quantized);
+                TypeExpr::apply(constructor_expr, arg_expr)
             }
             TypeExpr::Tuple(elements) => {
-                let mapped_elements = elements.iter().map(|element| element.do_replace_free_type_vars(replacements, locally_quantized)).collect::<Vec<_>>();
+                let mapped_elements = elements
+                    .iter()
+                    .map(|element| {
+                        element.do_replace_free_type_vars(replacements, locally_quantized)
+                    })
+                    .collect::<Vec<_>>();
                 Self::tuple(mapped_elements)
             }
-            TypeExpr::ForAll(for_all_expr)=>  {
+            TypeExpr::ForAll(for_all_expr) => {
                 let old_height = locally_quantized.len();
                 for local_type_var_name in for_all_expr.type_vars.iter() {
                     locally_quantized.push(local_type_var_name.clone())
                 }
-                let sub_expr = for_all_expr.sub_expr.do_replace_free_type_vars(replacements, locally_quantized);
-                locally_quantized.truncate( old_height );
+                let sub_expr = for_all_expr
+                    .sub_expr
+                    .do_replace_free_type_vars(replacements, locally_quantized);
+                locally_quantized.truncate(old_height);
                 Self::for_all(&for_all_expr.type_vars, sub_expr)
             }
         }

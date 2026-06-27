@@ -146,3 +146,38 @@ def test_mutual_rec =
 def test_rep_tuple_var_failure =
     let ( f, g, f ) = ( #Int, #Int, #Int );
     g
+
+def duple : a -> Pair a b c d ( List a )
+
+type ST t a
+
+type STVar t a
+
+def newVar : a -> ST t (STVar t a)
+def readVar : STVar t a -> ST t a
+def writeVar : STVar t a -> a -> ST t ()
+def fbindST : ST t a -> (a -> ST t b) -> ST t b
+def fmapST : ST t a -> (a -> b) -> ST t b
+def successST : a -> ST t a
+
+def progST =
+    lam y =>
+        fbindST (newVar y) (lam var =>
+        fbindST (readVar var) (lam val =>
+        fbindST (writeVar var (add val val)) (lam () =>
+        fbindST (readVar var) (lam val2 =>
+        successST ( val2, val2) end) end) end) end)
+    end
+
+def doubleSTVar =
+    lam var =>
+        fbindST (readVar var) (lam val =>
+        writeVar var (add val val) end)
+    end
+
+def genAndDoubleSTVar =
+    lam y =>
+        fbindST (newVar y) (lam var =>
+        fbindST (doubleSTVar var) (lam () =>
+        successST var end) end)
+    end

@@ -917,95 +917,7 @@ impl Context {
             _ => self.unify_expr(want_expr, have_expr),
         }
     }
-}
-
-/* Tuple support */
-
-impl Context {
-    pub fn split_want_tuple<E>(
-        &mut self,
-        tuple_size: usize,
-        tuple_want_type_instance: WantTypeInstance,
-    ) -> Result<Vec<TypeInstance>, Error<E>> {
-        self.split_type_instance_tuple(tuple_size, &tuple_want_type_instance.t)
-    }
-
-    pub fn split_type_instance_tuple<E>(
-        &mut self,
-        tuple_size: usize,
-        type_instance: &TypeInstance,
-    ) -> Result<Vec<TypeInstance>, Error<E>> {
-        let element_exprs = self.split_type_expr_tuple(tuple_size, &type_instance.t)?;
-        // We split a type instance -- something that is defined by not having type variables -- so the
-        // pieces must not have type variables.
-        let element_instances = element_exprs
-            .into_iter()
-            .map(TypeInstance::new_trust_me)
-            .collect();
-        Ok(element_instances)
-    }
-
-    fn split_type_expr_tuple<E>(
-        &mut self,
-        tuple_size: usize,
-        type_expr: &MetaVarTypeExpr,
-    ) -> Result<Vec<MetaVarTypeExpr>, Error<E>> {
-        match type_expr {
-            MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
-                match &self.get_opt_resolution(*inference_id) {
-                    Some(resolution) => self.split_type_expr_tuple(tuple_size, &resolution.t),
-                    None => {
-                        let (tuple_type_instance, tuple_elements) =
-                            self.infer_tuple_type_instance(tuple_size);
-                        match self.try_resolve_inference(*inference_id, &tuple_type_instance) {
-                            ResolutionResult::Success => Ok(tuple_elements
-                                .into_iter()
-                                .map(|instance| instance.t)
-                                .collect()),
-                            ResolutionResult::BadResolution(error) => Err(error),
-                            ResolutionResult::AlreadyResolved(existing_resolution) => {
-                                self.split_type_expr_tuple(tuple_size, &existing_resolution.t)
-                            }
-                        }
-                    }
-                }
-            }
-            MetaVarTypeExpr::Tuple(elements) => {
-                if elements.len() == tuple_size {
-                    Ok(elements.to_vec())
-                } else {
-                    Err(Error::TupleSizeMismatch(tuple_size, elements.len()))
-                }
-            }
-            MetaVarTypeExpr::ForAll(for_all) => {
-                /* Push the quantization down into the elements */
-                let tuple_elements = self.split_type_expr_tuple(tuple_size, &for_all.sub_expr)?;
-                let quantified_elements = tuple_elements
-                    .into_iter()
-                    .map(|element| TypeExpr::for_all(&for_all.type_vars, element))
-                    .collect();
-                Ok(quantified_elements)
-            }
-            MetaVarTypeExpr::Unit
-            | MetaVarTypeExpr::TypeVar(_)
-            | MetaVarTypeExpr::Ext(MetaVar::Skolem(_))
-            | MetaVarTypeExpr::Named(_)
-            | MetaVarTypeExpr::Func(_)
-            | MetaVarTypeExpr::Apply(_) => Err(Error::TypeIsNotATuple(type_expr.clone())),
-        }
-    }
-
-    pub fn infer_tuple_type_instance(
-        &mut self,
-        tuple_size: usize,
-    ) -> (TypeInstance, Vec<TypeInstance>) {
-        let elements: Vec<TypeInstance> =
-            std::iter::repeat_with(|| self.create_inference_variable_type_instance())
-                .take(tuple_size)
-                .collect();
-        (TypeInstance::tuple(&elements), elements)
-    }
-
+    
     /* Unification: When we want to force two types to be equal to each other. Use the check_want_have logic when we
     only care that one satisfies the other.
 
@@ -1111,6 +1023,94 @@ impl Context {
                 TypeInstance::new_trust_me(expr_b.clone()),
             )),
         }
+    }
+}
+
+/* Tuple support */
+
+impl Context {
+    pub fn split_want_tuple<E>(
+        &mut self,
+        tuple_size: usize,
+        tuple_want_type_instance: WantTypeInstance,
+    ) -> Result<Vec<TypeInstance>, Error<E>> {
+        self.split_type_instance_tuple(tuple_size, &tuple_want_type_instance.t)
+    }
+
+    pub fn split_type_instance_tuple<E>(
+        &mut self,
+        tuple_size: usize,
+        type_instance: &TypeInstance,
+    ) -> Result<Vec<TypeInstance>, Error<E>> {
+        let element_exprs = self.split_type_expr_tuple(tuple_size, &type_instance.t)?;
+        // We split a type instance -- something that is defined by not having type variables -- so the
+        // pieces must not have type variables.
+        let element_instances = element_exprs
+            .into_iter()
+            .map(TypeInstance::new_trust_me)
+            .collect();
+        Ok(element_instances)
+    }
+
+    fn split_type_expr_tuple<E>(
+        &mut self,
+        tuple_size: usize,
+        type_expr: &MetaVarTypeExpr,
+    ) -> Result<Vec<MetaVarTypeExpr>, Error<E>> {
+        match type_expr {
+            MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
+                match &self.get_opt_resolution(*inference_id) {
+                    Some(resolution) => self.split_type_expr_tuple(tuple_size, &resolution.t),
+                    None => {
+                        let (tuple_type_instance, tuple_elements) =
+                            self.infer_tuple_type_instance(tuple_size);
+                        match self.try_resolve_inference(*inference_id, &tuple_type_instance) {
+                            ResolutionResult::Success => Ok(tuple_elements
+                                .into_iter()
+                                .map(|instance| instance.t)
+                                .collect()),
+                            ResolutionResult::BadResolution(error) => Err(error),
+                            ResolutionResult::AlreadyResolved(existing_resolution) => {
+                                self.split_type_expr_tuple(tuple_size, &existing_resolution.t)
+                            }
+                        }
+                    }
+                }
+            }
+            MetaVarTypeExpr::Tuple(elements) => {
+                if elements.len() == tuple_size {
+                    Ok(elements.to_vec())
+                } else {
+                    Err(Error::TupleSizeMismatch(tuple_size, elements.len()))
+                }
+            }
+            MetaVarTypeExpr::ForAll(for_all) => {
+                /* Push the quantization down into the elements */
+                let tuple_elements = self.split_type_expr_tuple(tuple_size, &for_all.sub_expr)?;
+                let quantified_elements = tuple_elements
+                    .into_iter()
+                    .map(|element| TypeExpr::for_all(&for_all.type_vars, element))
+                    .collect();
+                Ok(quantified_elements)
+            }
+            MetaVarTypeExpr::Unit
+            | MetaVarTypeExpr::TypeVar(_)
+            | MetaVarTypeExpr::Ext(MetaVar::Skolem(_))
+            | MetaVarTypeExpr::Named(_)
+            | MetaVarTypeExpr::Func(_)
+            | MetaVarTypeExpr::Apply(_) => Err(Error::TypeIsNotATuple(type_expr.clone())),
+        }
+    }
+
+    pub fn infer_tuple_type_instance(
+        &mut self,
+        tuple_size: usize,
+    ) -> (TypeInstance, Vec<TypeInstance>) {
+        let elements: Vec<TypeInstance> =
+            std::iter::repeat_with(|| self.create_inference_variable_type_instance())
+                .take(tuple_size)
+                .collect();
+        (TypeInstance::tuple(&elements), elements)
     }
 
     fn with_skolemized_type_vars<E, F>(

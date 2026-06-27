@@ -25,6 +25,7 @@ pub enum Token {
     TkLightArrow,
     TkHeavyArrow,
     TkSemicolon,
+    TkPeriod,
     TkDefEquals,
     TkConstant,
     TkLowerIdent,
@@ -40,6 +41,7 @@ pub enum Token {
     TkElseIf,
     TkElse,
     TkDo,
+    TkForAll
 }
 
 use Token::*;

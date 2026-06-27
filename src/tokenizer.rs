@@ -88,6 +88,7 @@ static PATTERNS: &[(Token, &str)] = &[
     (TkSemicolon, ";"),
     (TkDefEquals, "="),
     (TkConstant, "#"),
+    (TkPeriod, "."),
 ];
 
 static KEYWORDS: &[(Token, &str)] = &[
@@ -101,6 +102,7 @@ static KEYWORDS: &[(Token, &str)] = &[
     (TkDo, "do"),
     (TkType, "type"),
     (TkDef, "def"),
+    (TkForAll, "forall")
 ];
 
 fn scan_token<'a>(text: &mut &'a str) -> Result<TokenData<'a>, Error> {

@@ -444,7 +444,7 @@ fn advance<B>(seq: &mut &[B]) {
 
 fn parse_guarded<Src: Copy, F, X, E>(seq: &mut Src, parser: F) -> Result<X, E>
 where
-    F: Fn(&mut Src) -> Result<X, E>,
+    F: FnOnce(&mut Src) -> Result<X, E>,
 {
     let mut local = *seq;
     let x = parser(&mut local)?;

@@ -770,8 +770,11 @@ fn apply_type_arguments<'a>(
         } else {
             Ok(TypeExpr::apply(head_type_expr, &arg_type_exprs))
         }
-    } else if peek_simple_type_expr(tokens) {
-        Err(Error::TypeArgumentsDisallowed(tokens))
+    // FIXME: This is balking at multi argument sequences, so it is clearly wrong
+    // Presumably what is happening is that it parses an argument without its own
+    // arguments and then becomes unhappy at the second argument
+    //} else if peek_simple_type_expr(tokens) {
+    //    Err(Error::TypeArgumentsDisallowed(tokens))
     } else {
         Ok(head_type_expr)
     }

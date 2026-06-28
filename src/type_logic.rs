@@ -3,6 +3,7 @@ use crate::names::{TypeName, TypeVarName, ValueName};
 use crate::pattern::Pattern;
 use crate::type_expr::TypeExpr;
 use std::collections::HashMap;
+use crate::utils;
 
 /* Errors reflect problems during unification and similar operations. We also provide a hook for
 extending with other errors. This supports nested use of the type logic context. */
@@ -1317,7 +1318,7 @@ impl Context {
         pattern: &Pattern,
     ) -> Result<Vec<(ValueName, TypeDecl)>, Error<E>> {
         let variable_exprs = self.split_type_expr_over_pattern(&type_decl.type_expr, pattern)?;
-        let variable_decls = map_second(variable_exprs, TypeDecl::new);
+        let variable_decls = utils::map_second(variable_exprs, TypeDecl::new);
         Ok(variable_decls)
     }
 
@@ -1435,7 +1436,7 @@ impl Context {
     ) -> Result<Vec<(ValueName, TypeInstance)>, Error<E>> {
         let variable_exprs = self.split_type_expr_over_pattern(&type_instance.t, pattern)?;
         /* The pieces came of of a type instance so they are all known to be type instances. */
-        let variable_instances = map_second(variable_exprs, TypeInstance::new_trust_me);
+        let variable_instances = utils::map_second(variable_exprs, TypeInstance::new_trust_me);
         Ok(variable_instances)
     }
 
@@ -1531,16 +1532,4 @@ fn check_pattern_var_does_not_already_exist<E, X>(
     } else {
         Ok(())
     }
-}
-
-/* We have a couple places where the type logic provides us with what will become a variable
-binding if only it knew about variable bindings. So, we provide a utility to do the mapping
-here in slightly less code space. This is actually totally generic about types since it's
-just a map function on vectors of pairs. */
-
-fn map_second<N, X, Y, F>(src_vec: Vec<(N, X)>, f: F) -> Vec<(N, Y)>
-where
-    F: Fn(X) -> Y,
-{
-    src_vec.into_iter().map(|(n, x)| (n, f(x))).collect()
 }

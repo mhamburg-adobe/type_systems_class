@@ -8,6 +8,7 @@ use crate::type_logic;
 use expr::Expr;
 use pattern::Pattern;
 use std::rc::Rc;
+use crate::utils;
 
 /* We set up our error type based on an extension of the type logic. This way we can call into scoped logic
 in the latter and pass back error messages from either that module or this one. If we want to hide this
@@ -709,7 +710,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             fn_want_type_instance,
             param_pat,
             |_, param_bindings, result_want_type_instance| {
-                let param_var_bindings = map_second(param_bindings, VariableType::Instance);
+                let param_var_bindings = utils::map_second(param_bindings, VariableType::Instance);
                 inner(self, param_var_bindings, result_want_type_instance)
             },
         )
@@ -735,7 +736,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .type_logic_context
             .get_mut()
             .split_type_decl_over_pattern(type_decl, pattern)?;
-        let variable_bindings = map_second(variable_decls, VariableType::Declaration);
+        let variable_bindings = utils::map_second(variable_decls, VariableType::Declaration);
         Ok(variable_bindings)
     }
 
@@ -747,7 +748,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .type_logic_context
             .get_mut()
             .infer_pattern_type_instance_and_bindings_at_current_scope(pattern)?;
-        let variable_bindings = map_second(variable_instances, VariableType::Instance);
+        let variable_bindings = utils::map_second(variable_instances, VariableType::Instance);
         Ok((type_instance, variable_bindings))
     }
 
@@ -811,18 +812,4 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .get_mut()
             .generalize_type_instance(have_type_instance)
     }
-}
-
-/* Utilities */
-
-/* We have a couple places where the type logic provides us with what will become a variable
-binding if only it knew about variable bindings. So, we provide a utility to do the mapping
-here in slightly less code space. This is actually totally generic about types since it's
-just a map function on vectors of pairs. */
-
-fn map_second<N, X, Y, F>(src_vec: Vec<(N, X)>, f: F) -> Vec<(N, Y)>
-where
-    F: Fn(X) -> Y,
-{
-    src_vec.into_iter().map(|(n, x)| (n, f(x))).collect()
 }

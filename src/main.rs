@@ -9,6 +9,7 @@ mod syntax;
 mod tokenizer;
 mod type_expr;
 mod type_logic;
+mod utils;
 
 use crate::global_type_decl::GlobalTypeDecl;
 use names::ValueName;

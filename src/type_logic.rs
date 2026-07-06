@@ -1027,14 +1027,25 @@ impl Context {
 /* Tuple support */
 
 impl Context {
-    pub fn split_want_tuple<E>(
+    pub fn with_split_want_tuple<E,F>(
         &mut self,
         tuple_size: usize,
         tuple_want_type_instance: WantTypeInstance,
-    ) -> Result<Vec<WantTypeInstance>, Error<E>> {
-        let type_instance_elements = self.split_type_instance_tuple(tuple_size, &tuple_want_type_instance.tt)?;
-        let want_type_instance_elements = type_instance_elements.into_iter().map(WantTypeInstance::new_from_type_instance).collect::<Vec<_>>();
-        Ok(want_type_instance_elements)
+        inner: F
+    ) -> Result<(), Error<E>>
+    where F: FnOnce(&mut Self, Vec<WantTypeInstance>) -> Result<(),Error<E>> {
+        if let TypeExpr::ForAll(for_all_expr) = &tuple_want_type_instance.tt.t {
+            self.with_skolemized_type_vars(
+                &for_all_expr.type_vars,
+                &for_all_expr.sub_expr,
+                |inner_self, skolemized_want_sub_expr| {
+                    inner_self.with_split_want_tuple(tuple_size,WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(skolemized_want_sub_expr)), inner)
+                }
+            )        } else {
+            let type_instance_elements = self.split_type_instance_tuple(tuple_size, &tuple_want_type_instance.tt)?;
+            let want_type_instance_elements = type_instance_elements.into_iter().map(WantTypeInstance::new_from_type_instance).collect::<Vec<_>>();
+            inner(self, want_type_instance_elements)
+        }
     }
 
     fn split_type_instance_tuple<E>(

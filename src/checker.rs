@@ -332,17 +332,17 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     self.resolve_inference_variable(unresolved_inference, tuple_have_type_instance)
                 }
                 CheckType::Check(want_type_instance) => {
-                    let split_want_type_instances =
-                        self.split_want_tuple(element_exprs.len(), want_type_instance)?;
+                    self.with_split_want_tuple(element_exprs.len(), want_type_instance,
+                |inner_self, split_want_type_instances| {
                     // Check each element. split_tuple should have ensured that the counts match.
                     assert!(element_exprs.len() == split_want_type_instances.len());
                     split_want_type_instances
                         .into_iter()
                         .zip(element_exprs)
                         .try_for_each(|(want_type_instance, expr)| {
-                            self.check_expr_want_type(want_type_instance, expr)
+                            inner_self.check_expr_want_type(want_type_instance, expr)
                         })
-                }
+                }) }
             },
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
@@ -694,13 +694,17 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         )
     }
 
-    fn split_want_tuple(
+    fn with_split_want_tuple<F>(
         &mut self,
         tuple_size: usize,
         tuple_want_type_instance: WantTypeInstance,
-    ) -> Result<Vec<WantTypeInstance>, Error> {
+        inner: F
+    ) -> Result<(), Error>
+    where F: FnOnce(&mut Self, Vec<WantTypeInstance>) -> Result<(), Error>
+     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.split_want_tuple(tuple_size, tuple_want_type_instance)
+        type_logic_context.with_split_want_tuple(tuple_size, tuple_want_type_instance,
+            |_,split_want_type_instances| inner(self,split_want_type_instances ))
     }
 
     /* Pattern support */

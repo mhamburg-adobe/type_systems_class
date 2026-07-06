@@ -952,7 +952,7 @@ impl Context {
     /* We can also prune type expressions. The code above could use trust_me to
     get back out but we choose to replicate the logic. */
 
-    fn prune_type_expr( &self, type_expr: MetaVarTypeExpr) -> MetaVarTypeExpr {
+    fn prune_type_expr(&self, type_expr: MetaVarTypeExpr) -> MetaVarTypeExpr {
         if let MetaVarTypeExpr::Ext(MetaVar::Inference(inferenced_id)) = &type_expr {
             match self.inferences[inferenced_id.id].opt_resolution.clone() {
                 Some(resolution) => self.prune_type_expr(resolution.t),
@@ -1100,10 +1100,8 @@ impl Context {
         self.with_unquantified_want_type_instance(
             tuple_want_type_instance,
             |inner_self, unquantified_tuple_want_type_instance| {
-                let element_type_exprs = inner_self.split_type_expr_tuple(
-                    tuple_size,
-                    unquantified_tuple_want_type_instance.t.t,
-                )?;
+                let element_type_exprs = inner_self
+                    .split_type_expr_tuple(tuple_size, unquantified_tuple_want_type_instance.t.t)?;
                 // We split a type instance -- something that is defined by not having type variables -- so the
                 // pieces must not have type variables.
                 let type_instance_elements: Vec<TypeInstance> = element_type_exprs
@@ -1127,21 +1125,21 @@ impl Context {
         let pruned_type_expr = self.prune_type_expr(entry_type_expr);
         match &pruned_type_expr {
             MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
-                        let (tuple_type_instance, tuple_elements) = self.infer_tuple_type_instance(
-                            tuple_size,
-                            self.get_reachable_from_depth(*inference_id),
-                        );
-                        match self.try_resolve_inference(*inference_id, &tuple_type_instance) {
-                            ResolutionResult::Success => Ok(tuple_elements
-                                .into_iter()
-                                .map(|instance| instance.t)
-                                .collect()),
-                            ResolutionResult::BadResolution(error) => Err(error),
-                            ResolutionResult::AlreadyResolved(existing_resolution) => {
-                                self.split_type_expr_tuple(tuple_size, existing_resolution.t)
-                            }
-                        }
+                let (tuple_type_instance, tuple_elements) = self.infer_tuple_type_instance(
+                    tuple_size,
+                    self.get_reachable_from_depth(*inference_id),
+                );
+                match self.try_resolve_inference(*inference_id, &tuple_type_instance) {
+                    ResolutionResult::Success => Ok(tuple_elements
+                        .into_iter()
+                        .map(|instance| instance.t)
+                        .collect()),
+                    ResolutionResult::BadResolution(error) => Err(error),
+                    ResolutionResult::AlreadyResolved(existing_resolution) => {
+                        self.split_type_expr_tuple(tuple_size, existing_resolution.t)
                     }
+                }
+            }
             MetaVarTypeExpr::Tuple(elements) => {
                 if elements.len() == tuple_size {
                     Ok(elements.to_vec())
@@ -1151,7 +1149,8 @@ impl Context {
             }
             MetaVarTypeExpr::ForAll(for_all) => {
                 /* Push the quantization down into the elements */
-                let tuple_elements = self.split_type_expr_tuple(tuple_size, for_all.sub_expr.clone())?;
+                let tuple_elements =
+                    self.split_type_expr_tuple(tuple_size, for_all.sub_expr.clone())?;
                 let quantified_elements = tuple_elements
                     .into_iter()
                     .map(|element| TypeExpr::for_all(&for_all.type_vars, element))
@@ -1370,7 +1369,8 @@ impl Context {
         type_decl: &TypeDecl,
         pattern: &Pattern,
     ) -> Result<Vec<(ValueName, TypeDecl)>, Error<E>> {
-        let variable_exprs = self.split_type_expr_over_pattern(type_decl.type_expr.clone(), pattern)?;
+        let variable_exprs =
+            self.split_type_expr_over_pattern(type_decl.type_expr.clone(), pattern)?;
         let variable_decls = utils::map_second(variable_exprs, TypeDecl::new);
         Ok(variable_decls)
     }
@@ -1457,18 +1457,12 @@ impl Context {
             )),
             TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
                 let scope_deth = self.get_reachable_from_depth(*inference_id);
-                let param_type_instance =
-                    self.create_inference_variable_type_instance(scope_deth);
-                let result_type_instance =
-                    self.create_inference_variable_type_instance(scope_deth);
-                let fn_type_instance = TypeInstance::func(
-                    param_type_instance.clone(),
-                    result_type_instance.clone(),
-                );
+                let param_type_instance = self.create_inference_variable_type_instance(scope_deth);
+                let result_type_instance = self.create_inference_variable_type_instance(scope_deth);
+                let fn_type_instance =
+                    TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
                 match self.try_resolve_inference(*inference_id, &fn_type_instance) {
-                    ResolutionResult::Success => {
-                        Ok((param_type_instance, result_type_instance))
-                    }
+                    ResolutionResult::Success => Ok((param_type_instance, result_type_instance)),
                     ResolutionResult::AlreadyResolved(existing_resolution) => {
                         self.split_function_type_instance(existing_resolution)
                     }
@@ -1546,13 +1540,15 @@ impl Context {
     ) -> Result<(), Error<E>> {
         match type_expr {
             TypeExpr::Unit => Ok(()),
-            TypeExpr::Ext(MetaVar::Inference(inference_id)) => match self.try_resolve_inference(*inference_id, &TypeInstance::unit()) {
+            TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
+                match self.try_resolve_inference(*inference_id, &TypeInstance::unit()) {
                     ResolutionResult::Success => Ok(()),
                     ResolutionResult::AlreadyResolved(existing_resolution) => {
                         self.check_expr_type_matches_unit_pattern(&existing_resolution.t)
                     }
                     ResolutionResult::BadResolution(error) => Err(error),
-                },
+                }
+            }
             TypeExpr::ForAll(for_all) => {
                 self.check_expr_type_matches_unit_pattern(&for_all.sub_expr)
             }

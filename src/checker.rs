@@ -243,12 +243,12 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             against it. */
             let variable_type_instance =
                 self.create_inference_variable_type_instance_at_current_scope();
-            self.with_vars_check_expr_type(
+            self.with_vars_check_expr_want_type(
                 vec![(
                     var_name,
                     VariableType::Instance(variable_type_instance.clone()),
                 )],
-                variable_type_instance.clone(),
+                WantTypeInstance::new_from_type_instance(variable_type_instance.clone()),
                 def_expr,
             )?;
             Ok(HaveTypeInstance::new_from_type_instance(
@@ -267,17 +267,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         self.with_unresolved_inference(|inner_self, unresolved_inference| {
             inner_self.check_expr(CheckType::infer(unresolved_inference), expr)
         })
-    }
-
-    fn check_expr_type(
-        &mut self,
-        expr_type_instance: TypeInstance,
-        expr: &Expr,
-    ) -> Result<(), Error> {
-        self.check_expr_want_type(
-            WantTypeInstance::new_from_type_instance(expr_type_instance),
-            expr,
-        )
     }
 
     fn check_expr_want_type(
@@ -372,7 +361,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                         result_want_type_instance,
                     );
                     self.check_expr_want_type(fn_want_type_instance, &apply_expr.fn_expr)?;
-                    self.check_expr_type(param_type_instance, &apply_expr.arg_expr)
+                    self.check_expr_want_type(WantTypeInstance::new_from_type_instance(param_type_instance), &apply_expr.arg_expr)
                 })
             }
             E::Lambda(lambda_expr) => match check_type {
@@ -496,7 +485,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     disallow_recursion(&body_var_types)
                 };
                 /* Check the definition before the body so that we prefer left-to-right. */
-                self.with_vars_check_expr_type(def_var_types, def_type, def_expr)?;
+                self.with_vars_check_expr_want_type(def_var_types, WantTypeInstance::new_from_type_instance(def_type), def_expr)?;
                 Ok(body_var_types)
             }
             (pattern, Some(type_decl)) => {
@@ -520,17 +509,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     ) -> Result<(), Error> {
         self.with_vars(var_types, |inner_self| {
             inner_self.check_expr(check_type, expr)
-        })
-    }
-
-    fn with_vars_check_expr_type(
-        &mut self,
-        var_types: Vec<VariableBinding>,
-        expr_type_instance: TypeInstance,
-        expr: &Expr,
-    ) -> Result<(), Error> {
-        self.with_vars(var_types, |inner_self| {
-            inner_self.check_expr_type(expr_type_instance, expr)
         })
     }
 

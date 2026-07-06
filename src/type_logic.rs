@@ -45,7 +45,7 @@ impl<E: std::fmt::Display> std::fmt::Display for Error<E> {
                 type_name_a, type_name_b
             ),
             Error::TypeIsNotAFunction(type_instance) => {
-                write!(f, "Type {} is not a pattern.", type_instance)
+                write!(f, "Type {} is not a function.", type_instance)
             }
             Error::TypeIsNotATuple(type_instance) => {
                 write!(f, "Type {} is not a tuple.", type_instance)

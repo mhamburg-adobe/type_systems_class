@@ -1031,8 +1031,10 @@ impl Context {
         &mut self,
         tuple_size: usize,
         tuple_want_type_instance: WantTypeInstance,
-    ) -> Result<Vec<TypeInstance>, Error<E>> {
-        self.split_type_instance_tuple(tuple_size, &tuple_want_type_instance.tt)
+    ) -> Result<Vec<WantTypeInstance>, Error<E>> {
+        let type_instance_elements = self.split_type_instance_tuple(tuple_size, &tuple_want_type_instance.tt)?;
+        let want_type_instance_elements = type_instance_elements.into_iter().map(WantTypeInstance::new_from_type_instance).collect::<Vec<_>>();
+        Ok(want_type_instance_elements)
     }
 
     fn split_type_instance_tuple<E>(

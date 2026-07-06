@@ -332,15 +332,15 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     self.resolve_inference_variable(unresolved_inference, tuple_have_type_instance)
                 }
                 CheckType::Check(want_type_instance) => {
-                    let split_type_instances =
+                    let split_want_type_instances =
                         self.split_want_tuple(element_exprs.len(), want_type_instance)?;
                     // Check each element. split_tuple should have ensured that the counts match.
-                    assert!(element_exprs.len() == split_type_instances.len());
-                    split_type_instances
+                    assert!(element_exprs.len() == split_want_type_instances.len());
+                    split_want_type_instances
                         .into_iter()
                         .zip(element_exprs)
-                        .try_for_each(|(type_instance, expr)| {
-                            self.check_expr_type(type_instance, expr)
+                        .try_for_each(|(want_type_instance, expr)| {
+                            self.check_expr_want_type(want_type_instance, expr)
                         })
                 }
             },
@@ -698,7 +698,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         &mut self,
         tuple_size: usize,
         tuple_want_type_instance: WantTypeInstance,
-    ) -> Result<Vec<TypeInstance>, Error> {
+    ) -> Result<Vec<WantTypeInstance>, Error> {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
         type_logic_context.split_want_tuple(tuple_size, tuple_want_type_instance)
     }

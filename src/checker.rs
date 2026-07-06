@@ -269,9 +269,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         expr_type_instance: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_want_type_instance(expr_type_instance, |inner_ctx, want_type_instance| {
-            inner_ctx.check_expr_want_type(want_type_instance, expr)
-        })
+        self.check_expr_want_type(WantTypeInstance::new_from_type_instance(expr_type_instance), expr)
     }
 
     fn check_expr_want_type(
@@ -616,20 +614,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         self.type_logic_context
             .get_mut()
             .convert_to_have_type_instance(type_instance)
-    }
-
-    fn with_want_type_instance<F>(
-        &mut self,
-        type_instance: TypeInstance,
-        inner: F,
-    ) -> Result<(), Error>
-    where
-        F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error>,
-    {
-        let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_want_type_instance(type_instance, |_, want_type_instance| {
-            inner(self, want_type_instance)
-        })
     }
 
     fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<HaveTypeInstance, Error>

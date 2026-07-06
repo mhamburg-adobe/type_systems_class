@@ -197,3 +197,22 @@ def run_test =
 
 def run_prog =
     lam z => runST (progST z) end
+
+def check_unquantified_lambda =
+    lam x => 
+        let qlam = lam y => ( y, y ) end;
+        ( qlam, x, qlam x, qlam ( x, x ) )
+    end
+
+def check_quantified_lambda =
+    lam x => 
+        let qlam : forall u . u -> ( u, u ) = lam y => ( y, y ) end;
+        ( qlam, x, qlam x, qlam ( x, x ) )
+    end
+
+def check_local_and_quantified_lambda =
+    lam x => 
+        let qlam : forall u . u -> ( u, u ) = lam y => ( y, y ) end;
+        let qqlam : t -> ( t, t ) = lam y => ( y, y ) end;
+        ( qlam, qqlam, x, qlam x, qlam ( x, x ), qqlam x )
+    end

@@ -1370,7 +1370,8 @@ impl Context {
 
     /* We can split a wanted function type into a collection of type instance
     bindings for the variables in the function type and wanted type instance
-    for the result. */
+    for the result. This will skolemize a quantified type if necessary to
+    allow us to proceed. */
 
     pub fn with_split_want_function_over_param_pattern<E, F>(
         &mut self,
@@ -1385,6 +1386,20 @@ impl Context {
             WantTypeInstance,
         ) -> Result<(), Error<E>>,
     {
+        if let TypeExpr::ForAll(for_all_expr) = &fn_wanted_type_instance.tt.t {
+            self.with_skolemized_type_vars(
+                &for_all_expr.type_vars,
+                &for_all_expr.sub_expr,
+                |inner_self, skolemized_want_sub_expr| {
+                    inner_self.with_split_want_function_over_param_pattern(
+                        WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
+                            skolemized_want_sub_expr
+                        )), pattern,
+                        inner,
+                    )
+                },
+            )
+        } else {
         let (param_type_instance, result_type_instance) =
             self.split_function_type_instance(&fn_wanted_type_instance.tt)?;
         let param_var_type_instances =
@@ -1392,6 +1407,7 @@ impl Context {
         let result_want_type_instance =
             WantTypeInstance::new_from_type_instance(result_type_instance);
         inner(self, param_var_type_instances, result_want_type_instance)
+        }
     }
 
     /* Inferring a pattern type and bindings is just a simple recursion over the pattern. */

@@ -206,7 +206,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
             },
             Some(VariableType::Instance(instance)) => {
-                Ok(self.convert_to_have_type_instance(instance))
+                Ok(HaveTypeInstance::new_from_type_instance(instance))
             }
             Some(VariableType::Declaration(type_decl)) => {
                 Ok(self.instantiate_type_decl_unscoped(&type_decl))
@@ -248,7 +248,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 variable_type_instance.clone(),
                 def_expr,
             )?;
-            Ok(self.convert_to_have_type_instance(variable_type_instance))
+            Ok(HaveTypeInstance::new_from_type_instance(variable_type_instance))
         } else {
             self.with_vars_infer_expr_type(
                 vec![(var_name, VariableType::IllegalRecursion)],
@@ -608,12 +608,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         self.type_logic_context
             .get_mut()
             .create_inference_variable_type_instance_at_current_scope()
-    }
-
-    fn convert_to_have_type_instance(&mut self, type_instance: TypeInstance) -> HaveTypeInstance {
-        self.type_logic_context
-            .get_mut()
-            .convert_to_have_type_instance(type_instance)
     }
 
     fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<HaveTypeInstance, Error>

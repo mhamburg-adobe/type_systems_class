@@ -406,47 +406,41 @@ impl WantTypeInstance {
 constraints on them.  */
 
 pub struct HaveTypeInstance {
-    t: TypeInstance,
+    tt: TypeInstance,
 }
 
 impl HaveTypeInstance {
+    pub fn new_from_type_instance(type_instance: TypeInstance) -> Self {
+        Self{ tt:type_instance }
+    }
+
     pub fn convert_to_type_instance(self) -> TypeInstance {
-        self.t
+        self.tt
     }
 
     pub fn func(param_type_instance: TypeInstance, result_have_type_instance: Self) -> Self {
         /* The parameter of a functional have type instance can be anything. The result must be a have type instance. */
-        HaveTypeInstance {
-            t: TypeInstance::func(param_type_instance, result_have_type_instance.t),
-        }
+        Self::new_from_type_instance(TypeInstance::func(param_type_instance, result_have_type_instance.tt))
     }
 
     pub fn tuple(elements: Vec<Self>) -> Self {
         let elements_type_instances: Vec<TypeInstance> = elements
             .into_iter()
-            .map(|have_element| have_element.t)
+            .map(|have_element| have_element.tt)
             .collect();
-        Self {
-            t: TypeInstance::tuple(&elements_type_instances),
-        }
+        Self::new_from_type_instance(TypeInstance::tuple(&elements_type_instances))
     }
 
     pub fn meta_var(mv: MetaVar) -> Self {
-        Self {
-            t: TypeInstance::meta_var(mv),
-        }
+        Self::new_from_type_instance(TypeInstance::meta_var(mv))
     }
 
     pub fn unit() -> Self {
-        Self {
-            t: TypeInstance::unit(),
-        }
+        Self::new_from_type_instance(TypeInstance::unit())
     }
 
     pub fn named(type_name: TypeName) -> Self {
-        Self {
-            t: TypeInstance::named(type_name),
-        }
+        Self::new_from_type_instance(TypeInstance::named(type_name))
     }
 }
 
@@ -567,7 +561,7 @@ impl Context {
         inner(self, UnresolvedInference { inference_id })?;
         // Do a little pruning in case this inference existed only to be resolved.
         match self.get_opt_resolution(inference_id) {
-            Some(resolution) => Ok(self.convert_to_have_type_instance(resolution)),
+            Some(resolution) => Ok(HaveTypeInstance::new_from_type_instance(resolution)),
             None => Ok(HaveTypeInstance::meta_var(MetaVar::Inference(inference_id))),
         }
     }
@@ -577,7 +571,7 @@ impl Context {
         unresolved_inference: UnresolvedInference,
         proposed_resolution: HaveTypeInstance,
     ) -> Result<(), Error<E>> {
-        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution.t)
+        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution.tt)
         {
             ResolutionResult::Success => Ok(()),
             ResolutionResult::BadResolution(error) => Err(error),
@@ -783,7 +777,7 @@ impl Context {
         &mut self,
         have_type_instance: HaveTypeInstance,
     ) -> GlobalTypeDecl {
-        let pruned = self.prune_resolved_inferences(have_type_instance.t);
+        let pruned = self.prune_resolved_inferences(have_type_instance.tt);
         let mut synthetic_variables: HashMap<InferenceId, GlobalTypeDeclExpr> = HashMap::new();
         let mut synthetic_counter = 0;
         let type_decl_expr = pruned.t.bind(&mut |mv| match &mv {
@@ -835,17 +829,6 @@ impl Context {
     }
 }
 
-/* HaveTypeInstance construction */
-
-impl Context {
-    pub fn convert_to_have_type_instance(
-        &mut self,
-        type_instance: TypeInstance,
-    ) -> HaveTypeInstance {
-        HaveTypeInstance { t: type_instance }
-    }
-}
-
 /* Type checking */
 
 impl Context {
@@ -854,7 +837,7 @@ impl Context {
         want_type_instance: WantTypeInstance,
         have_type_instance: HaveTypeInstance) -> Result<(), Error<E>>
     {
-        self.check_want_have_instance( want_type_instance.tt, have_type_instance.t )
+        self.check_want_have_instance( want_type_instance.tt, have_type_instance.tt )
     }
 
     fn check_want_have_instance<E>(
@@ -1193,7 +1176,7 @@ impl Context {
             TypeInstance::via_free_type_var_replacement(&type_decl.type_expr, &mut |_| {
                 self.create_inference_variable_meta_var(at_scope_depth)
             });
-        self.convert_to_have_type_instance(type_instance)
+        HaveTypeInstance::new_from_type_instance(type_instance)
     }
 
     pub fn instantiate_type_decl_unscoped(&mut self, type_decl: &TypeDecl) -> HaveTypeInstance {

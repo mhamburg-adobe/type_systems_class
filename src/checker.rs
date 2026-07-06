@@ -5,10 +5,10 @@ use crate::global_type_decl::GlobalTypeDecl;
 use crate::names::{TypeName, ValueName};
 use crate::pattern;
 use crate::type_logic;
+use crate::utils;
 use expr::Expr;
 use pattern::Pattern;
 use std::rc::Rc;
-use crate::utils;
 
 /* We set up our error type based on an extension of the type logic. This way we can call into scoped logic
 in the latter and pass back error messages from either that module or this one. If we want to hide this
@@ -202,7 +202,9 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .cloned();
         match opt_var_type {
             None => match self.global_env.lookup_global_value(var_name) {
-                Some(global_type_decl) => Ok(self.instantiate_global_type_decl_unscoped(&global_type_decl)),
+                Some(global_type_decl) => {
+                    Ok(self.instantiate_global_type_decl_unscoped(&global_type_decl))
+                }
                 None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
             },
             Some(VariableType::Instance(instance)) => {
@@ -239,7 +241,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         if allow_recursion(def_expr) {
             /* When recursive, we need to create a type inference variable to close the loop and then check
             against it. */
-            let variable_type_instance = self.create_inference_variable_type_instance_at_current_scope();
+            let variable_type_instance =
+                self.create_inference_variable_type_instance_at_current_scope();
             self.with_vars_check_expr_type(
                 vec![(
                     var_name,
@@ -248,7 +251,9 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 variable_type_instance.clone(),
                 def_expr,
             )?;
-            Ok(HaveTypeInstance::new_from_type_instance(variable_type_instance))
+            Ok(HaveTypeInstance::new_from_type_instance(
+                variable_type_instance,
+            ))
         } else {
             self.with_vars_infer_expr_type(
                 vec![(var_name, VariableType::IllegalRecursion)],
@@ -269,7 +274,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         expr_type_instance: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.check_expr_want_type(WantTypeInstance::new_from_type_instance(expr_type_instance), expr)
+        self.check_expr_want_type(
+            WantTypeInstance::new_from_type_instance(expr_type_instance),
+            expr,
+        )
     }
 
     fn check_expr_want_type(
@@ -332,17 +340,21 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     self.resolve_inference_variable(unresolved_inference, tuple_have_type_instance)
                 }
                 CheckType::Check(want_type_instance) => {
-                    self.with_split_want_tuple(element_exprs.len(), want_type_instance,
-                |inner_self, split_want_type_instances| {
-                    // Check each element. split_tuple should have ensured that the counts match.
-                    assert!(element_exprs.len() == split_want_type_instances.len());
-                    split_want_type_instances
-                        .into_iter()
-                        .zip(element_exprs)
-                        .try_for_each(|(want_type_instance, expr)| {
-                            inner_self.check_expr_want_type(want_type_instance, expr)
-                        })
-                }) }
+                    self.with_split_want_tuple(
+                        element_exprs.len(),
+                        want_type_instance,
+                        |inner_self, split_want_type_instances| {
+                            // Check each element. split_tuple should have ensured that the counts match.
+                            assert!(element_exprs.len() == split_want_type_instances.len());
+                            split_want_type_instances
+                                .into_iter()
+                                .zip(element_exprs)
+                                .try_for_each(|(want_type_instance, expr)| {
+                                    inner_self.check_expr_want_type(want_type_instance, expr)
+                                })
+                        },
+                    )
+                }
             },
             E::IfThenElse(if_expr) => {
                 self.check_bool(&if_expr.cond_expr)?;
@@ -353,7 +365,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }
             E::Apply(apply_expr) => {
                 check_type.with_want_type_instance(|result_want_type_instance| {
-                    let param_type_instance = self.create_inference_variable_type_instance_at_current_scope();
+                    let param_type_instance =
+                        self.create_inference_variable_type_instance_at_current_scope();
                     let fn_want_type_instance = WantTypeInstance::func(
                         param_type_instance.clone(),
                         result_want_type_instance,
@@ -475,8 +488,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 Ok(vec![])
             }
             (pattern, None) => {
-                let (def_type, body_var_types) =
-                    self.infer_pattern_type_instance_and_variable_bindings_at_current_scope(pattern)?;
+                let (def_type, body_var_types) = self
+                    .infer_pattern_type_instance_and_variable_bindings_at_current_scope(pattern)?;
                 let def_var_types = if allow_recursion(def_expr) {
                     body_var_types.clone()
                 } else {
@@ -698,13 +711,17 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         &mut self,
         tuple_size: usize,
         tuple_want_type_instance: WantTypeInstance,
-        inner: F
+        inner: F,
     ) -> Result<(), Error>
-    where F: FnOnce(&mut Self, Vec<WantTypeInstance>) -> Result<(), Error>
-     {
+    where
+        F: FnOnce(&mut Self, Vec<WantTypeInstance>) -> Result<(), Error>,
+    {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_split_want_tuple(tuple_size, tuple_want_type_instance,
-            |_,split_want_type_instances| inner(self,split_want_type_instances ))
+        type_logic_context.with_split_want_tuple(
+            tuple_size,
+            tuple_want_type_instance,
+            |_, split_want_type_instances| inner(self, split_want_type_instances),
+        )
     }
 
     /* Pattern support */

@@ -188,7 +188,7 @@ pub enum TypeExpr {
     Var(TypeVarName),
     Func(Box<TypeExprFunc>),
     Apply(Box<TypeExprApply>),
-    ForAll(Box<TypeExprForAll>)
+    ForAll(Box<TypeExprForAll>),
 }
 
 #[derive(Debug, Clone)]
@@ -203,10 +203,10 @@ pub struct TypeExprApply {
     pub arg_type_exprs: Box<[TypeExpr]>,
 }
 
-#[derive(Debug,Clone)]
+#[derive(Debug, Clone)]
 pub struct TypeExprForAll {
     pub type_vars: Box<[TypeVarName]>,
-    pub sub_expr: TypeExpr
+    pub sub_expr: TypeExpr,
 }
 
 impl Parenthesized for TypeExpr {
@@ -247,10 +247,13 @@ impl TypeExpr {
     }
 
     fn for_all(type_vars: &[TypeVarName], sub_expr: TypeExpr) -> Self {
-        TypeExpr::ForAll(TypeExprForAll {
-            type_vars: type_vars.into(),
-            sub_expr
-        }.into())
+        TypeExpr::ForAll(
+            TypeExprForAll {
+                type_vars: type_vars.into(),
+                sub_expr,
+            }
+            .into(),
+        )
     }
 }
 
@@ -717,10 +720,10 @@ fn match_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypeParam>, 
 fn require_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Error<'a>> {
     parse_guarded(outer_tokens, |tokens| {
         let mut quantified_type_vars = Vec::new();
-        if match_token( tokens, TkForAll ) {
-            while !match_token(tokens, TkPeriod ) {
-                let type_var = require_type_var_name( tokens )?;
-                quantified_type_vars.push( type_var )
+        if match_token(tokens, TkForAll) {
+            while !match_token(tokens, TkPeriod) {
+                let type_var = require_type_var_name(tokens)?;
+                quantified_type_vars.push(type_var)
             }
         }
         let sub_expr = require_function_type_expr(tokens)?;
@@ -762,7 +765,10 @@ fn require_term_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExp
     })
 }
 
-fn apply_type_arguments<'a>(outer_tokens: &mut TokenSeq<'a>, head_type_expr: TypeExpr) -> Result<TypeExpr, Error<'a>> {
+fn apply_type_arguments<'a>(
+    outer_tokens: &mut TokenSeq<'a>,
+    head_type_expr: TypeExpr,
+) -> Result<TypeExpr, Error<'a>> {
     parse_guarded(outer_tokens, |tokens| {
         let mut arg_type_exprs = Vec::new();
         loop {
@@ -781,9 +787,9 @@ fn apply_type_arguments<'a>(outer_tokens: &mut TokenSeq<'a>, head_type_expr: Typ
                     let type_var_expr = TypeExpr::var(type_var_name);
                     arg_type_exprs.push(type_var_expr)
                 }
-                _ => break
+                _ => break,
             }
-        };
+        }
         if arg_type_exprs.is_empty() {
             Ok(head_type_expr)
         } else {

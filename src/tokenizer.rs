@@ -41,7 +41,7 @@ pub enum Token {
     TkElseIf,
     TkElse,
     TkDo,
-    TkForAll
+    TkForAll,
 }
 
 use Token::*;
@@ -104,7 +104,7 @@ static KEYWORDS: &[(Token, &str)] = &[
     (TkDo, "do"),
     (TkType, "type"),
     (TkDef, "def"),
-    (TkForAll, "forall")
+    (TkForAll, "forall"),
 ];
 
 fn scan_token<'a>(text: &mut &'a str) -> Result<TokenData<'a>, Error> {

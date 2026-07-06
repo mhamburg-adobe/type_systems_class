@@ -922,11 +922,7 @@ impl Context {
             ),
             // Instantiate have
             (_, TypeExpr::ForAll(have_for_all_expr)) => {
-                let instantiated_have_sub_expr = self.instantiate_type_vars(
-                    &have_for_all_expr.type_vars,
-                    &have_for_all_expr.sub_expr,
-                    ScopeDepth::MAX,
-                );
+                let instantiated_have_sub_expr = self.instantiate_for_all(have_for_all_expr, ScopeDepth::MAX);
                 self.check_want_have_instance(
                     pruned_want_instance,
                     TypeInstance::new_trust_me(instantiated_have_sub_expr),
@@ -1212,13 +1208,12 @@ impl Context {
         }
     }
 
-    fn instantiate_type_vars(
+    fn instantiate_for_all(
         &mut self,
-        type_vars: &[TypeVarName],
-        sub_expr: &MetaVarTypeExpr,
+        for_all_expr: &type_expr::ForAll<MetaVar>,
         at_scope_depth: ScopeDepth,
     ) -> MetaVarTypeExpr {
-        let instantiated_type_vars: Vec<(TypeVarName, MetaVarTypeExpr)> = type_vars
+        let instantiated_type_vars: Vec<(TypeVarName, MetaVarTypeExpr)> = for_all_expr.type_vars
             .iter()
             .map(|tv_name| {
                 (
@@ -1227,16 +1222,7 @@ impl Context {
                 )
             })
             .collect();
-        let instantiated_sub_expr = sub_expr.replace_free_type_vars(&instantiated_type_vars);
-        if let TypeExpr::ForAll(for_all_expr) = &instantiated_sub_expr {
-            self.instantiate_type_vars(
-                &for_all_expr.type_vars,
-                &for_all_expr.sub_expr,
-                at_scope_depth,
-            )
-        } else {
-            instantiated_sub_expr
-        }
+        for_all_expr.sub_expr.replace_free_type_vars(&instantiated_type_vars)
     }
 }
 

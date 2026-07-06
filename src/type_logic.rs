@@ -1393,20 +1393,21 @@ impl Context {
                 |inner_self, skolemized_want_sub_expr| {
                     inner_self.with_split_want_function_over_param_pattern(
                         WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
-                            skolemized_want_sub_expr
-                        )), pattern,
+                            skolemized_want_sub_expr,
+                        )),
+                        pattern,
                         inner,
                     )
                 },
             )
         } else {
-        let (param_type_instance, result_type_instance) =
-            self.split_function_type_instance(&fn_wanted_type_instance.tt)?;
-        let param_var_type_instances =
-            self.split_type_instance_over_pattern(param_type_instance, pattern)?;
-        let result_want_type_instance =
-            WantTypeInstance::new_from_type_instance(result_type_instance);
-        inner(self, param_var_type_instances, result_want_type_instance)
+            let (param_type_instance, result_type_instance) =
+                self.split_function_type_instance(&fn_wanted_type_instance.tt)?;
+            let param_var_type_instances =
+                self.split_type_instance_over_pattern(param_type_instance, pattern)?;
+            let result_want_type_instance =
+                WantTypeInstance::new_from_type_instance(result_type_instance);
+            inner(self, param_var_type_instances, result_want_type_instance)
         }
     }
 

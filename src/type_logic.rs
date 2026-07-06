@@ -1,7 +1,8 @@
 use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::names::{TypeName, TypeVarName, ValueName};
 use crate::pattern::Pattern;
-use crate::type_expr::TypeExpr;
+use crate::type_expr;
+use type_expr::TypeExpr;
 use crate::utils;
 use std::collections::HashMap;
 
@@ -911,9 +912,7 @@ impl Context {
                 }
             }
             // Deskolemize want
-            (TypeExpr::ForAll(want_for_all_expr), _) => self.with_skolemized_type_vars(
-                &want_for_all_expr.type_vars,
-                &want_for_all_expr.sub_expr,
+            (TypeExpr::ForAll(want_for_all_expr), _) => self.with_skolemized_for_all(want_for_all_expr,
                 |inner_self, skolemized_want_sub_expr| {
                     inner_self.check_want_have_instance(
                         TypeInstance::new_trust_me(skolemized_want_sub_expr),
@@ -1086,23 +1085,10 @@ impl Context {
     where
         F: FnOnce(&mut Self, Vec<WantTypeInstance>) -> Result<(), Error<E>>,
     {
-        if let TypeExpr::ForAll(for_all_expr) = &tuple_want_type_instance.tt.t {
-            self.with_skolemized_type_vars(
-                &for_all_expr.type_vars,
-                &for_all_expr.sub_expr,
-                |inner_self, skolemized_want_sub_expr| {
-                    inner_self.with_split_want_tuple(
-                        tuple_size,
-                        WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
-                            skolemized_want_sub_expr,
-                        )),
-                        inner,
-                    )
-                },
-            )
-        } else {
+        self.with_unquantified_want_type_instance(tuple_want_type_instance,
+        |inner_self,unquantified_tuple_want_type_instance|{
             let element_type_exprs =
-                self.split_type_expr_tuple(tuple_size, &tuple_want_type_instance.tt.t)?;
+                inner_self.split_type_expr_tuple(tuple_size, &unquantified_tuple_want_type_instance.tt.t)?;
             // We split a type instance -- something that is defined by not having type variables -- so the
             // pieces must not have type variables.
             let type_instance_elements: Vec<TypeInstance> = element_type_exprs
@@ -1113,8 +1099,8 @@ impl Context {
                 .into_iter()
                 .map(WantTypeInstance::new_from_type_instance)
                 .collect::<Vec<_>>();
-            inner(self, want_type_instance_elements)
-        }
+            inner(inner_self, want_type_instance_elements)
+        })
     }
 
     fn split_type_expr_tuple<E>(
@@ -1181,20 +1167,37 @@ impl Context {
         (TypeInstance::tuple(&elements), elements)
     }
 
-    fn with_skolemized_type_vars<E, F>(
+    fn with_unquantified_want_type_instance<E, F>(
         &mut self,
-        type_vars: &[TypeVarName],
-        sub_expr: &MetaVarTypeExpr,
+        want_type_instance: WantTypeInstance,
+        inner: F,
+    ) -> Result<(), Error<E>>
+    where
+        F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>>,
+    {
+        if let TypeExpr::ForAll(for_all_expr) = &want_type_instance.tt.t {
+                self.with_skolemized_for_all(for_all_expr,
+                |inner_self, skolemized_sub_expr| inner_self.with_unquantified_want_type_instance(
+                    WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(skolemized_sub_expr)), inner
+                ))
+        } else {
+            inner(self, want_type_instance)
+        }
+    }
+
+    fn with_skolemized_for_all<E, F>(
+        &mut self,
+        for_all_expr: &type_expr::ForAll<MetaVar>,
         inner: F,
     ) -> Result<(), Error<E>>
     where
         F: FnOnce(&mut Self, MetaVarTypeExpr) -> Result<(), Error<E>>,
     {
-        if type_vars.is_empty() {
-            inner(self, sub_expr.clone())
+        if for_all_expr.type_vars.is_empty() {
+            inner(self, for_all_expr.sub_expr.clone())
         } else {
             self.with_nested_scope(|inner_self| {
-                let skolemized_type_vars: Vec<(TypeVarName, MetaVarTypeExpr)> = type_vars
+                let skolemized_type_vars: Vec<(TypeVarName, MetaVarTypeExpr)> = for_all_expr.type_vars
                     .iter()
                     .map(|tv_name| {
                         (
@@ -1203,16 +1206,8 @@ impl Context {
                         )
                     })
                     .collect();
-                let skolemized_sub_expr = sub_expr.replace_free_type_vars(&skolemized_type_vars);
-                if let TypeExpr::ForAll(for_all_expr) = &skolemized_sub_expr {
-                    inner_self.with_skolemized_type_vars(
-                        &for_all_expr.type_vars,
-                        &for_all_expr.sub_expr,
-                        inner,
-                    )
-                } else {
+                let skolemized_sub_expr = for_all_expr.sub_expr.replace_free_type_vars(&skolemized_type_vars);
                     inner(inner_self, skolemized_sub_expr)
-                }
             })
         }
     }
@@ -1386,29 +1381,16 @@ impl Context {
             WantTypeInstance,
         ) -> Result<(), Error<E>>,
     {
-        if let TypeExpr::ForAll(for_all_expr) = &fn_wanted_type_instance.tt.t {
-            self.with_skolemized_type_vars(
-                &for_all_expr.type_vars,
-                &for_all_expr.sub_expr,
-                |inner_self, skolemized_want_sub_expr| {
-                    inner_self.with_split_want_function_over_param_pattern(
-                        WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
-                            skolemized_want_sub_expr,
-                        )),
-                        pattern,
-                        inner,
-                    )
-                },
-            )
-        } else {
+        self.with_unquantified_want_type_instance(fn_wanted_type_instance,
+        |inner_self, unquantified_fn_want_type_instance| {
             let (param_type_instance, result_type_instance) =
-                self.split_function_type_instance(&fn_wanted_type_instance.tt)?;
+                inner_self.split_function_type_instance(&unquantified_fn_want_type_instance.tt)?;
             let param_var_type_instances =
-                self.split_type_instance_over_pattern(param_type_instance, pattern)?;
+                inner_self.split_type_instance_over_pattern(param_type_instance, pattern)?;
             let result_want_type_instance =
                 WantTypeInstance::new_from_type_instance(result_type_instance);
-            inner(self, param_var_type_instances, result_want_type_instance)
-        }
+            inner(inner_self, param_var_type_instances, result_want_type_instance)
+        })
     }
 
     /* Inferring a pattern type and bindings is just a simple recursion over the pattern. */

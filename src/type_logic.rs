@@ -1291,12 +1291,12 @@ impl Context {
     where
         F: FnOnce(&mut Self, Vec<ActiveTypeVarEntry>, WantTypeInstance) -> Result<(), Error<E>>,
     {
-        self.with_nested_scope(|inner_ctx| {
+        self.with_nested_scope(|inner_self| {
             let (skolemized_type_instance, variable_replacements) =
-                inner_ctx.skolemize_type_decl(type_decl);
+                inner_self.skolemize_type_decl(type_decl);
             let want_type_instance =
                 WantTypeInstance::new_from_type_instance(skolemized_type_instance);
-            inner(inner_ctx, variable_replacements, want_type_instance)
+            inner(inner_self, variable_replacements, want_type_instance)
         })
     }
 }

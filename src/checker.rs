@@ -264,8 +264,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     fn infer_expr_type(&mut self, expr: &Expr) -> Result<HaveTypeInstance, Error> {
         // FIXME: Is this always fine to use as unscoped?
-        self.with_unresolved_inference(|inner_ctx, unresolved_inference| {
-            inner_ctx.check_expr(CheckType::infer(unresolved_inference), expr)
+        self.with_unresolved_inference(|inner_self, unresolved_inference| {
+            inner_self.check_expr(CheckType::infer(unresolved_inference), expr)
         })
     }
 
@@ -289,8 +289,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     }
 
     fn check_expr_type_decl(&mut self, type_decl: TypeDecl, def_expr: &Expr) -> Result<(), Error> {
-        self.with_type_decl_as_want_type_instance(&type_decl, |inner_ctx2, want_type_instance| {
-            inner_ctx2.check_expr_want_type(want_type_instance, def_expr)
+        self.with_type_decl_as_want_type_instance(&type_decl, |inner_self, want_type_instance| {
+            inner_self.check_expr_want_type(want_type_instance, def_expr)
         })
     }
 
@@ -393,8 +393,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     self.with_split_want_function_over_param_pattern(
                         want_type_instance,
                         &lambda_expr.param_pat,
-                        |inner_ctx, param_var_bindings, result_want_type_instance| {
-                            inner_ctx.with_vars_check_expr_want_type(
+                        |inner_self, param_var_bindings, result_want_type_instance| {
+                            inner_self.with_vars_check_expr_want_type(
                                 param_var_bindings,
                                 result_want_type_instance,
                                 &lambda_expr.body_expr,
@@ -518,8 +518,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         check_type: CheckType,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_vars(var_types, |inner_ctx| {
-            inner_ctx.check_expr(check_type, expr)
+        self.with_vars(var_types, |inner_self| {
+            inner_self.check_expr(check_type, expr)
         })
     }
 
@@ -529,8 +529,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         expr_type_instance: TypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_vars(var_types, |inner_ctx| {
-            inner_ctx.check_expr_type(expr_type_instance, expr)
+        self.with_vars(var_types, |inner_self| {
+            inner_self.check_expr_type(expr_type_instance, expr)
         })
     }
 
@@ -540,8 +540,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         expr_want_type_instance: WantTypeInstance,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_vars(var_types, |inner_ctx| {
-            inner_ctx.check_expr_want_type(expr_want_type_instance, expr)
+        self.with_vars(var_types, |inner_self| {
+            inner_self.check_expr_want_type(expr_want_type_instance, expr)
         })
     }
 
@@ -551,8 +551,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         type_decl: TypeDecl,
         expr: &Expr,
     ) -> Result<(), Error> {
-        self.with_vars(var_types, |inner_ctx| {
-            inner_ctx.check_expr_type_decl(type_decl, expr)
+        self.with_vars(var_types, |inner_self| {
+            inner_self.check_expr_type_decl(type_decl, expr)
         })
     }
 
@@ -561,7 +561,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         var_types: Vec<VariableBinding>,
         expr: &Expr,
     ) -> Result<HaveTypeInstance, Error> {
-        self.with_vars(var_types, |inner_ctx| inner_ctx.infer_expr_type(expr))
+        self.with_vars(var_types, |inner_self| inner_self.infer_expr_type(expr))
     }
 
     /* with_vars is similar to with_pattern_element in that it makes variable names
@@ -663,8 +663,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         type_logic_context.with_type_decl_as_want_type_instance(
             type_decl,
             |_, variable_replacements, want_type_instance| {
-                self.with_active_type_vars(variable_replacements, |inner_ctx| {
-                    inner(inner_ctx, want_type_instance)
+                self.with_active_type_vars(variable_replacements, |inner_self| {
+                    inner(inner_self, want_type_instance)
                 })
             },
         )

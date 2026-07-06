@@ -359,18 +359,18 @@ impl ActiveTypeVarEntry {
 does not implement clone.  */
 
 pub struct WantTypeInstance {
-    tt: TypeInstance,
+    t: TypeInstance,
 }
 
 impl WantTypeInstance {
     pub fn new_from_unresolved_inference(unresolved_inference: UnresolvedInference) -> Self {
         Self {
-            tt: unresolved_inference.convert_to_inference_variable_type_instance(),
+            t: unresolved_inference.convert_to_inference_variable_type_instance(),
         }
     }
 
     pub fn new_from_type_instance(type_instance: TypeInstance) -> Self {
-        Self { tt: type_instance }
+        Self { t: type_instance }
     }
 
     pub fn unit() -> Self {
@@ -390,7 +390,7 @@ impl WantTypeInstance {
     pub fn func(param_type_instance: TypeInstance, result_want_type_instance: Self) -> Self {
         Self::new_from_type_instance(TypeInstance::func(
             param_type_instance,
-            result_want_type_instance.tt,
+            result_want_type_instance.t,
         ))
     }
 
@@ -401,7 +401,7 @@ impl WantTypeInstance {
     where
         F: FnOnce(Self, Self) -> Result<(), Error<E>>,
     {
-        let other = Self::new_from_type_instance(self.tt.clone());
+        let other = Self::new_from_type_instance(self.t.clone());
         inner(self, other)
     }
 }
@@ -410,30 +410,30 @@ impl WantTypeInstance {
 constraints on them.  */
 
 pub struct HaveTypeInstance {
-    tt: TypeInstance,
+    t: TypeInstance,
 }
 
 impl HaveTypeInstance {
     pub fn new_from_type_instance(type_instance: TypeInstance) -> Self {
-        Self { tt: type_instance }
+        Self { t: type_instance }
     }
 
     pub fn convert_to_type_instance(self) -> TypeInstance {
-        self.tt
+        self.t
     }
 
     pub fn func(param_type_instance: TypeInstance, result_have_type_instance: Self) -> Self {
         /* The parameter of a functional have type instance can be anything. The result must be a have type instance. */
         Self::new_from_type_instance(TypeInstance::func(
             param_type_instance,
-            result_have_type_instance.tt,
+            result_have_type_instance.t,
         ))
     }
 
     pub fn tuple(elements: Vec<Self>) -> Self {
         let elements_type_instances: Vec<TypeInstance> = elements
             .into_iter()
-            .map(|have_element| have_element.tt)
+            .map(|have_element| have_element.t)
             .collect();
         Self::new_from_type_instance(TypeInstance::tuple(&elements_type_instances))
     }
@@ -585,7 +585,7 @@ impl Context {
         unresolved_inference: UnresolvedInference,
         proposed_resolution: HaveTypeInstance,
     ) -> Result<(), Error<E>> {
-        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution.tt)
+        match self.try_resolve_inference(unresolved_inference.inference_id, &proposed_resolution.t)
         {
             ResolutionResult::Success => Ok(()),
             ResolutionResult::BadResolution(error) => Err(error),
@@ -791,7 +791,7 @@ impl Context {
         &mut self,
         have_type_instance: HaveTypeInstance,
     ) -> GlobalTypeDecl {
-        let pruned = self.prune_resolved_inferences(have_type_instance.tt);
+        let pruned = self.prune_resolved_inferences(have_type_instance.t);
         let mut synthetic_variables: HashMap<InferenceId, GlobalTypeDeclExpr> = HashMap::new();
         let mut synthetic_counter = 0;
         let type_decl_expr = pruned.t.bind(&mut |mv| match &mv {
@@ -851,7 +851,7 @@ impl Context {
         want_type_instance: WantTypeInstance,
         have_type_instance: HaveTypeInstance,
     ) -> Result<(), Error<E>> {
-        self.check_want_have_instance(want_type_instance.tt, have_type_instance.tt)
+        self.check_want_have_instance(want_type_instance.t, have_type_instance.t)
     }
 
     fn check_want_have_instance<E>(
@@ -1088,7 +1088,7 @@ impl Context {
             |inner_self, unquantified_tuple_want_type_instance| {
                 let element_type_exprs = inner_self.split_type_expr_tuple(
                     tuple_size,
-                    &unquantified_tuple_want_type_instance.tt.t,
+                    &unquantified_tuple_want_type_instance.t.t,
                 )?;
                 // We split a type instance -- something that is defined by not having type variables -- so the
                 // pieces must not have type variables.
@@ -1177,7 +1177,7 @@ impl Context {
     where
         F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>>,
     {
-        if let TypeExpr::ForAll(for_all_expr) = &want_type_instance.tt.t {
+        if let TypeExpr::ForAll(for_all_expr) = &want_type_instance.t.t {
             self.with_skolemized_for_all(for_all_expr, |inner_self, skolemized_sub_expr| {
                 inner_self.with_unquantified_want_type_instance(
                     WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
@@ -1387,7 +1387,7 @@ impl Context {
             fn_wanted_type_instance,
             |inner_self, unquantified_fn_want_type_instance| {
                 let (param_type_instance, result_type_instance) = inner_self
-                    .split_function_type_instance(&unquantified_fn_want_type_instance.tt)?;
+                    .split_function_type_instance(&unquantified_fn_want_type_instance.t)?;
                 let param_var_type_instances =
                     inner_self.split_type_instance_over_pattern(param_type_instance, pattern)?;
                 let result_want_type_instance =

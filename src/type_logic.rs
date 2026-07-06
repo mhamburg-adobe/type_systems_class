@@ -358,40 +358,36 @@ impl ActiveTypeVarEntry {
 does not implement clone.  */
 
 pub struct WantTypeInstance {
-    t: TypeInstance,
+    tt: TypeInstance,
 }
 
 impl WantTypeInstance {
     pub fn new_from_unresolved_inference(unresolved_inference: UnresolvedInference) -> Self {
         Self {
-            t: unresolved_inference.convert_to_inference_variable_type_instance(),
+            tt: unresolved_inference.convert_to_inference_variable_type_instance(),
         }
+    }
+
+    pub fn new_from_type_instance(type_instance: TypeInstance) -> Self {
+        Self { tt : type_instance }
     }
 
     pub fn unit() -> Self {
-        Self {
-            t: TypeInstance::unit(),
-        }
+        Self::new_from_type_instance( TypeInstance::unit() )
     }
 
     pub fn named(type_name: TypeName) -> Self {
-        Self {
-            t: TypeInstance::named(type_name),
-        }
+        Self::new_from_type_instance(TypeInstance::named(type_name))
     }
 
     fn meta_var(mv: MetaVar) -> Self {
-        Self {
-            t: TypeInstance::meta_var(mv),
-        }
+        Self::new_from_type_instance(TypeInstance::meta_var(mv))
     }
     /* We can construct a want type instance by placing a normal type
     instance ahead of it. */
 
     pub fn func(param_type_instance: TypeInstance, result_want_type_instance: Self) -> Self {
-        Self {
-            t: TypeInstance::func(param_type_instance, result_want_type_instance.t),
-        }
+        Self::new_from_type_instance(TypeInstance::func(param_type_instance, result_want_type_instance.tt))
     }
 
     /* We can clone a want type instance and flow it down two branches
@@ -401,7 +397,7 @@ impl WantTypeInstance {
     where
         F: FnOnce(Self, Self) -> Result<(), Error<E>>,
     {
-        let other = Self { t: self.t.clone() };
+        let other = Self::new_from_type_instance(self.tt.clone());
         inner(self, other)
     }
 }
@@ -850,7 +846,7 @@ impl Context {
     where
         F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>>,
     {
-        inner(self, WantTypeInstance { t: type_instance })
+        inner(self, WantTypeInstance::new_from_type_instance(type_instance))
     }
 }
 
@@ -873,7 +869,7 @@ impl Context {
         want_type_instance: WantTypeInstance,
         have_type_instance: HaveTypeInstance) -> Result<(), Error<E>>
     {
-        self.check_want_have_instance( want_type_instance.t, have_type_instance.t )
+        self.check_want_have_instance( want_type_instance.tt, have_type_instance.t )
     }
 
     fn check_want_have_instance<E>(
@@ -1068,10 +1064,10 @@ impl Context {
         tuple_size: usize,
         tuple_want_type_instance: WantTypeInstance,
     ) -> Result<Vec<TypeInstance>, Error<E>> {
-        self.split_type_instance_tuple(tuple_size, &tuple_want_type_instance.t)
+        self.split_type_instance_tuple(tuple_size, &tuple_want_type_instance.tt)
     }
 
-    pub fn split_type_instance_tuple<E>(
+    fn split_type_instance_tuple<E>(
         &mut self,
         tuple_size: usize,
         type_instance: &TypeInstance,
@@ -1340,7 +1336,7 @@ impl Context {
         ) -> Result<(), Error<E>>,
     {
         let (param_type_instance, result_type_instance) =
-            self.split_function_type_instance(&fn_wanted_type_instance.t)?;
+            self.split_function_type_instance(&fn_wanted_type_instance.tt)?;
         let param_var_type_instances =
             self.split_type_instance_over_pattern(param_type_instance, pattern)?;
         self.with_want_type_instance(

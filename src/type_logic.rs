@@ -1101,29 +1101,19 @@ impl Context {
                 },
             )
         } else {
-            let type_instance_elements =
-                self.split_type_instance_tuple(tuple_size, &tuple_want_type_instance.tt)?;
+        let element_type_exprs = self.split_type_expr_tuple(tuple_size, &tuple_want_type_instance.tt.t)?;
+        // We split a type instance -- something that is defined by not having type variables -- so the
+        // pieces must not have type variables.
+        let type_instance_elements: Vec<TypeInstance> = element_type_exprs
+            .into_iter()
+            .map(TypeInstance::new_trust_me)
+            .collect();
             let want_type_instance_elements = type_instance_elements
                 .into_iter()
                 .map(WantTypeInstance::new_from_type_instance)
                 .collect::<Vec<_>>();
             inner(self, want_type_instance_elements)
         }
-    }
-
-    fn split_type_instance_tuple<E>(
-        &mut self,
-        tuple_size: usize,
-        type_instance: &TypeInstance,
-    ) -> Result<Vec<TypeInstance>, Error<E>> {
-        let element_exprs = self.split_type_expr_tuple(tuple_size, &type_instance.t)?;
-        // We split a type instance -- something that is defined by not having type variables -- so the
-        // pieces must not have type variables.
-        let element_instances = element_exprs
-            .into_iter()
-            .map(TypeInstance::new_trust_me)
-            .collect();
-        Ok(element_instances)
     }
 
     fn split_type_expr_tuple<E>(

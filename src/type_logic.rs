@@ -387,9 +387,9 @@ impl WantTypeInstance {
     /* We can construct a want type instance by placing a normal type
     instance ahead of it. */
 
-    pub fn func(param_type_instance: TypeInstance, result_want_type_instance: Self) -> Self {
+    pub fn func(param_have_type_instance: HaveTypeInstance, result_want_type_instance: Self) -> Self {
         Self::new_from_type_instance(TypeInstance::func(
-            param_type_instance,
+            param_have_type_instance.t,
             result_want_type_instance.t,
         ))
     }
@@ -409,6 +409,7 @@ impl WantTypeInstance {
 /* We similarly wrap have type instances so that we can force further
 constraints on them.  */
 
+#[derive(Clone)]
 pub struct HaveTypeInstance {
     t: TypeInstance,
 }
@@ -416,10 +417,6 @@ pub struct HaveTypeInstance {
 impl HaveTypeInstance {
     pub fn new_from_type_instance(type_instance: TypeInstance) -> Self {
         Self { t: type_instance }
-    }
-
-    pub fn convert_to_type_instance(self) -> TypeInstance {
-        self.t
     }
 
     pub fn func(param_type_instance: TypeInstance, result_have_type_instance: Self) -> Self {
@@ -544,8 +541,9 @@ impl Context {
         TypeInstance::meta_var(self.create_inference_variable_meta_var(at_scope_depth))
     }
 
-    pub fn create_inference_variable_type_instance_at_current_scope(&mut self) -> TypeInstance {
-        TypeInstance::meta_var(self.create_inference_variable_meta_var(self.current_scope_depth))
+    pub fn create_inference_variable_want_have_type_instances_at_current_scope(&mut self) -> (WantTypeInstance, HaveTypeInstance) {
+        let type_instance = TypeInstance::meta_var(self.create_inference_variable_meta_var(self.current_scope_depth));
+        (WantTypeInstance::new_from_type_instance(type_instance.clone()), HaveTypeInstance::new_from_type_instance(type_instance))
     }
 
     fn create_inference_variable_type_expr(

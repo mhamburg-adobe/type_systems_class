@@ -217,9 +217,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 }
                 None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
             },
-            Some(VariableType::HaveInstance(have_type_instance)) => {
-                Ok(have_type_instance)
-            }
+            Some(VariableType::HaveInstance(have_type_instance)) => Ok(have_type_instance),
             Some(VariableType::Declaration(type_decl)) => {
                 Ok(self.instantiate_type_decl_unscoped(&type_decl))
             }
@@ -364,10 +362,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 check_type.with_want_type_instance(|result_want_type_instance| {
                     let (want_param_type_instance, have_param_type_instance) =
                         self.create_inference_variable_want_have_type_instances_at_current_scope();
-                    let fn_want_type_instance = WantTypeInstance::func(
-                        have_param_type_instance,
-                        result_want_type_instance,
-                    );
+                    let fn_want_type_instance =
+                        WantTypeInstance::func(have_param_type_instance, result_want_type_instance);
                     self.check_expr_want_type(fn_want_type_instance, &apply_expr.fn_expr)?;
                     self.check_expr_want_type(want_param_type_instance, &apply_expr.arg_expr)
                 })
@@ -493,7 +489,11 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     disallow_recursion(&body_var_types)
                 };
                 /* Check the definition before the body so that we prefer left-to-right. */
-                self.with_vars_check_expr_want_type(def_var_types, WantTypeInstance::new_from_type_instance(def_type), def_expr)?;
+                self.with_vars_check_expr_want_type(
+                    def_var_types,
+                    WantTypeInstance::new_from_type_instance(def_type),
+                    def_expr,
+                )?;
                 Ok(body_var_types)
             }
             (pattern, Some(type_decl)) => {
@@ -603,7 +603,9 @@ fn disallow_recursion<V: Clone>(
 
 impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     /* Create an inference variable at the current type scope. */
-    fn create_inference_variable_want_have_type_instances_at_current_scope(&mut self) -> (WantTypeInstance, HaveTypeInstance) {
+    fn create_inference_variable_want_have_type_instances_at_current_scope(
+        &mut self,
+    ) -> (WantTypeInstance, HaveTypeInstance) {
         self.type_logic_context
             .get_mut()
             .create_inference_variable_want_have_type_instances_at_current_scope()
@@ -687,7 +689,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             fn_want_type_instance,
             param_pat,
             |_, param_bindings, result_want_type_instance| {
-                let param_var_bindings = utils::map_second(param_bindings, VariableType::new_from_type_instance);
+                let param_var_bindings =
+                    utils::map_second(param_bindings, VariableType::new_from_type_instance);
                 inner(self, param_var_bindings, result_want_type_instance)
             },
         )
@@ -733,7 +736,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .type_logic_context
             .get_mut()
             .infer_pattern_type_instance_and_bindings_at_current_scope(pattern)?;
-        let variable_bindings = utils::map_second(variable_instances, VariableType::new_from_type_instance);
+        let variable_bindings =
+            utils::map_second(variable_instances, VariableType::new_from_type_instance);
         Ok((type_instance, variable_bindings))
     }
 

@@ -1372,22 +1372,6 @@ impl Context {
         self.infer_pattern_type_instance_and_bindings(pattern, self.current_scope_depth)
     }
 
-    /* Split a type declaration over a pattern returning a mapping from pattern variable names
-    to type declarations. We could do this by inferring the pattern type and then unifying but
-    our unification logic strives to keep free type variables out of the unification path and
-    this case specifically needs to include free type variables.  */
-
-    pub fn split_type_decl_over_pattern<E>(
-        &mut self,
-        type_decl: &TypeDecl,
-        pattern: &Pattern,
-    ) -> Result<Vec<(ValueName, TypeDecl)>, Error<E>> {
-        let variable_exprs =
-            self.split_type_expr_over_pattern(type_decl.type_expr.clone(), pattern)?;
-        let variable_decls = utils::map_second(variable_exprs, TypeDecl::new);
-        Ok(variable_decls)
-    }
-
     /* We can split a wanted function type into a collection of type instance
     bindings for the variables in the function type and wanted type instance
     for the result. This will skolemize a quantified type if necessary to

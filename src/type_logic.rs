@@ -397,6 +397,11 @@ impl WantTypeInstance {
         ))
     }
 
+    pub fn tuple(elements: Vec<WantTypeInstance>) -> Self {
+        let type_instances = elements.into_iter().map(|want| want.t).collect::<Vec<_>>();
+        Self::new_from_type_instance(TypeInstance::tuple(&type_instances))
+    }
+
     /* We can clone a want type instance and flow it down two branches
     for type checking. */
 

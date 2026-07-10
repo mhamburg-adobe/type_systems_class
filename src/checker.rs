@@ -1,3 +1,7 @@
+// FIXME: We should treat the variables stack as a path to skolem exposure.
+// This could be based on pushing a nested context around variable usage. Either
+// way, we want to adjust the reachability depth for any active variables.
+
 /* Type Checker */
 
 use crate::expr;

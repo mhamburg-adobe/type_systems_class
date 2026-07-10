@@ -216,3 +216,9 @@ def check_local_and_quantified_lambda =
         let qqlam : t -> ( t, t ) = lam y => ( y, y ) end;
         ( qlam, qqlam, x, qlam x, qlam ( x, x ), qqlam x )
     end
+
+def delayed =
+    lam () => add #Int #Int end
+
+def uncurried_add =
+    lam ( x, y ) => add x y end

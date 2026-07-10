@@ -201,7 +201,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     /* We now have the pieces we need in order to handle variable instantiation. */
 
-    fn instantiate_var(&mut self, var_name: &ValueName) -> Result<HaveTypeInstance, Error> {
+    fn instantiate_named_value(&mut self, var_name: &ValueName) -> Result<HaveTypeInstance, Error> {
         // Ugh: We use cloned below to get the borrow checker to stop thinking
         // that self is in use. If we just leave opt_var_type as a reference,
         // then it could be a reference inside self which means that it is
@@ -323,7 +323,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         use Expr as E;
         match expr {
             E::Var(var_name) => {
-                let instantiated = self.instantiate_var(var_name)?;
+                let instantiated = self.instantiate_named_value(var_name)?;
                 self.check_have_type(check_type, instantiated)
             }
             E::Const(type_name) => {

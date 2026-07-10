@@ -145,6 +145,7 @@ signaling an illegal recursion. */
 enum VariableType {
     HaveInstance(HaveTypeInstance),
     Declaration(TypeDecl),
+    PatternProjection(Rc<Pattern>,ValueName,Rc<TypeDecl>),
     IllegalRecursion,
 }
 
@@ -233,6 +234,21 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }
             VariableType::IllegalRecursion => {
                 Err(Error::Ext(ErrorExt::IllegalRecursion(var_name.clone())))
+            }
+            VariableType::PatternProjection(pattern,element_name,base_type_decl) => {
+                // The base type according to the type declaration
+                let base_have_type_instance = self.instantiate_type_decl_unscoped(base_type_decl.as_ref() );
+                // The types according to the pattern
+                let (pattern_want_type_instance, var_have_types) = self.construct_pattern_want_type_instance_and_variable_have_types(&pattern)?;
+                match var_have_types.into_iter().find(|(bound_name,_)| *bound_name == element_name) {
+                    None => Err(Error::Ext(ErrorExt::VariableNotFound(element_name))),
+                    Some((_, have_type_instance)) => {
+                        // Unify base_have_type_instance with the want type instance 
+                        self.check_want_have(pattern_want_type_instance, base_have_type_instance)?;
+                        // And extract the have type instance from it
+                        Ok(have_type_instance)
+                    }
+                } 
             }
         }
     }
@@ -481,53 +497,24 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 Ok(body_var_types)
             }
             // Handle the cases for which we have a type declaration
-            (Some(type_decl), Pattern::Blank(_)) => {
-                // We need to check the definition expression against the
-                //declared type but there are no variables that will expose
-                // the defined value.
-                self.check_expr_type_decl(type_decl, def_expr)?;
-                Ok(vec![])
-            }
-            (Some(type_decl), Pattern::Var(var_name)) => {
-                // NOTE: This is actually the same as the typed pattern case but it is optimized
-                // for clarity
-                self.check_possibly_recursive_var_definition(
-                    var_name.clone(),
-                    type_decl.clone(),
-                    def_expr,
-                )?;
-                Ok(vec![(
-                    var_name.clone(),
-                    VariableType::Declaration(type_decl),
-                )])
-            }
-            // Handle unit and general patterns
-            // FIXME: This can go away
-            (Some(type_decl), Pattern::Unit) => {
-                // Make sure the declared type satisfies unit
-                let instantiated_decl_type = self.instantiate_type_decl_unscoped(&type_decl);
-                self.check_want_have(WantTypeInstance::unit(), instantiated_decl_type)?;
-                // Check that the definition expression satisfies the type declaration.
-                // Note that we have no variables to declare for the definition...
-                self.check_expr_type_decl(type_decl, def_expr)?;
-                // ...or the body
-                Ok(vec![])
-            }
             (Some(type_decl), pattern) => {
                 // Check that the declared type when instantiated would satisfy the pattern.
                 // The variable bindings don't work here because we the type declaration means that
                 // the let bound type may be polymorphic and hence we will need to rebind for
                 // each usage.
-                let ( pattern_want_type_instance, _ ) = self.construct_pattern_want_type_instance_and_variable_bindings(pattern)?;
+                let ( pattern_want_type_instance, pattern_have_types ) = self.construct_pattern_want_type_instance_and_variable_have_types(pattern)?;
                 let instantiated_type_decl = self.instantiate_type_decl_unscoped(&type_decl);
                 self.check_want_have( pattern_want_type_instance,instantiated_type_decl)?;
-                let body_var_types = self.split_type_decl_over_pattern(&type_decl, pattern)?;
+                // We use pattern_have_types to build the variable bindings
+                let rc_pattern: Rc<Pattern> = Rc::new(pattern.clone());
+                let rc_type_decl : Rc<TypeDecl> = Rc::new(type_decl);
+                let body_var_types = pattern_have_types.into_iter().map(|(pat_var_name,_)| (pat_var_name.clone(), VariableType::PatternProjection(rc_pattern.clone(), pat_var_name, rc_type_decl.clone()))).collect::<Vec<_>>();
                 let def_var_types = if allow_recursion(def_expr) {
                     body_var_types.clone()
                 } else {
                     disallow_recursion(&body_var_types)
                 };
-                self.with_vars_check_expr_type_decl(def_var_types, type_decl, def_expr)?;
+                self.with_vars_check_expr_type_decl(def_var_types, (*rc_type_decl).clone(), def_expr)?;
                 Ok(body_var_types)
             }
         }
@@ -536,13 +523,20 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     /* Given a pattern but no specific wanted type, we infer the type we want for the pattern
     and the corresponding bindings. */
 
-    fn construct_pattern_want_type_instance_and_variable_bindings(&mut self, pattern: &Pattern) -> Result<(WantTypeInstance,Vec<VariableBinding>), Error> {
-        let mut var_bindings = Vec::with_capacity(1);
-        let want_type_instance = self.do_construct_pattern_want_type_instance_and_variable_bindings(&mut var_bindings, pattern)?;
-        Ok((want_type_instance, var_bindings))
+    fn construct_pattern_want_type_instance_and_variable_bindings(&mut self, pattern: &Pattern) -> Result<(WantTypeInstance, Vec<VariableBinding>), Error> {
+        let ( pattern_want_type_instance, pattern_var_have_types ) =
+            self.construct_pattern_want_type_instance_and_variable_have_types(pattern)?;
+        let var_bindings = utils::map_second( pattern_var_have_types, VariableType::HaveInstance);
+        Ok(( pattern_want_type_instance, var_bindings))
     }
 
-    fn do_construct_pattern_want_type_instance_and_variable_bindings(&mut self, var_bindings: &mut Vec<VariableBinding>, pattern: &Pattern) -> Result<WantTypeInstance,Error> {
+    fn construct_pattern_want_type_instance_and_variable_have_types(&mut self, pattern: &Pattern) -> Result<(WantTypeInstance,Vec<(ValueName, HaveTypeInstance)>), Error> {
+        let mut var_have_types = Vec::with_capacity(1);
+        let want_type_instance = self.do_construct_pattern_want_type_instance_and_variable_have_types(&mut var_have_types, pattern)?;
+        Ok((want_type_instance, var_have_types))
+    }
+
+    fn do_construct_pattern_want_type_instance_and_variable_have_types(&mut self, var_have_types: &mut Vec<(ValueName, HaveTypeInstance)>, pattern: &Pattern) -> Result<WantTypeInstance,Error> {
         match pattern {
             Pattern::Unit => Ok(WantTypeInstance::unit()),
             Pattern::Blank(_) => {
@@ -550,17 +544,17 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 Ok(want_type_instance)
             }
             Pattern::Var(var_name) => {
-                if var_bindings.iter().any(|(bound_name,_)| bound_name == var_name) {
+                if var_have_types.iter().any(|(bound_name,_)| bound_name == var_name) {
                     return Err(Error::RepeatedVariableNameInPattern(var_name.clone()))
                 }
                 let (want_type_instance, have_type_instance ) = self.create_inference_variable_want_have_type_instances_at_current_scope();
-                var_bindings.push((var_name.clone(), VariableType::HaveInstance(have_type_instance)));
+                var_have_types.push((var_name.clone(), have_type_instance));
                 Ok(want_type_instance)
             }
             Pattern::Tuple(pattern_elements) => {
                 let element_want_types : Vec<WantTypeInstance> =
                     pattern_elements.iter()
-                    .map(|element| self.do_construct_pattern_want_type_instance_and_variable_bindings( var_bindings, element))
+                    .map(|element| self.do_construct_pattern_want_type_instance_and_variable_have_types( var_have_types, element))
                 .collect::<Result<Vec<WantTypeInstance>,Error>>()?;
                 Ok(WantTypeInstance::tuple(element_want_types))
             }
@@ -772,19 +766,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     }
 
     /* Pattern support */
-
-    fn split_type_decl_over_pattern(
-        &mut self,
-        type_decl: &TypeDecl,
-        pattern: &Pattern,
-    ) -> Result<Vec<VariableBinding>, Error> {
-        let variable_decls = self
-            .type_logic_context
-            .get_mut()
-            .split_type_decl_over_pattern(type_decl, pattern)?;
-        let variable_bindings = utils::map_second(variable_decls, VariableType::Declaration);
-        Ok(variable_bindings)
-    }
 
     fn infer_pattern_type_instance_and_variable_bindings_at_current_scope(
         &mut self,

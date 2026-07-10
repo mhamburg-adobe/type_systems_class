@@ -221,11 +221,17 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 }
                 None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
             },
-            Some(VariableType::HaveInstance(have_type_instance)) => Ok(have_type_instance),
-            Some(VariableType::Declaration(type_decl)) => {
+            Some(var_type) => self.instantiate_var_type( var_name, var_type ),
+        }
+    }
+
+    fn instantiate_var_type(&mut self, var_name: &ValueName, var_type: VariableType ) -> Result<HaveTypeInstance,Error> {
+        match var_type {
+            VariableType::HaveInstance(have_type_instance) => Ok(have_type_instance),
+            VariableType::Declaration(type_decl) => {
                 Ok(self.instantiate_type_decl_unscoped(&type_decl))
             }
-            Some(VariableType::IllegalRecursion) => {
+            VariableType::IllegalRecursion => {
                 Err(Error::Ext(ErrorExt::IllegalRecursion(var_name.clone())))
             }
         }

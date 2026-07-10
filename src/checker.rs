@@ -145,7 +145,7 @@ signaling an illegal recursion. */
 enum VariableType {
     HaveInstance(HaveTypeInstance),
     Declaration(TypeDecl),
-    PatternProjection(Rc<Pattern>, ValueName, Rc<TypeDecl>),
+    PatternProjection(Pattern, ValueName, TypeDecl),
     IllegalRecursion,
 }
 
@@ -222,35 +222,34 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 }
                 None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
             },
-            Some(var_type) => self.instantiate_var_type(var_name, var_type),
+            Some(var_type) => self.instantiate_var_type(var_name, &var_type),
         }
     }
 
     fn instantiate_var_type(
         &mut self,
         var_name: &ValueName,
-        var_type: VariableType,
+        var_type: &VariableType,
     ) -> Result<HaveTypeInstance, Error> {
         match var_type {
-            VariableType::HaveInstance(have_type_instance) => Ok(have_type_instance),
+            VariableType::HaveInstance(have_type_instance) => Ok(have_type_instance.clone()),
             VariableType::Declaration(type_decl) => {
-                Ok(self.instantiate_type_decl_unscoped(&type_decl))
+                Ok(self.instantiate_type_decl_unscoped(type_decl))
             }
             VariableType::IllegalRecursion => {
                 Err(Error::Ext(ErrorExt::IllegalRecursion(var_name.clone())))
             }
             VariableType::PatternProjection(pattern, element_name, base_type_decl) => {
                 // The base type according to the type declaration
-                let base_have_type_instance =
-                    self.instantiate_type_decl_unscoped(base_type_decl.as_ref());
+                let base_have_type_instance = self.instantiate_type_decl_unscoped(base_type_decl);
                 // The types according to the pattern
                 let (pattern_want_type_instance, var_have_types) =
-                    self.construct_pattern_want_type_instance_and_variable_have_types(&pattern)?;
+                    self.construct_pattern_want_type_instance_and_variable_have_types(pattern)?;
                 match var_have_types
                     .into_iter()
-                    .find(|(bound_name, _)| *bound_name == element_name)
+                    .find(|(bound_name, _)| bound_name == element_name)
                 {
-                    None => Err(Error::Ext(ErrorExt::VariableNotFound(element_name))),
+                    None => Err(Error::Ext(ErrorExt::VariableNotFound(element_name.clone()))),
                     Some((_, have_type_instance)) => {
                         // Unify base_have_type_instance with the want type instance
                         self.check_want_have(pattern_want_type_instance, base_have_type_instance)?;
@@ -520,17 +519,15 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 let instantiated_type_decl = self.instantiate_type_decl_unscoped(&type_decl);
                 self.check_want_have(pattern_want_type_instance, instantiated_type_decl)?;
                 // We use pattern_have_types to build the variable bindings
-                let rc_pattern: Rc<Pattern> = Rc::new(pattern.clone());
-                let rc_type_decl: Rc<TypeDecl> = Rc::new(type_decl);
                 let body_var_types = pattern_have_types
                     .into_iter()
                     .map(|(pat_var_name, _)| {
                         (
                             pat_var_name.clone(),
                             VariableType::PatternProjection(
-                                rc_pattern.clone(),
+                                pattern.clone(),
                                 pat_var_name,
-                                rc_type_decl.clone(),
+                                type_decl.clone(),
                             ),
                         )
                     })
@@ -540,11 +537,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 } else {
                     disallow_recursion(&body_var_types)
                 };
-                self.with_vars_check_expr_type_decl(
-                    def_var_types,
-                    (*rc_type_decl).clone(),
-                    def_expr,
-                )?;
+                self.with_vars_check_expr_type_decl(def_var_types, type_decl, def_expr)?;
                 Ok(body_var_types)
             }
         }

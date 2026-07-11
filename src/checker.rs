@@ -86,7 +86,7 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-use type_logic::{HaveTypeInstance, TypeDecl, TypeInstance, UnresolvedInference, WantTypeInstance};
+use type_logic::{TypeDecl, WantTypeInstance, HaveTypeInstance, UnresolvedInference};
 
 /* Most of our checking handles both a check path and an inference path. They
 use much the same logic but the inference path potentially exploits the fact
@@ -152,10 +152,6 @@ enum VariableType {
 impl VariableType {
     fn new_from_have_type_instance(have_type_instance: HaveTypeInstance) -> Self {
         Self::HaveInstance(have_type_instance)
-    }
-
-    fn new_from_type_instance(type_instance: TypeInstance) -> Self {
-        Self::new_from_have_type_instance(HaveTypeInstance::new_from_type_instance(type_instance))
     }
 }
 
@@ -414,18 +410,26 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 }
                 CheckType::Check(want_type_instance) => {
                     // We split the want type as a function and then check its logic.
-                    self.with_split_want_function_over_param_pattern(
-                        want_type_instance,
-                        &lambda_expr.param_pat,
-                        |inner_self, param_var_bindings, result_want_type_instance| {
+                    self.with_split_want_function(want_type_instance,
+                    |inner_self, param_have_type_instance, result_want_type_instance| {
+                        let ( param_pat_want_type_instance, param_pat_have_types ) =
+                            /* Check the parameter type against the pattern type.  */
+                            inner_self.construct_pattern_want_type_instance_and_variable_have_types(&lambda_expr.param_pat)?;
+                            inner_self.check_want_have(param_pat_want_type_instance,param_have_type_instance.clone())?;
+                            /* But we then build the variables as projections on the parameter type. */
+                            let param_pat_var_bindings =
+                                param_pat_have_types.into_iter()
+                                .map(|(var_name, _)| ( var_name.clone(),
+                                    VariableType::PatternProjection(lambda_expr.param_pat.clone(),
+                                                var_name, VariableType::HaveInstance(param_have_type_instance.clone()).into())))
+                                .collect::<Vec<_>>();
+                            /* Now check the body of the functions. */
                             inner_self.with_vars_check_expr_want_type(
-                                param_var_bindings,
+                                param_pat_var_bindings,
                                 result_want_type_instance,
                                 &lambda_expr.body_expr,
                             )
-                        },
-                    )
-                }
+                    })}
             },
             E::LetPat(let_pat_expr) => {
                 let body_var_bindings = self.check_let_pat_def(
@@ -549,7 +553,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     ) -> Result<(WantTypeInstance, Vec<VariableBinding>), Error> {
         let (pattern_want_type_instance, pattern_var_have_types) =
             self.construct_pattern_want_type_instance_and_variable_have_types(pattern)?;
-        let var_bindings = utils::map_second(pattern_var_have_types, VariableType::HaveInstance);
+        let var_bindings = utils::map_second(pattern_var_have_types, VariableType::new_from_have_type_instance);
         Ok((pattern_want_type_instance, var_bindings))
     }
 
@@ -773,23 +777,19 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     /* Split a want type instance into a paramter and a result want type instance.
     Further split the parameter type instance into a set of variable bindings. */
 
-    fn with_split_want_function_over_param_pattern<F>(
+    fn with_split_want_function<F>(
         &mut self,
         fn_want_type_instance: WantTypeInstance,
-        param_pat: &Pattern,
         inner: F,
     ) -> Result<(), Error>
     where
-        F: FnOnce(&mut Self, Vec<VariableBinding>, WantTypeInstance) -> Result<(), Error>,
+        F: FnOnce(&mut Self, HaveTypeInstance, WantTypeInstance) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_split_want_function_over_param_pattern(
+        type_logic_context.with_split_want_function(
             fn_want_type_instance,
-            param_pat,
-            |_, param_bindings, result_want_type_instance| {
-                let param_var_bindings =
-                    utils::map_second(param_bindings, VariableType::new_from_type_instance);
-                inner(self, param_var_bindings, result_want_type_instance)
+            |_, param_have_type_instance, result_want_type_instance| {
+                inner(self, param_have_type_instance, result_want_type_instance)
             },
         )
     }

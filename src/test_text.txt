@@ -222,3 +222,15 @@ def delayed =
 
 def uncurried_add =
     lam ( x, y ) => add x y end
+
+def bad_pattern_param : a -> ( Int, String ) =
+    lam ( x, y ) => ( #Int, #String ) end
+
+def good_pattern_param : ( a, b ) -> ( Int, String ) =
+    lam ( x, y ) => ( #Int, #String ) end
+
+def inferred_good_pattern_param =
+    lam ( x, ( u, v ) ) => ( #Int, #String ) end
+
+def complex_good_pattern_param =
+    lam ( x, ( u, v ) ) => ( add x v, u ) end

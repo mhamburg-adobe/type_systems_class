@@ -605,6 +605,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         }
     }
 
+    /* Wrap variable registration around expression checks. */
+
     fn with_vars_check_expr(
         &mut self,
         var_types: Vec<VariableBinding>,

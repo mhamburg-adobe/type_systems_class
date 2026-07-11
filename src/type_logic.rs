@@ -427,10 +427,10 @@ impl HaveTypeInstance {
         Self { t: type_instance }
     }
 
-    pub fn func(param_type_instance: TypeInstance, result_have_type_instance: Self) -> Self {
+    pub fn func(param_want_type_instance: WantTypeInstance, result_have_type_instance: Self) -> Self {
         /* The parameter of a functional have type instance can be anything. The result must be a have type instance. */
         Self::new_from_type_instance(TypeInstance::func(
-            param_type_instance,
+            param_want_type_instance.t,
             result_have_type_instance.t,
         ))
     }

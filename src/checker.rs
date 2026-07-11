@@ -404,15 +404,12 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }
             E::Lambda(lambda_expr) => match check_type {
                 CheckType::Infer(unresolved_inference) => {
-                    let (param_pat_type_instance, param_var_bindings) = self
-                        .infer_pattern_type_instance_and_variable_bindings_at_current_scope(
-                            &lambda_expr.param_pat,
-                        )?;
+                    let (param_pat_want_type_instance, param_pat_var_bindings) = self.construct_pattern_want_type_instance_and_variable_bindings(&lambda_expr.param_pat)?;
                     // We create the param and result types and then use inference to fill them in.
                     let result_have_type_instance =
-                        self.with_vars_infer_expr_type(param_var_bindings, &lambda_expr.body_expr)?;
+                        self.with_vars_infer_expr_type(param_pat_var_bindings, &lambda_expr.body_expr)?;
                     let func_have_type_instance =
-                        HaveTypeInstance::func(param_pat_type_instance, result_have_type_instance);
+                        HaveTypeInstance::func(param_pat_want_type_instance, result_have_type_instance);
                     self.resolve_inference_variable(unresolved_inference, func_have_type_instance)
                 }
                 CheckType::Check(want_type_instance) => {

@@ -1349,29 +1349,6 @@ structural type with the declared type -- if any -- and thereby producing a proj
 variable. */
 
 impl Context {
-    /* If we don't have a type declaraton, we can synthesize a type from the pattern itself. */
-
-    fn infer_pattern_type_instance_and_bindings<E>(
-        &mut self,
-        pattern: &Pattern,
-        at_scope_depth: ScopeDepth,
-    ) -> Result<(TypeInstance, Vec<(ValueName, TypeInstance)>), Error<E>> {
-        let mut variable_instances = Vec::with_capacity(pattern.iter_vars().count());
-        let type_instance = self.do_infer_pattern_type_instance_and_bindings(
-            &mut variable_instances,
-            pattern,
-            at_scope_depth,
-        )?;
-        Ok((type_instance, variable_instances))
-    }
-
-    pub fn infer_pattern_type_instance_and_bindings_at_current_scope<E>(
-        &mut self,
-        pattern: &Pattern,
-    ) -> Result<(TypeInstance, Vec<(ValueName, TypeInstance)>), Error<E>> {
-        self.infer_pattern_type_instance_and_bindings(pattern, self.current_scope_depth)
-    }
-
     /* We can split a wanted function type into a collection of type instance
     bindings for the variables in the function type and wanted type instance
     for the result. This will skolemize a quantified type if necessary to
@@ -1406,40 +1383,6 @@ impl Context {
                 )
             },
         )
-    }
-
-    /* Inferring a pattern type and bindings is just a simple recursion over the pattern. */
-
-    fn do_infer_pattern_type_instance_and_bindings<E>(
-        &mut self,
-        variable_instances: &mut Vec<(ValueName, TypeInstance)>,
-        pattern: &Pattern,
-        at_scope_depth: ScopeDepth,
-    ) -> Result<TypeInstance, Error<E>> {
-        use Pattern as P;
-        match pattern {
-            P::Blank(_) => Ok(self.create_inference_variable_type_instance(at_scope_depth)),
-            P::Unit => Ok(TypeInstance::unit()),
-            P::Var(var_name) => {
-                check_pattern_var_does_not_already_exist(variable_instances, var_name)?;
-                let type_instance = self.create_inference_variable_type_instance(at_scope_depth);
-                variable_instances.push((var_name.clone(), type_instance.clone()));
-                Ok(type_instance)
-            }
-            P::Tuple(elements) => {
-                let type_instances: Vec<TypeInstance> = elements
-                    .iter()
-                    .map(|e| {
-                        self.do_infer_pattern_type_instance_and_bindings(
-                            variable_instances,
-                            e,
-                            at_scope_depth,
-                        )
-                    })
-                    .collect::<Result<Vec<TypeInstance>, Error<E>>>()?;
-                Ok(TypeInstance::tuple(&type_instances))
-            }
-        }
     }
 
     fn split_function_type_instance<E>(

@@ -809,21 +809,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         )
     }
 
-    /* Pattern support */
-
-    fn infer_pattern_type_instance_and_variable_bindings_at_current_scope(
-        &mut self,
-        pattern: &Pattern,
-    ) -> Result<(TypeInstance, Vec<VariableBinding>), Error> {
-        let (type_instance, variable_instances) = self
-            .type_logic_context
-            .get_mut()
-            .infer_pattern_type_instance_and_bindings_at_current_scope(pattern)?;
-        let variable_bindings =
-            utils::map_second(variable_instances, VariableType::new_from_type_instance);
-        Ok((type_instance, variable_bindings))
-    }
-
     /* We can convert a lexical GlobalTypeDecl into a TypeDecl replacing any type
     variables already in scope with their current binding. */
 

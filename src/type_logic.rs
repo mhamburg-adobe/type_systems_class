@@ -417,7 +417,10 @@ impl HaveTypeInstance {
         Self { t: type_instance }
     }
 
-    pub fn func(param_want_type_instance: WantTypeInstance, result_have_type_instance: Self) -> Self {
+    pub fn func(
+        param_want_type_instance: WantTypeInstance,
+        result_have_type_instance: Self,
+    ) -> Self {
         /* The parameter of a functional have type instance can be anything. The result must be a have type instance. */
         Self::new_from_type_instance(TypeInstance::func(
             param_want_type_instance.t,
@@ -1341,11 +1344,7 @@ impl Context {
         inner: F,
     ) -> Result<(), Error<E>>
     where
-        F: FnOnce(
-            &mut Self,
-            HaveTypeInstance,
-            WantTypeInstance,
-        ) -> Result<(), Error<E>>,
+        F: FnOnce(&mut Self, HaveTypeInstance, WantTypeInstance) -> Result<(), Error<E>>,
     {
         self.with_unquantified_want_type_instance(
             fn_wanted_type_instance,

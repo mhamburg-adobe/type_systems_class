@@ -86,7 +86,7 @@ with inference variables and skolem constants. Inference variables
 represent types to be solved for. Skolem constants represent specific
 but unknown types. These have no (free) type variables. */
 
-use type_logic::{TypeDecl, WantTypeInstance, HaveTypeInstance, UnresolvedInference};
+use type_logic::{HaveTypeInstance, TypeDecl, UnresolvedInference, WantTypeInstance};
 
 /* Most of our checking handles both a check path and an inference path. They
 use much the same logic but the inference path potentially exploits the fact
@@ -237,7 +237,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }
             VariableType::PatternProjection(pattern, element_name, base_type_decl) => {
                 // The base type according to the type declaration
-                let base_have_type_instance = self.instantiate_var_type(element_name, base_type_decl)?;
+                let base_have_type_instance =
+                    self.instantiate_var_type(element_name, base_type_decl)?;
                 // The types according to the pattern
                 let (pattern_want_type_instance, var_have_types) =
                     self.construct_pattern_want_type_instance_and_variable_have_types(pattern)?;
@@ -400,12 +401,19 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }
             E::Lambda(lambda_expr) => match check_type {
                 CheckType::Infer(unresolved_inference) => {
-                    let (param_pat_want_type_instance, param_pat_var_bindings) = self.construct_pattern_want_type_instance_and_variable_bindings(&lambda_expr.param_pat)?;
+                    let (param_pat_want_type_instance, param_pat_var_bindings) = self
+                        .construct_pattern_want_type_instance_and_variable_bindings(
+                            &lambda_expr.param_pat,
+                        )?;
                     // We create the param and result types and then use inference to fill them in.
-                    let result_have_type_instance =
-                        self.with_vars_infer_expr_type(param_pat_var_bindings, &lambda_expr.body_expr)?;
-                    let func_have_type_instance =
-                        HaveTypeInstance::func(param_pat_want_type_instance, result_have_type_instance);
+                    let result_have_type_instance = self.with_vars_infer_expr_type(
+                        param_pat_var_bindings,
+                        &lambda_expr.body_expr,
+                    )?;
+                    let func_have_type_instance = HaveTypeInstance::func(
+                        param_pat_want_type_instance,
+                        result_have_type_instance,
+                    );
                     self.resolve_inference_variable(unresolved_inference, func_have_type_instance)
                 }
                 CheckType::Check(want_type_instance) => {
@@ -429,7 +437,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                                 result_want_type_instance,
                                 &lambda_expr.body_expr,
                             )
-                    })}
+                    })
+                }
             },
             E::LetPat(let_pat_expr) => {
                 let body_var_bindings = self.check_let_pat_def(
@@ -553,7 +562,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     ) -> Result<(WantTypeInstance, Vec<VariableBinding>), Error> {
         let (pattern_want_type_instance, pattern_var_have_types) =
             self.construct_pattern_want_type_instance_and_variable_have_types(pattern)?;
-        let var_bindings = utils::map_second(pattern_var_have_types, VariableType::new_from_have_type_instance);
+        let var_bindings = utils::map_second(
+            pattern_var_have_types,
+            VariableType::new_from_have_type_instance,
+        );
         Ok((pattern_want_type_instance, var_bindings))
     }
 

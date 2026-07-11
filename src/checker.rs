@@ -145,7 +145,7 @@ signaling an illegal recursion. */
 enum VariableType {
     HaveInstance(HaveTypeInstance),
     Declaration(TypeDecl),
-    PatternProjection(Pattern, ValueName, TypeDecl),
+    PatternProjection(Pattern, ValueName, Box<VariableType>),
     IllegalRecursion,
 }
 
@@ -241,7 +241,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             }
             VariableType::PatternProjection(pattern, element_name, base_type_decl) => {
                 // The base type according to the type declaration
-                let base_have_type_instance = self.instantiate_type_decl_unscoped(base_type_decl);
+                let base_have_type_instance = self.instantiate_var_type(element_name, base_type_decl)?;
                 // The types according to the pattern
                 let (pattern_want_type_instance, var_have_types) =
                     self.construct_pattern_want_type_instance_and_variable_have_types(pattern)?;
@@ -524,7 +524,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                             VariableType::PatternProjection(
                                 pattern.clone(),
                                 pat_var_name,
-                                type_decl.clone(),
+                                VariableType::Declaration(type_decl.clone()).into(),
                             ),
                         )
                     })

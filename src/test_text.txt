@@ -234,3 +234,8 @@ def inferred_good_pattern_param =
 
 def complex_good_pattern_param =
     lam ( x, ( u, v ) ) => ( add x v, u ) end
+
+def concat =
+    lam f g =>
+        lam x => g (f x) end
+    end

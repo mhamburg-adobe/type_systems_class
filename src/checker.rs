@@ -310,7 +310,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     }
 
     fn infer_expr_type(&mut self, expr: &Expr) -> Result<HaveTypeInstance, Error> {
-        // FIXME: Is this always fine to use as unscoped?
         self.with_unresolved_inference_at_current_scope_depth(|inner_self, unresolved_inference| {
             inner_self.check_expr(CheckType::infer(unresolved_inference), expr)
         })

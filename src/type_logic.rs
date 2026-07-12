@@ -572,12 +572,14 @@ impl Context {
         self.inferences[inference_id.id].reachable_from_depth
     }
 
-    pub fn with_unresolved_inference<E, F>(&mut self, inner: F) -> Result<HaveTypeInstance, E>
+    pub fn with_unresolved_inference_at_current_scope_depth<E, F>(&mut self, inner: F) -> Result<HaveTypeInstance, E>
     where
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), E>,
     {
-        // Until we release it, this is unreachable, so we use max scope depth.
-        let inference_id = self.create_inference_id(ScopeDepth::MAX);
+        // This function is going to return type information tied from the resolution
+        // (if any) of this inference. That puts it at risk for leakng a skolem
+        // constant. Hence, create the id at the current scope.
+        let inference_id = self.create_inference_id(self.current_scope_depth);
         inner(self, UnresolvedInference { inference_id })?;
         // Do a little pruning in case this inference existed only to be resolved.
         match self.get_opt_resolution(inference_id) {

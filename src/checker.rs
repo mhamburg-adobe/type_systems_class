@@ -2,6 +2,16 @@
 // This could be based on pushing a nested context around variable usage. Either
 // way, we want to adjust the reachability depth for any active variables.
 
+// FIXME: Review inference variable skolem depth decisions -- particularly for the new
+// pattern logic. Essentially, we need to assign a level for anything that
+// escapes the current scope depth or could enable data to escape to this scope
+// depth — e.g., via variables. On the other hand, when we just use it to
+// instantiate and then mix it with a want type, we do not need a scope depth because
+// it will escape via the want type. In other words, want types need to be "rooted"
+// but have types do not. This is true even when we choose to resolve a have
+// instance because it still cannot escape unless the have instance came from a
+// variable binding.
+
 /* Type Checker */
 
 use crate::expr;
@@ -301,7 +311,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     fn infer_expr_type(&mut self, expr: &Expr) -> Result<HaveTypeInstance, Error> {
         // FIXME: Is this always fine to use as unscoped?
-        self.with_unresolved_inference(|inner_self, unresolved_inference| {
+        self.with_unresolved_inference_at_current_scope_depth(|inner_self, unresolved_inference| {
             inner_self.check_expr(CheckType::infer(unresolved_inference), expr)
         })
     }
@@ -725,7 +735,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .create_inference_variable_want_have_type_instances_at_current_scope()
     }
 
-    fn with_unresolved_inference<F>(&mut self, inner: F) -> Result<HaveTypeInstance, Error>
+    fn with_unresolved_inference_at_current_scope_depth<F>(&mut self, inner: F) -> Result<HaveTypeInstance, Error>
     where
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), Error>,
     {
@@ -733,7 +743,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         // type logic context.
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
         type_logic_context
-            .with_unresolved_inference(|_, unresolved_inference| inner(self, unresolved_inference))
+            .with_unresolved_inference_at_current_scope_depth(|_, unresolved_inference| inner(self, unresolved_inference))
     }
 
     /* Resolve an unresolved inference variable thereby eating the unresolved inference. */

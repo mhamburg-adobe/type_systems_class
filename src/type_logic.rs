@@ -1301,7 +1301,7 @@ impl Context {
 scope and so operates via callbacks. */
 
 impl Context {
-    fn instantiate_type_decl(
+    fn instantiate_type_decl_at_scope_depth(
         &mut self,
         type_decl: &TypeDecl,
         at_scope_depth: ScopeDepth,
@@ -1314,7 +1314,7 @@ impl Context {
     }
 
     pub fn instantiate_type_decl_unscoped(&mut self, type_decl: &TypeDecl) -> HaveTypeInstance {
-        self.instantiate_type_decl(type_decl, ScopeDepth::MAX)
+        self.instantiate_type_decl_at_scope_depth(type_decl, ScopeDepth::MAX)
     }
 
     fn skolemize_type_decl(

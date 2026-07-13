@@ -964,11 +964,11 @@ impl Context {
 
     /* Pruning want and have type instances just needs to rewrap after pruning. */
 
-    fn prune_want_type_instance(&self, want_type_instance: WantTypeInstance ) -> WantTypeInstance {
+    fn prune_want_type_instance(&self, want_type_instance: WantTypeInstance) -> WantTypeInstance {
         WantTypeInstance::new_from_type_instance(self.prune_instance(want_type_instance.t))
     }
 
-    fn prune_have_type_instance(&self, want_type_instance: HaveTypeInstance ) -> HaveTypeInstance {
+    fn prune_have_type_instance(&self, want_type_instance: HaveTypeInstance) -> HaveTypeInstance {
         HaveTypeInstance::new_from_type_instance(self.prune_instance(want_type_instance.t))
     }
 
@@ -1207,18 +1207,19 @@ impl Context {
 
     fn convert_to_pruned_unquantified_have_type_instance_unscoped(
         &mut self,
-        have_type_instance: HaveTypeInstance
+        have_type_instance: HaveTypeInstance,
     ) -> HaveTypeInstance {
         let pruned_have_type_instance = self.prune_have_type_instance(have_type_instance);
         if let MetaVarTypeExpr::ForAll(have_for_all_expr) = &pruned_have_type_instance.t.t {
             let have_instantiated_sub_expr =
                 self.instantiate_have_for_all_unscoped(have_for_all_expr);
             // We had no free type variable before — a valid instance becomes a valid instance
-            let instantiated_have_type_instance =
-            HaveTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
-                have_instantiated_sub_expr,
-            ));
-            self.convert_to_pruned_unquantified_have_type_instance_unscoped(instantiated_have_type_instance)
+            let instantiated_have_type_instance = HaveTypeInstance::new_from_type_instance(
+                TypeInstance::new_trust_me(have_instantiated_sub_expr),
+            );
+            self.convert_to_pruned_unquantified_have_type_instance_unscoped(
+                instantiated_have_type_instance,
+            )
         } else {
             pruned_have_type_instance
         }
@@ -1243,7 +1244,7 @@ impl Context {
                 )
             })
         } else {
-            inner( self, pruned_want_type_instance )
+            inner(self, pruned_want_type_instance)
         }
     }
 
@@ -1279,7 +1280,7 @@ impl Context {
 
     fn instantiate_have_for_all_unscoped(
         &mut self,
-        have_for_all_expr: &type_expr::ForAll<MetaVar>
+        have_for_all_expr: &type_expr::ForAll<MetaVar>,
     ) -> MetaVarTypeExpr {
         let instantiated_type_vars: Vec<(TypeVarName, MetaVarTypeExpr)> = have_for_all_expr
             .type_vars
@@ -1381,10 +1382,9 @@ impl Context {
         fn_have_type_instance: HaveTypeInstance,
     ) -> Result<(WantTypeInstance, HaveTypeInstance), Error<E>> {
         // Remove quantification through instantiation. We use maximal (unscoped) inference
-        // variables because they are not paths that make data reachable. 
-        let pruned_unquantified_have_type_instance = self.convert_to_pruned_unquantified_have_type_instance_unscoped(
-            fn_have_type_instance
-        );
+        // variables because they are not paths that make data reachable.
+        let pruned_unquantified_have_type_instance =
+            self.convert_to_pruned_unquantified_have_type_instance_unscoped(fn_have_type_instance);
         match &pruned_unquantified_have_type_instance.t.t {
             MetaVarTypeExpr::Func(func_expr) => Ok((
                 WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
@@ -1422,9 +1422,9 @@ impl Context {
             | MetaVarTypeExpr::Ext(MetaVar::Skolem(_))
             | MetaVarTypeExpr::Apply(_)
             | MetaVarTypeExpr::ForAll(_)
-            | MetaVarTypeExpr::Named(_) => {
-                Err(Error::TypeIsNotAFunction(pruned_unquantified_have_type_instance.t))
-            }
+            | MetaVarTypeExpr::Named(_) => Err(Error::TypeIsNotAFunction(
+                pruned_unquantified_have_type_instance.t,
+            )),
         }
     }
 

@@ -259,86 +259,8 @@ impl<X: Clone> TypeExpr<X> {
         self.bind(&mut |x| TypeExpr::ext(f(x)))
     }
 
-    /* We also provide a way to bind or map to a result type so we can fail. */
-
-    pub fn bind_result<Y: Clone, F, E>(&self, f: &mut F) -> Result<TypeExpr<Y>, E>
-    where
-        F: FnMut(&X) -> Result<TypeExpr<Y>, E>,
-    {
-        match self {
-            Self::Ext(x) => f(x),
-            Self::Unit => Ok(TypeExpr::Unit),
-            Self::Named(type_name) => Ok(TypeExpr::named(type_name.clone())),
-            Self::TypeVar(type_var_name) => Ok(TypeExpr::type_var(type_var_name.clone())),
-            Self::Tuple(elements) => elements
-                .iter()
-                .map(|element| element.bind_result(f))
-                .collect::<Result<Vec<TypeExpr<Y>>, E>>()
-                .map(TypeExpr::tuple),
-            Self::Func(func) => {
-                let param = func.param.bind_result(f)?;
-                let result = func.result.bind_result(f)?;
-                Ok(TypeExpr::func(param, result))
-            }
-            Self::Apply(apply) => {
-                let constructor = apply.constructor.bind_result(f)?;
-                let arg = apply.arg.bind_result(f)?;
-                Ok(TypeExpr::apply(constructor, arg))
-            }
-            Self::ForAll(for_all) => {
-                let sub_expr = for_all.sub_expr.bind_result(f)?;
-                Ok(TypeExpr::for_all(&for_all.type_vars, sub_expr))
-            }
-        }
-    }
-
-    pub fn map_result<Y: Clone, E, F>(&self, f: &mut F) -> Result<TypeExpr<Y>, E>
-    where
-        F: FnMut(&X) -> Result<Y, E>,
-    {
-        self.bind_result(&mut |x| f(x).map(TypeExpr::ext))
-    }
-
-    /* And a version working with optional results. (DEFERRED: This should be unifiable but the
-    Rust APIs to do so are reportedly unstable.) */
-
-    pub fn bind_option<Y: Clone, F>(&self, f: &mut F) -> Option<TypeExpr<Y>>
-    where
-        F: FnMut(&X) -> Option<TypeExpr<Y>>,
-    {
-        match self {
-            Self::Ext(x) => f(x),
-            Self::Unit => Some(TypeExpr::Unit),
-            Self::Named(type_name) => Some(TypeExpr::named(type_name.clone())),
-            Self::TypeVar(type_var_name) => Some(TypeExpr::type_var(type_var_name.clone())),
-            Self::Tuple(elements) => elements
-                .iter()
-                .map(|element| element.bind_option(f))
-                .collect::<Option<Vec<TypeExpr<Y>>>>()
-                .map(TypeExpr::tuple),
-            Self::Func(func) => {
-                let param = func.param.bind_option(f)?;
-                let result = func.result.bind_option(f)?;
-                Some(TypeExpr::func(param, result))
-            }
-            Self::Apply(apply) => {
-                let constructor = apply.constructor.bind_option(f)?;
-                let arg = apply.arg.bind_option(f)?;
-                Some(TypeExpr::apply(constructor, arg))
-            }
-            Self::ForAll(for_all) => {
-                let sub_expr = for_all.sub_expr.bind_option(f)?;
-                Some(TypeExpr::for_all(&for_all.type_vars, sub_expr))
-            }
-        }
-    }
-
-    pub fn map_option<Y: Clone, F>(&self, f: &mut F) -> Option<TypeExpr<Y>>
-    where
-        F: FnMut(&X) -> Option<Y>,
-    {
-        self.bind_option(&mut |x| f(x).map(TypeExpr::ext))
-    }
+    /* We could also provide a way to bind or map to a result type so we can fail.
+    We do not, however, use these at this point, so we remove them.  */
 }
 
 /* Iterate the extensions */

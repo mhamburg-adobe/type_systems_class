@@ -535,33 +535,39 @@ impl Context {
         MetaVar::Inference(self.create_inference_id(at_scope_depth))
     }
 
-    fn create_inference_variable_type_instance(
+    fn create_inference_variable_type_instance_at_scope_depth(
         &mut self,
         at_scope_depth: ScopeDepth,
     ) -> TypeInstance {
         TypeInstance::meta_var(self.create_inference_variable_meta_var(at_scope_depth))
     }
 
+    fn create_inference_variable_type_instance_at_current_scope(
+        &mut self,
+    ) -> TypeInstance {
+        self.create_inference_variable_type_instance_at_scope_depth(self.current_scope_depth)
+    }
+
+    fn create_inference_variable_type_instance_unscoped(
+        &mut self,
+    ) -> TypeInstance {
+        self.create_inference_variable_type_instance_at_scope_depth(ScopeDepth::MAX)
+    }
+
     pub fn create_inference_variable_want_have_type_instances_at_current_scope(
         &mut self,
     ) -> (WantTypeInstance, HaveTypeInstance) {
-        let type_instance = TypeInstance::meta_var(
-            self.create_inference_variable_meta_var(self.current_scope_depth),
-        );
+        let type_instance = self.create_inference_variable_type_instance_at_current_scope();
         (
             WantTypeInstance::new_from_type_instance(type_instance.clone()),
             HaveTypeInstance::new_from_type_instance(type_instance),
         )
     }
 
-    fn create_inference_variable_type_expr(
-        &mut self,
-        at_scope_depth: ScopeDepth,
-    ) -> MetaVarTypeExpr {
+    fn create_inference_variable_type_expr_unscoped(&mut self) -> MetaVarTypeExpr {
         /* We create the type instance and de-reference because it's logic is
         more restrictive about what it can create. */
-        self.create_inference_variable_type_instance(at_scope_depth)
-            .t
+        self.create_inference_variable_type_instance_unscoped().t
     }
 
     fn get_opt_resolution(&self, inference_id: InferenceId) -> Option<TypeInstance> {
@@ -1097,7 +1103,7 @@ impl Context {
 /* Tuple support */
 
 impl Context {
-    pub fn with_split_want_tuple<E, F>(
+    pub fn with_split_tuple_want_type_instance<E, F>(
         &mut self,
         tuple_size: usize,
         tuple_want_type_instance: WantTypeInstance,
@@ -1127,27 +1133,24 @@ impl Context {
                     }
                     MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
                         // Pruned inference inference should be unresolved, so try to resolve it.
-                        let element_type_exprs: Vec<MetaVarTypeExpr> =
+                        let element_type_instances: Vec<TypeInstance> =
                             std::iter::repeat_with(|| {
-                                inner_self.create_inference_variable_type_expr(ScopeDepth::MAX)
+                                inner_self.create_inference_variable_type_instance_unscoped()
                             })
                             .take(tuple_size)
                             .collect::<Vec<_>>();
-                        let tuple_type_expr = MetaVarTypeExpr::tuple(element_type_exprs.clone());
-                        let tuple_type_instance = TypeInstance::new_trust_me(tuple_type_expr);
+                        let tuple_type_instance = TypeInstance::tuple(&element_type_instances);
                         match inner_self.try_resolve_inference(*inference_id, &tuple_type_instance)
                         {
                             ResolutionResult::Success => inner(
                                 inner_self,
-                                element_type_exprs
-                                    .iter()
-                                    .map(MetaVarTypeExpr::clone)
-                                    .map(TypeInstance::new_trust_me)
+                                element_type_instances
+                                    .into_iter()
                                     .map(WantTypeInstance::new_from_type_instance)
                                     .collect::<Vec<_>>(),
                             ),
                             ResolutionResult::AlreadyResolved(resolution) => inner_self
-                                .with_split_want_tuple(
+                                .with_split_tuple_want_type_instance(
                                     tuple_size,
                                     WantTypeInstance::new_from_type_instance(resolution),
                                     inner,
@@ -1252,7 +1255,7 @@ impl Context {
             .map(|tv_name| {
                 (
                     tv_name.clone(),
-                    self.create_inference_variable_type_expr(ScopeDepth::MAX),
+                    self.create_inference_variable_type_expr_unscoped(),
                 )
             })
             .collect();
@@ -1363,9 +1366,9 @@ impl Context {
                 // We create the inference variables at the maximum depth and will rely on the inference
                 // resolution to adjust that reachable depth.
                 let param_type_instance =
-                    self.create_inference_variable_type_instance(ScopeDepth::MAX);
+                    self.create_inference_variable_type_instance_unscoped();
                 let result_type_instance =
-                    self.create_inference_variable_type_instance(ScopeDepth::MAX);
+                    self.create_inference_variable_type_instance_unscoped();
                 let func_type_instance =
                     TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
                 match self.try_resolve_inference(*inference_id, &func_type_instance) {
@@ -1406,50 +1409,40 @@ impl Context {
         self.with_pruned_unquantified_want_type_instance(
             fn_wanted_type_instance,
             |inner_self, pruned_unquantified_fn_want_type_instance| {
-                let (param_type_instance, result_type_instance) = inner_self
-                    .split_function_type_instance(pruned_unquantified_fn_want_type_instance.t)?;
-                inner(
-                    inner_self,
-                    HaveTypeInstance::new_from_type_instance(param_type_instance),
-                    WantTypeInstance::new_from_type_instance(result_type_instance),
-                )
+                match &pruned_unquantified_fn_want_type_instance.t.t {
+                    MetaVarTypeExpr::Func(func_type_expr) => {
+                        inner(inner_self,
+                            HaveTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(func_type_expr.param.clone())),
+                            WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(func_type_expr.result.clone())))
+                    }
+                    MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
+                        // Assume we have an unresolved inference (since we pruned) and try to resolve
+                        // it with a newly created function.
+                        let param_type_instance = inner_self.create_inference_variable_type_instance_unscoped();
+                        let result_type_instance = inner_self.create_inference_variable_type_instance_unscoped();
+                        let fn_type_instance = TypeInstance::func(param_type_instance.clone(),result_type_instance.clone());
+                        match inner_self.try_resolve_inference(*inference_id, &fn_type_instance ) {
+                            ResolutionResult::Success =>
+                                inner(inner_self, HaveTypeInstance::new_from_type_instance(param_type_instance),
+                                    WantTypeInstance::new_from_type_instance(result_type_instance)),
+                            ResolutionResult::BadResolution(error) => Err(error),
+                            ResolutionResult::AlreadyResolved(resolution) =>
+                                inner_self.with_split_function_want_type_instance(
+                                    WantTypeInstance::new_from_type_instance(resolution),
+                                    inner)
+                        }
+                    }
+                    MetaVarTypeExpr::Unit
+                    | MetaVarTypeExpr::Named(_)
+                    | MetaVarTypeExpr::TypeVar(_)
+                    | MetaVarTypeExpr::Apply(_)
+                    | MetaVarTypeExpr::Tuple(_)
+                    | MetaVarTypeExpr::ForAll(_)
+                    | MetaVarTypeExpr::Ext(MetaVar::Skolem(_)) => {
+                        Err(Error::TypeIsNotAFunction(pruned_unquantified_fn_want_type_instance.t))
+                    }
+                }
             },
         )
-    }
-
-    fn split_function_type_instance<E>(
-        &mut self,
-        entry_type_instance: TypeInstance,
-    ) -> Result<(TypeInstance, TypeInstance), Error<E>> {
-        let pruned_type_instance = self.prune_instance(entry_type_instance);
-        match &pruned_type_instance.t {
-            TypeExpr::Func(func_type_expr) => Ok((
-                TypeInstance::new_trust_me(func_type_expr.param.clone()),
-                TypeInstance::new_trust_me(func_type_expr.result.clone()),
-            )),
-            TypeExpr::Ext(MetaVar::Inference(inference_id)) => {
-                let scope_deth = self.get_reachable_from_depth(*inference_id);
-                let param_type_instance = self.create_inference_variable_type_instance(scope_deth);
-                let result_type_instance = self.create_inference_variable_type_instance(scope_deth);
-                let fn_type_instance =
-                    TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
-                match self.try_resolve_inference(*inference_id, &fn_type_instance) {
-                    ResolutionResult::Success => Ok((param_type_instance, result_type_instance)),
-                    ResolutionResult::AlreadyResolved(existing_resolution) => {
-                        self.split_function_type_instance(existing_resolution)
-                    }
-                    ResolutionResult::BadResolution(error) => Err(error),
-                }
-            }
-            TypeExpr::Unit
-            | TypeExpr::Named(_)
-            | TypeExpr::TypeVar(_)
-            | TypeExpr::Apply(_)
-            | TypeExpr::Tuple(_)
-            | TypeExpr::ForAll(_)
-            | TypeExpr::Ext(MetaVar::Skolem(_)) => {
-                Err(Error::TypeIsNotAFunction(pruned_type_instance))
-            }
-        }
     }
 }

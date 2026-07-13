@@ -222,13 +222,13 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .map(|(_, lv_type)| lv_type)
             .cloned();
         match opt_var_type {
+            Some(var_type) => self.instantiate_var_type(var_name, &var_type),
             None => match self.global_env.lookup_global_value(var_name) {
                 Some(global_type_decl) => {
                     Ok(self.instantiate_global_type_decl_unscoped(&global_type_decl))
                 }
                 None => Err(Error::Ext(ErrorExt::VariableNotFound(var_name.clone()))),
             },
-            Some(var_type) => self.instantiate_var_type(var_name, &var_type),
         }
     }
 

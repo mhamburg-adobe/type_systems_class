@@ -795,6 +795,16 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         type_logic_context.with_active_type_vars(new_active_type_vars, |_| inner(self))
     }
 
+    /* Split a function have instance into a parameter that we want and a result that we have. */
+
+    fn split_function_have_type_instance(
+        &mut self,
+        fn_have_type_instance: HaveTypeInstance,
+    ) -> Result<(WantTypeInstance, HaveTypeInstance), Error>
+    {
+        self.type_logic_context.get_mut().split_function_have_type_instance(fn_have_type_instance)
+    }
+
     /* Split a want type instance into a paramter and a result want type instance.
     Further split the parameter type instance into a set of variable bindings. */
 

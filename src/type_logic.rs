@@ -962,6 +962,16 @@ impl Context {
         }
     }
 
+    /* Pruning want and have type instances just needs to rewrap after pruning. */
+
+    fn prune_want_type_instance(&self, want_type_instance: WantTypeInstance ) -> WantTypeInstance {
+        WantTypeInstance::new_from_type_instance(self.prune_instance(want_type_instance.t))
+    }
+
+    fn prune_have_type_instance(&self, want_type_instance: HaveTypeInstance ) -> HaveTypeInstance {
+        HaveTypeInstance::new_from_type_instance(self.prune_instance(want_type_instance.t))
+    }
+
     /* We can also prune type expressions. The code above could use trust_me to
     get back out but we choose to replicate the logic. */
 
@@ -1199,8 +1209,8 @@ impl Context {
         &mut self,
         have_type_instance: HaveTypeInstance
     ) -> HaveTypeInstance {
-        let pruned_type_instance = self.prune_instance(have_type_instance.t);
-        if let MetaVarTypeExpr::ForAll(have_for_all_expr) = &pruned_type_instance.t {
+        let pruned_have_type_instance = self.prune_have_type_instance(have_type_instance);
+        if let MetaVarTypeExpr::ForAll(have_for_all_expr) = &pruned_have_type_instance.t.t {
             let have_instantiated_sub_expr =
                 self.instantiate_have_for_all_unscoped(have_for_all_expr);
             // We had no free type variable before — a valid instance becomes a valid instance
@@ -1210,7 +1220,7 @@ impl Context {
             ));
             self.convert_to_pruned_unquantified_have_type_instance_unscoped(instantiated_have_type_instance)
         } else {
-            HaveTypeInstance::new_from_type_instance(pruned_type_instance)
+            pruned_have_type_instance
         }
     }
 
@@ -1222,8 +1232,8 @@ impl Context {
     where
         F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>>,
     {
-        let pruned_instance = self.prune_instance(want_type_instance.t);
-        if let TypeExpr::ForAll(for_all_expr) = &pruned_instance.t {
+        let pruned_want_type_instance = self.prune_want_type_instance(want_type_instance);
+        if let TypeExpr::ForAll(for_all_expr) = &pruned_want_type_instance.t.t {
             self.with_skolemized_for_all(for_all_expr, |inner_self, skolemized_sub_expr| {
                 inner_self.with_pruned_unquantified_want_type_instance(
                     WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
@@ -1233,10 +1243,7 @@ impl Context {
                 )
             })
         } else {
-            inner(
-                self,
-                WantTypeInstance::new_from_type_instance(pruned_instance),
-            )
+            inner( self, pruned_want_type_instance )
         }
     }
 

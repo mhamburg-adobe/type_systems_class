@@ -972,20 +972,6 @@ impl Context {
         HaveTypeInstance::new_from_type_instance(self.prune_instance(want_type_instance.t))
     }
 
-    /* We can also prune type expressions. The code above could use trust_me to
-    get back out but we choose to replicate the logic. */
-
-    fn prune_type_expr(&self, type_expr: MetaVarTypeExpr) -> MetaVarTypeExpr {
-        if let MetaVarTypeExpr::Ext(MetaVar::Inference(inferenced_id)) = &type_expr {
-            match self.inferences[inferenced_id.id].opt_resolution.clone() {
-                Some(resolution) => self.prune_type_expr(resolution.t),
-                None => type_expr,
-            }
-        } else {
-            type_expr
-        }
-    }
-
     /* Unification: When we want to force two types to be equal to each other. Use the check_want_have logic when we
     only care that one satisfies the other.
 

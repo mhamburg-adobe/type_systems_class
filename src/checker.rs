@@ -401,10 +401,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             E::Apply(apply_expr) => match check_type {
                 CheckType::Infer(_) => {
                     let fn_have_type_instance = self.infer_expr_type(&apply_expr.fn_expr)?;
-                    let ( fn_param_want_type_instance, fn_result_have_type_instance ) =
+                    let (fn_param_want_type_instance, fn_result_have_type_instance) =
                         self.split_function_have_type_instance(fn_have_type_instance)?;
                     self.check_expr_want_type(fn_param_want_type_instance, &apply_expr.arg_expr)?;
-                    self.check_have_type(check_type, fn_result_have_type_instance )
+                    self.check_have_type(check_type, fn_result_have_type_instance)
                 }
                 CheckType::Check(result_want_type_instance) => {
                     // Create inference variable at current scope because we will be using it here and
@@ -743,15 +743,19 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .create_inference_variable_want_have_type_instances_at_current_scope()
     }
 
-    fn with_unresolved_inference_at_current_scope_depth<F>(&mut self, inner: F) -> Result<HaveTypeInstance, Error>
+    fn with_unresolved_inference_at_current_scope_depth<F>(
+        &mut self,
+        inner: F,
+    ) -> Result<HaveTypeInstance, Error>
     where
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), Error>,
     {
         // See notes above about our use of unsafe when using scoped operations for the
         // type logic context.
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context
-            .with_unresolved_inference_at_current_scope_depth(|_, unresolved_inference| inner(self, unresolved_inference))
+        type_logic_context.with_unresolved_inference_at_current_scope_depth(
+            |_, unresolved_inference| inner(self, unresolved_inference),
+        )
     }
 
     /* Resolve an unresolved inference variable thereby eating the unresolved inference. */
@@ -809,9 +813,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     fn split_function_have_type_instance(
         &mut self,
         fn_have_type_instance: HaveTypeInstance,
-    ) -> Result<(WantTypeInstance, HaveTypeInstance), Error>
-    {
-        self.type_logic_context.get_mut().split_function_have_type_instance(fn_have_type_instance)
+    ) -> Result<(WantTypeInstance, HaveTypeInstance), Error> {
+        self.type_logic_context
+            .get_mut()
+            .split_function_have_type_instance(fn_have_type_instance)
     }
 
     /* Split a want type instance into a paramter and a result want type instance.

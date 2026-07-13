@@ -572,7 +572,10 @@ impl Context {
         self.inferences[inference_id.id].reachable_from_depth
     }
 
-    pub fn with_unresolved_inference_at_current_scope_depth<E, F>(&mut self, inner: F) -> Result<HaveTypeInstance, E>
+    pub fn with_unresolved_inference_at_current_scope_depth<E, F>(
+        &mut self,
+        inner: F,
+    ) -> Result<HaveTypeInstance, E>
     where
         F: FnOnce(&mut Self, UnresolvedInference) -> Result<(), E>,
     {
@@ -1338,31 +1341,50 @@ impl Context {
 
 impl Context {
     // Split a type instance that we have as a function.
-    pub fn split_function_have_type_instance<E>(&mut self, fn_have_type_instance: HaveTypeInstance) ->
-        Result<(WantTypeInstance,HaveTypeInstance), Error<E>>
-    {
+    pub fn split_function_have_type_instance<E>(
+        &mut self,
+        fn_have_type_instance: HaveTypeInstance,
+    ) -> Result<(WantTypeInstance, HaveTypeInstance), Error<E>> {
         let pruned_instance = self.prune_instance(fn_have_type_instance.t);
         match &pruned_instance.t {
-            MetaVarTypeExpr::Func(func_expr) => Ok((WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(func_expr.param.clone())), HaveTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(func_expr.result.clone())))),
+            MetaVarTypeExpr::Func(func_expr) => Ok((
+                WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
+                    func_expr.param.clone(),
+                )),
+                HaveTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
+                    func_expr.result.clone(),
+                )),
+            )),
             MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
                 // Thanks to pruning, we assume that this is unresolved
                 // We create the inference variables at the maximum depth and will rely on the inference
                 // resolution to adjust that reachable depth.
-                let param_type_instance = self.create_inference_variable_type_instance(ScopeDepth::MAX);
-                let result_type_instance = self.create_inference_variable_type_instance(ScopeDepth::MAX);
-                let func_type_instance = TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
+                let param_type_instance =
+                    self.create_inference_variable_type_instance(ScopeDepth::MAX);
+                let result_type_instance =
+                    self.create_inference_variable_type_instance(ScopeDepth::MAX);
+                let func_type_instance =
+                    TypeInstance::func(param_type_instance.clone(), result_type_instance.clone());
                 match self.try_resolve_inference(*inference_id, &func_type_instance) {
-                    ResolutionResult::Success => Ok((WantTypeInstance::new_from_type_instance(param_type_instance), HaveTypeInstance::new_from_type_instance(result_type_instance))),
-                    ResolutionResult::AlreadyResolved(resolution) => self.split_function_have_type_instance(HaveTypeInstance::new_from_type_instance(resolution)),
+                    ResolutionResult::Success => Ok((
+                        WantTypeInstance::new_from_type_instance(param_type_instance),
+                        HaveTypeInstance::new_from_type_instance(result_type_instance),
+                    )),
+                    ResolutionResult::AlreadyResolved(resolution) => self
+                        .split_function_have_type_instance(
+                            HaveTypeInstance::new_from_type_instance(resolution),
+                        ),
                     ResolutionResult::BadResolution(error) => Err(error),
                 }
-            },
+            }
             MetaVarTypeExpr::ForAll(have_for_all_expr) => {
                 let instantiated_have_sub_expr =
                     self.instantiate_for_all(have_for_all_expr, ScopeDepth::MAX);
-                self.split_function_have_type_instance(HaveTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(instantiated_have_sub_expr)))
+                self.split_function_have_type_instance(HaveTypeInstance::new_from_type_instance(
+                    TypeInstance::new_trust_me(instantiated_have_sub_expr),
+                ))
             }
-            _ => Err(Error::TypeIsNotAFunction(pruned_instance))
+            _ => Err(Error::TypeIsNotAFunction(pruned_instance)),
         }
     }
 

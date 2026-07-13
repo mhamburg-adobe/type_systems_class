@@ -251,7 +251,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     self.instantiate_var_type(element_name, base_type_decl)?;
                 // The types according to the pattern
                 let (pattern_want_type_instance, var_have_types) =
-                    self.construct_pattern_want_type_instance_and_variable_have_types(pattern)?;
+                    self.construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(pattern)?;
                 match var_have_types
                     .into_iter()
                     .find(|(bound_name, _)| bound_name == element_name)
@@ -420,7 +420,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             E::Lambda(lambda_expr) => match check_type {
                 CheckType::Infer(unresolved_inference) => {
                     let (param_pat_want_type_instance, param_pat_var_bindings) = self
-                        .construct_pattern_want_type_instance_and_variable_bindings(
+                        .construct_pattern_want_type_instance_and_variable_bindings_at_current_scope(
                             &lambda_expr.param_pat,
                         )?;
                     // We create the param and result types and then use inference to fill them in.
@@ -440,7 +440,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     |inner_self, param_have_type_instance, result_want_type_instance| {
                         let ( param_pat_want_type_instance, param_pat_have_types ) =
                             /* Check the parameter type against the pattern type.  */
-                            inner_self.construct_pattern_want_type_instance_and_variable_have_types(&lambda_expr.param_pat)?;
+                            inner_self.construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(&lambda_expr.param_pat)?;
                             inner_self.check_want_have(param_pat_want_type_instance,param_have_type_instance.clone())?;
                             /* But we then build the variables as projections on the parameter type. */
                             let param_pat_var_bindings =
@@ -523,7 +523,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 // Make sure that the definition expression satisfies unit, but we don't actually
                 // care beyond that.
                 let (pattern_want_type_instance, body_var_types) =
-                    self.construct_pattern_want_type_instance_and_variable_bindings(pattern)?;
+                    self.construct_pattern_want_type_instance_and_variable_bindings_at_current_scope(pattern)?;
                 let def_var_types = if allow_recursion(def_expr) {
                     body_var_types.clone()
                 } else {
@@ -543,7 +543,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 // the let bound type may be polymorphic and hence we will need to rebind for
                 // each usage.
                 let (pattern_want_type_instance, pattern_have_types) =
-                    self.construct_pattern_want_type_instance_and_variable_have_types(pattern)?;
+                    self.construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(pattern)?;
                 let instantiated_type_decl = self.instantiate_type_decl_unscoped(&type_decl);
                 self.check_want_have(pattern_want_type_instance, instantiated_type_decl)?;
                 // We use pattern_have_types to build the variable bindings
@@ -574,12 +574,12 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     /* Given a pattern but no specific wanted type, we infer the type we want for the pattern
     and the corresponding bindings. */
 
-    fn construct_pattern_want_type_instance_and_variable_bindings(
+    fn construct_pattern_want_type_instance_and_variable_bindings_at_current_scope(
         &mut self,
         pattern: &Pattern,
     ) -> Result<(WantTypeInstance, Vec<VariableBinding>), Error> {
         let (pattern_want_type_instance, pattern_var_have_types) =
-            self.construct_pattern_want_type_instance_and_variable_have_types(pattern)?;
+            self.construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(pattern)?;
         let var_bindings = utils::map_second(
             pattern_var_have_types,
             VariableType::new_from_have_type_instance,
@@ -587,20 +587,20 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         Ok((pattern_want_type_instance, var_bindings))
     }
 
-    fn construct_pattern_want_type_instance_and_variable_have_types(
+    fn construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(
         &mut self,
         pattern: &Pattern,
     ) -> Result<(WantTypeInstance, Vec<(ValueName, HaveTypeInstance)>), Error> {
         let mut var_have_types = Vec::with_capacity(1);
         let want_type_instance = self
-            .do_construct_pattern_want_type_instance_and_variable_have_types(
+            .do_construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(
                 &mut var_have_types,
                 pattern,
             )?;
         Ok((want_type_instance, var_have_types))
     }
 
-    fn do_construct_pattern_want_type_instance_and_variable_have_types(
+    fn do_construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(
         &mut self,
         var_have_types: &mut Vec<(ValueName, HaveTypeInstance)>,
         pattern: &Pattern,
@@ -628,7 +628,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 let element_want_types: Vec<WantTypeInstance> = pattern_elements
                     .iter()
                     .map(|element| {
-                        self.do_construct_pattern_want_type_instance_and_variable_have_types(
+                        self.do_construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(
                             var_have_types,
                             element,
                         )

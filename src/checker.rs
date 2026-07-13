@@ -398,16 +398,25 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                     self.check_expr(check_type_2, &if_expr.alternative_expr)
                 })
             }
-            E::Apply(apply_expr) => {
-                check_type.with_want_type_instance(|result_want_type_instance| {
+            E::Apply(apply_expr) => match check_type {
+                CheckType::Infer(_) => {
+                    let fn_have_type_instance = self.infer_expr_type(&apply_expr.fn_expr)?;
+                    let ( fn_param_want_type_instance, fn_result_have_type_instance ) =
+                        self.split_function_have_type_instance(fn_have_type_instance)?;
+                    self.check_expr_want_type(fn_param_want_type_instance, &apply_expr.arg_expr)?;
+                    self.check_have_type(check_type, fn_result_have_type_instance )
+                }
+                CheckType::Check(result_want_type_instance) => {
+                    // Create inference variable at current scope because we will be using it here and
+                    // hence it is a point we could escape to.
                     let (want_param_type_instance, have_param_type_instance) =
                         self.create_inference_variable_want_have_type_instances_at_current_scope();
                     let fn_want_type_instance =
                         WantTypeInstance::func(have_param_type_instance, result_want_type_instance);
                     self.check_expr_want_type(fn_want_type_instance, &apply_expr.fn_expr)?;
                     self.check_expr_want_type(want_param_type_instance, &apply_expr.arg_expr)
-                })
-            }
+                }
+            },
             E::Lambda(lambda_expr) => match check_type {
                 CheckType::Infer(unresolved_inference) => {
                     let (param_pat_want_type_instance, param_pat_var_bindings) = self

@@ -420,9 +420,89 @@ use crate::tokenizer;
 use Token::*;
 use tokenizer::{Token, TokenData};
 
-pub type TokenSeq<'a> = &'a [TokenData<'a>];
+#[derive(Clone,Copy)]
+pub struct TokenSeq<'a>(&'a [TokenData<'a>]);
 
-#[derive(Debug)]
+impl<'a> std::fmt::Display for TokenSeq<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+    let mut is_first = true;
+    self.0.iter().take(5).try_for_each(|token| if is_first { is_first = false; write!( f, "{}", token.text) } else { write!( f, " {}", token.text)})
+    }
+}
+
+impl<'a> TokenSeq<'a> {
+    fn advance(&mut self) {
+        if !&self.0.is_empty() {
+            self.0 = &self.0[1..];
+        }
+    }
+
+    fn peek_token_data(&self) -> &'a TokenData<'a> {
+    match self.0.first() {
+        None => &tokenizer::TOKEN_DATA_END_OF_FILE,
+        Some(token_data) => token_data,
+    }
+    }
+
+    fn peek_token(&self) -> Token {
+        self.peek_token_data().token
+    }
+
+/* Require that the next token be the supplied token and consume it if successful. */
+
+fn require_token_data(
+    &mut self,
+    required_token: Token,
+) -> Result<&'a TokenData<'a>, Error<'a>> {
+    let peeked_token_data = self.peek_token_data();
+    if peeked_token_data.token == required_token {
+        self.advance();
+        Ok(peeked_token_data)
+    } else {
+        Err(Error::UnexpectedTokenWanted(required_token, *self))
+    }
+}
+
+/* The expect version just changes the error message. We use it for cases that should have
+been addressed through peeking. */
+
+fn expect_token_data(
+    &mut self,
+    expected_token: Token,
+) -> Result<&'a TokenData<'a>, Error<'a>> {
+    self.require_token_data(expected_token).map_err(to_internal_error)
+}
+
+/* We can shorten the require and expect cases when we don't care about the token data. */
+
+fn require_token(&mut self, required_token: Token) -> Result<(), Error<'a>> {
+    self.require_token_data(required_token).map(|_| ())
+}
+
+fn expect_token(&mut self, required_token: Token) -> Result<(), Error<'a>> {
+    self.expect_token_data(required_token).map(|_|())
+}
+
+/* Matching will move forward if we have the correct token and otherwise leave the token sequence
+unchanged. This leaves no failure cases. */
+
+fn match_token_data(
+    &mut self,
+    sought_token: Token,
+) -> Option<&'a TokenData<'a>> {
+    let peeked_token_data = self.peek_token_data();
+    if peeked_token_data.token == sought_token {
+        self.advance();
+        return Some(peeked_token_data);
+    };
+    None
+}
+
+fn match_token(&mut self, sought_token: Token) -> bool {
+    self.match_token_data(sought_token).is_some()
+}
+}
+
 pub enum Error<'a> {
     Internal(Box<Error<'a>>),
     UnexpectedTokenWanted(Token, TokenSeq<'a>),
@@ -433,7 +513,6 @@ pub enum Error<'a> {
     FailureParsingExpr(TokenSeq<'a>),
     FailureParsingPattern(TokenSeq<'a>),
     FailureParsingTypeExpr(TokenSeq<'a>),
-    TypeArgumentsDisallowed(TokenSeq<'a>),
     LetStatementInDefinition(TokenSeq<'a>),
     LetStatementInComputation(TokenSeq<'a>),
     LetStatementInSelector(TokenSeq<'a>),
@@ -447,14 +526,60 @@ pub enum Error<'a> {
     ValuesNeedTypesOrDefinitionsOrBoth(TokenSeq<'a>),
 }
 
-fn to_internal_error<'a>(err: Error<'a>) -> Error<'a> {
-    Error::Internal(Box::new(err))
+impl<'a> std::fmt::Display for Error<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        match self {
+            Error::Internal(err) => write!(f, "Internal: {}", err),
+            Error::UnexpectedTokenWanted(wanted_token, have_tokens) =>
+                write!(f, "Unexpected token. Wanted \"{}\". Have: \"{}\".", wanted_token, have_tokens),
+            Error::FailureParsingTypeName(token_seq) =>
+                write!(f, "Failure parsing type name. Have: \"{}\".", token_seq),
+            Error::FailureParsingVariableName(token_seq) =>
+                write!(f, "Failure parsing a variable name. Have \"{}\".", token_seq),
+            Error::FailureParsingTypeVarName(token_seq) =>
+                write!(f, "Failure parsing a type variable name. Have \"{}\".", token_seq),
+            Error::FailureParsingTypeKind(token_seq) =>
+                write!(f, "Failure parsing type kind. Have \"{}\".", token_seq),
+            Error::FailureParsingExpr(token_seq) =>
+                write!(f, "Failure parsing expression. Have \"{}\".", token_seq),
+            Error::FailureParsingPattern(token_seq) =>
+                write!(f, "Failure parsing a pattern. Have \"{}\".", token_seq),
+            Error::FailureParsingTypeExpr(token_seq) =>
+                write!(f, "Failure parsing a type expression. Have \"{}\".", token_seq),
+            Error::LetStatementInDefinition(token_seq) =>
+                write!(f, "Let statements are not allowed in definitions except within a do block. Have \"{}\".", token_seq),
+            Error::LetStatementInComputation(token_seq) =>
+                write!(f, "Let statements are not allowed in computations except within a do block. Have \"{}\".", token_seq),
+            Error::LetStatementInSelector(token_seq) =>
+                write!(f, "Let statements are not allowed in selector expressions. Have \"{}\".", token_seq),
+            Error::LambdaExpressionInSelector(token_seq) =>
+                write!(f, "Lambda expressions are not allowed as selector expressions. Have \"{}\".", token_seq),
+            Error::IfExpressionInSelector(token_seq) =>
+                write!(f, "If expressions are not allowed as selector expressions. Have \"{}\".", token_seq),
+            Error::DoExpressionInSelector(token_seq) =>
+                write!(f, "Do expressions are not allowed as selector expressions. Have \"{}\".", token_seq),
+            Error::LetStatementAsParameter(token_seq) =>
+                write!(f, "Let statements are not allowed as naked parameter expressions. Have \"{}\".", token_seq),
+            Error::LambdaExpressionAsParameter(token_seq) =>
+                write!(f, "Lambda expressions are not allowed as naked parameter expressions. Have \"{}\".", token_seq),
+            Error::IfExpressionAsParameter(token_seq) =>
+                write!(f, "If expressions are not allowed as naked parameter expressions. Have \"{}\".", token_seq),
+            Error::DoExpressionAsParameter(token_seq) =>
+                write!(f, "Do expressions are not allowed as naked parameter expressions. Have \"{}\".", token_seq),
+            Error::ValuesNeedTypesOrDefinitionsOrBoth(token_seq) =>
+                write!(f, "Values need types or definitions or both. Have \"{}\".", token_seq),
+        }
+    }
 }
 
-fn advance<B>(seq: &mut &[B]) {
-    if !seq.is_empty() {
-        *seq = &seq[1..];
+impl<'a> std::fmt::Debug for Error<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+        std::fmt::Display::fmt(self, f)
     }
+}
+
+fn to_internal_error<'a>(err: Error<'a>) -> Error<'a> {
+    Error::Internal(Box::new(err))
 }
 
 /* Guarded parsing: Only updates the source sequence on success. */
@@ -500,79 +625,10 @@ fn parse_seq_to_opt_slice<Src, X, E>(
     }
 }
 
-/* Check for the next token if any. Generates EOF if out of tokens. */
-
-fn peek_token_data<'a>(tokens: TokenSeq<'a>) -> &'a TokenData<'a> {
-    match tokens.first() {
-        None => &tokenizer::TOKEN_DATA_END_OF_FILE,
-        Some(token_data) => token_data,
-    }
-}
-
-fn peek_token(tokens: TokenSeq<'_>) -> Token {
-    peek_token_data(tokens).token
-}
-
-/* Require that the next token be the supplied token and consume it if successful. */
-
-fn require_token_data<'a>(
-    tokens: &mut TokenSeq<'a>,
-    required_token: Token,
-) -> Result<&'a TokenData<'a>, Error<'a>> {
-    let peeked_token_data = peek_token_data(tokens);
-    if peeked_token_data.token == required_token {
-        advance(tokens);
-        Ok(peeked_token_data)
-    } else {
-        Err(Error::UnexpectedTokenWanted(required_token, tokens))
-    }
-}
-
-/* The expect version just changes the error message. We use it for cases that should have
-been addressed through peeking. */
-
-fn expect_token_data<'a>(
-    tokens: &mut TokenSeq<'a>,
-    expected_token: Token,
-) -> Result<&'a TokenData<'a>, Error<'a>> {
-    require_token_data(tokens, expected_token).map_err(to_internal_error)
-}
-
-/* We can shorten the require and expect cases when we don't care about the token data. */
-
-fn require_token<'a>(tokens: &mut TokenSeq<'a>, required_token: Token) -> Result<(), Error<'a>> {
-    let _ = require_token_data(tokens, required_token);
-    Ok(())
-}
-
-fn expect_token<'a>(tokens: &mut TokenSeq<'a>, required_token: Token) -> Result<(), Error<'a>> {
-    let _ = expect_token_data(tokens, required_token);
-    Ok(())
-}
-
-/* Matching will move forward if we have the correct token and otherwise leave the token sequence
-unchanged. This leaves no failure cases. */
-
-fn match_token_data<'a>(
-    tokens: &mut TokenSeq<'a>,
-    sought_token: Token,
-) -> Option<&'a TokenData<'a>> {
-    let peeked_token_data = peek_token_data(tokens);
-    if peeked_token_data.token == sought_token {
-        advance(tokens);
-        return Some(peeked_token_data);
-    };
-    None
-}
-
-fn match_token<'a>(tokens: &mut TokenSeq<'a>, sought_token: Token) -> bool {
-    match_token_data(tokens, sought_token).is_some()
-}
-
 /* Match a statement if possible. */
 
 fn match_statement<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<Statement>, Error<'a>> {
-    match peek_token(tokens) {
+    match tokens.peek_token() {
         TkType => {
             let statement = expect_type_decl(tokens)?;
             Ok(Some(statement))
@@ -585,12 +641,12 @@ fn match_statement<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<Statement>, E
     }
 }
 
-pub fn parse_doc<'a>(outer_tokens: TokenSeq<'a>) -> Result<Doc, Error<'a>> {
-    let mut inner_tokens = outer_tokens;
+pub fn parse_doc<'a>(outer_tokens: &'a [TokenData<'a>]) -> Result<Doc, Error<'a>> {
+    let mut inner_tokens = TokenSeq(outer_tokens);
     let tokens = &mut inner_tokens;
     let mut statements = Vec::new();
     parse_seq_onto_vector(tokens, match_statement, &mut statements)?;
-    require_token(tokens, TkEOF)?;
+    tokens.require_token(TkEOF)?;
     Ok(Doc {
         statements: statements.into(),
     })
@@ -598,7 +654,7 @@ pub fn parse_doc<'a>(outer_tokens: TokenSeq<'a>) -> Result<Doc, Error<'a>> {
 
 fn expect_type_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, Error<'a>> {
     parse_guarded(outer_tokens, |tokens| {
-        expect_token(tokens, TkType)?;
+        tokens.expect_token(TkType)?;
 
         // Type name
         let type_name = require_type_name(tokens)?;
@@ -607,7 +663,7 @@ fn expect_type_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, Er
         let opt_type_params = parse_seq_to_opt_slice(tokens, match_type_param)?;
 
         // Type kind if supplied
-        let opt_type_kind = if match_token(tokens, TkColon) {
+        let opt_type_kind = if tokens.match_token(TkColon) {
             let parsed = require_type_kind(tokens)?;
             Some(parsed)
         } else {
@@ -624,19 +680,19 @@ fn expect_type_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, Er
 
 fn expect_value_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, Error<'a>> {
     parse_guarded(outer_tokens, |tokens| {
-        expect_token(tokens, TkDef)?;
+        tokens.expect_token(TkDef)?;
 
         // Value name
         let value_name = require_value_name(tokens)?;
 
-        let opt_type_expr = if match_token(tokens, TkColon) {
+        let opt_type_expr = if tokens.match_token(TkColon) {
             let type_expr = require_type_expr(tokens)?;
             Some(type_expr)
         } else {
             None
         };
 
-        let opt_def_expr = if match_token(tokens, TkDefEquals) {
+        let opt_def_expr = if tokens.match_token(TkDefEquals) {
             let def_expr = require_block_expr(tokens)?;
             Some(def_expr)
         } else {
@@ -649,7 +705,7 @@ fn expect_value_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, E
             )),
             (Some(type_expr), None) => Ok(Statement::value_with_type_only(value_name, type_expr)),
             (None, Some(def_expr)) => Ok(Statement::value_with_def_only(value_name, def_expr)),
-            (None, None) => Err(Error::ValuesNeedTypesOrDefinitionsOrBoth(tokens)),
+            (None, None) => Err(Error::ValuesNeedTypesOrDefinitionsOrBoth(*tokens)),
         }
     })
 }
@@ -658,18 +714,18 @@ fn expect_value_decl<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Statement, E
 
 fn require_type_kind<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Error<'a>> {
     parse_guarded(outer_tokens, |tokens| {
-        let lead_type_kind = match peek_token(tokens) {
+        let lead_type_kind = match tokens.peek_token() {
             TkAsterisk => {
-                advance(tokens);
+                tokens.advance();
                 TypeKind::base()
             }
             TkLeftParen => {
-                advance(tokens);
+                tokens.advance();
                 let sub_kind = require_type_kind(tokens)?;
-                require_token(tokens, TkRightParen)?;
+                tokens.require_token(TkRightParen)?;
                 TypeKind::parens(sub_kind)
             }
-            _ => return Err(Error::FailureParsingTypeKind(tokens)),
+            _ => return Err(Error::FailureParsingTypeKind(*tokens)),
         };
 
         // If we have a light arrow, then we need to parse the result and build a function.
@@ -680,7 +736,7 @@ fn require_type_kind<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Er
         That stack would require less space than recursion, but it would be space on the
         heap which would carry with it costs in allocation and deallocation.  */
 
-        if match_token(tokens, TkLightArrow) {
+        if tokens.match_token(TkLightArrow) {
             let result_type_kind = require_type_kind(tokens)?;
             Ok(TypeKind::func(lead_type_kind, result_type_kind))
         } else {
@@ -690,7 +746,7 @@ fn require_type_kind<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeKind, Er
 }
 
 fn match_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypeParam>, Error<'a>> {
-    match peek_token(tokens) {
+    match tokens.peek_token() {
         TkLowerIdent => {
             let param_name = expect_type_var_name(tokens)?;
             Ok(Some(TypeParam {
@@ -700,11 +756,11 @@ fn match_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypeParam>, 
         }
 
         TkLeftParen => parse_guarded(tokens, |tokens| {
-            advance(tokens);
+            tokens.advance();
             let param_name = require_type_var_name(tokens)?;
-            require_token(tokens, TkColon)?;
+            tokens.require_token(TkColon)?;
             let param_type_kind = require_type_kind(tokens)?;
-            require_token(tokens, TkRightParen)?;
+            tokens.require_token(TkRightParen)?;
             Ok(Some(TypeParam {
                 param_name,
                 opt_param_kind: Some(param_type_kind),
@@ -720,8 +776,8 @@ fn match_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypeParam>, 
 fn require_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Error<'a>> {
     parse_guarded(outer_tokens, |tokens| {
         let mut quantified_type_vars = Vec::new();
-        if match_token(tokens, TkForAll) {
-            while !match_token(tokens, TkPeriod) {
+        if tokens.match_token(TkForAll) {
+            while !tokens.match_token(TkPeriod) {
                 let type_var = require_type_var_name(tokens)?;
                 quantified_type_vars.push(type_var)
             }
@@ -738,7 +794,7 @@ fn require_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Er
 fn require_function_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Error<'a>> {
     parse_guarded(outer_tokens, |tokens| {
         let leading_type_expr = require_term_type_expr(tokens)?;
-        if match_token(tokens, TkLightArrow) {
+        if tokens.match_token(TkLightArrow) {
             let result_type_expr = require_function_type_expr(tokens)?;
             let func_type_expr = TypeExpr::func(leading_type_expr, result_type_expr);
             Ok(func_type_expr)
@@ -749,7 +805,7 @@ fn require_function_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<Typ
 }
 
 fn require_term_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Error<'a>> {
-    parse_guarded(outer_tokens, |tokens| match peek_token(tokens) {
+    parse_guarded(outer_tokens, |tokens| match tokens.peek_token() {
         TkLeftParen => expect_parenthesized_type_expr(tokens),
         TkUpperIdent => {
             let type_name = expect_type_name(tokens)?;
@@ -761,7 +817,7 @@ fn require_term_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExp
             let type_var_expr = TypeExpr::var(type_var_name);
             apply_type_arguments(tokens, type_var_expr)
         }
-        _ => Err(Error::FailureParsingTypeExpr(tokens)),
+        _ => Err(Error::FailureParsingTypeExpr(*tokens)),
     })
 }
 
@@ -772,7 +828,7 @@ fn apply_type_arguments<'a>(
     parse_guarded(outer_tokens, |tokens| {
         let mut arg_type_exprs = Vec::new();
         loop {
-            match peek_token(tokens) {
+            match tokens.peek_token() {
                 TkLeftParen => {
                     let arg_type_expr = expect_parenthesized_type_expr(tokens)?;
                     arg_type_exprs.push(arg_type_expr)
@@ -828,30 +884,30 @@ constructs we can expect. in_param designates when we are parsing a parameter fo
 the restrictions are considerably tighter. */
 
 fn require_expr<'a>(outer: &mut TokenSeq<'a>, expr_level: ExprLevel) -> Result<Expr, Error<'a>> {
-    parse_guarded(outer, |tokens| match peek_token(tokens) {
+    parse_guarded(outer, |tokens| match tokens.peek_token() {
         TkIf => match expr_level {
             ExprLevel::Block | ExprLevel::Definition | ExprLevel::Computation => {
                 expect_if_expr(tokens)
             }
-            ExprLevel::Selector => Err(Error::IfExpressionInSelector(tokens)),
+            ExprLevel::Selector => Err(Error::IfExpressionInSelector(*tokens)),
         },
         TkLambda => match expr_level {
             ExprLevel::Block | ExprLevel::Definition | ExprLevel::Computation => {
                 expect_lambda_expr(tokens)
             }
-            ExprLevel::Selector => Err(Error::LambdaExpressionInSelector(tokens)),
+            ExprLevel::Selector => Err(Error::LambdaExpressionInSelector(*tokens)),
         },
         TkDo => match expr_level {
             ExprLevel::Block | ExprLevel::Definition | ExprLevel::Computation => {
                 expect_do_expr(tokens)
             }
-            ExprLevel::Selector => Err(Error::DoExpressionInSelector(tokens)),
+            ExprLevel::Selector => Err(Error::DoExpressionInSelector(*tokens)),
         },
         TkLet => match expr_level {
             ExprLevel::Block => expect_let_expr(tokens),
-            ExprLevel::Definition => Err(Error::LetStatementInDefinition(tokens)),
-            ExprLevel::Computation => Err(Error::LetStatementInComputation(tokens)),
-            ExprLevel::Selector => Err(Error::LetStatementInSelector(tokens)),
+            ExprLevel::Definition => Err(Error::LetStatementInDefinition(*tokens)),
+            ExprLevel::Computation => Err(Error::LetStatementInComputation(*tokens)),
+            ExprLevel::Selector => Err(Error::LetStatementInSelector(*tokens)),
         },
         TkLeftParen => expect_parenthesized_expr(tokens, expr_level.non_block()),
         TkLowerIdent => {
@@ -860,12 +916,12 @@ fn require_expr<'a>(outer: &mut TokenSeq<'a>, expr_level: ExprLevel) -> Result<E
             parse_apply(tokens, expr_level.non_block(), var_expr)
         }
         TkConstant => expect_const_expr(tokens),
-        _ => Err(Error::FailureParsingExpr(tokens)),
+        _ => Err(Error::FailureParsingExpr(*tokens)),
     })
 }
 
 fn expect_const_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
-    expect_token(tokens, TkConstant)?;
+    tokens.expect_token(TkConstant)?;
     let type_name = require_type_name(tokens)?;
     Ok(Expr::const_expr(type_name))
 }
@@ -878,7 +934,7 @@ fn require_name<'a, T, F>(
 where
     F: Fn(&TokenSeq<'a>) -> Error<'a>,
 {
-    if let Some(token_data) = match_token_data(tokens, token) {
+    if let Some(token_data) = tokens.match_token_data(token) {
         Ok(Name::new(token_data.text))
     } else {
         Err(to_error(tokens))
@@ -887,13 +943,13 @@ where
 
 fn expect_name<'a, T>(tokens: &mut TokenSeq<'a>, token: Token) -> Result<Name<T>, Error<'a>> {
     require_name(tokens, token, |tks| {
-        Error::Internal(Box::new(Error::UnexpectedTokenWanted(token, tks)))
+        Error::Internal(Box::new(Error::UnexpectedTokenWanted(token, *tks)))
     })
 }
 
 fn require_type_name<'a>(tokens: &mut TokenSeq<'a>) -> Result<TypeName, Error<'a>> {
     require_name(tokens, TkUpperIdent, |tks| {
-        Error::FailureParsingTypeName(tks)
+        Error::FailureParsingTypeName(*tks)
     })
 }
 
@@ -903,7 +959,7 @@ fn expect_type_name<'a>(tokens: &mut TokenSeq<'a>) -> Result<TypeName, Error<'a>
 
 fn require_type_var_name<'a>(tokens: &mut TokenSeq<'a>) -> Result<TypeVarName, Error<'a>> {
     require_name(tokens, TkLowerIdent, |tks| {
-        Error::FailureParsingTypeVarName(tks)
+        Error::FailureParsingTypeVarName(*tks)
     })
 }
 
@@ -913,7 +969,7 @@ fn expect_type_var_name<'a>(tokens: &mut TokenSeq<'a>) -> Result<TypeVarName, Er
 
 fn require_value_name<'a>(tokens: &mut TokenSeq<'a>) -> Result<ValueName, Error<'a>> {
     require_name(tokens, TkLowerIdent, |tks| {
-        Error::FailureParsingVariableName(tks)
+        Error::FailureParsingVariableName(*tks)
     })
 }
 
@@ -929,15 +985,15 @@ where
     F: Fn(&mut TokenSeq<'a>) -> Result<T, Error<'a>>,
 {
     parse_guarded(outer_tokens, |inner_tokens| {
-        expect_token(inner_tokens, TkLeftParen)?;
+        inner_tokens.expect_token(TkLeftParen)?;
 
-        if match_token(inner_tokens, TkRightParen) {
+        if inner_tokens.match_token(TkRightParen) {
             return Ok(T::unit());
         }
 
         let first_element = require_element(inner_tokens)?;
 
-        if match_token(inner_tokens, TkRightParen) {
+        if inner_tokens.match_token(TkRightParen) {
             return Ok(T::parens(first_element));
         }
 
@@ -945,12 +1001,12 @@ where
 
         elements.push(first_element);
 
-        while match_token(inner_tokens, TkComma) {
+        while inner_tokens.match_token(TkComma) {
             let next_element = require_element(inner_tokens)?;
             elements.push(next_element)
         }
 
-        require_token(inner_tokens, TkRightParen)?;
+        inner_tokens.require_token(TkRightParen)?;
 
         Ok(T::tuple(&elements))
     })
@@ -977,17 +1033,17 @@ fn require_selector_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a
 
 fn expect_let_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
     parse_guarded(outer, |tokens| {
-        expect_token(tokens, TkLet)?;
+        tokens.expect_token(TkLet)?;
         let pattern = require_pattern(tokens)?;
-        let opt_type_expr = if match_token(tokens, TkColon) {
+        let opt_type_expr = if tokens.match_token(TkColon) {
             let type_expr = require_type_expr(tokens)?;
             Some(type_expr)
         } else {
             None
         };
-        require_token(tokens, TkDefEquals)?;
+        tokens.require_token(TkDefEquals)?;
         let def_expr = require_let_def_expr(tokens)?;
-        require_token(tokens, TkSemicolon)?;
+        tokens.require_token(TkSemicolon)?;
         let body_expr = require_block_expr(tokens)?;
         Ok(Expr::let_expr(pattern, opt_type_expr, def_expr, body_expr))
     })
@@ -995,33 +1051,33 @@ fn expect_let_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
 
 fn expect_do_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
     parse_guarded(outer, |tokens| {
-        expect_token(tokens, TkDo)?;
+        tokens.expect_token(TkDo)?;
         let body_expr = require_block_expr(tokens)?;
-        require_token(tokens, TkEnd)?;
+        tokens.require_token(TkEnd)?;
         Ok(Expr::do_expr(body_expr))
     })
 }
 
 fn expect_if_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
     parse_guarded(outer, |tokens| {
-        expect_token(tokens, TkIf)?;
+        tokens.expect_token( TkIf)?;
         let if_branch = require_if_branch(tokens)?;
         let mut branches = Vec::with_capacity(1);
         branches.push(if_branch);
-        while match_token(tokens, TkElseIf) {
+        while tokens.match_token(TkElseIf) {
             let if_branch = require_if_branch(tokens)?;
             branches.push(if_branch);
         }
-        require_token(tokens, TkElse)?;
+        tokens.require_token(TkElse)?;
         let else_expr = require_block_expr(tokens)?;
-        require_token(tokens, TkEnd)?;
+        tokens.require_token(TkEnd)?;
         Ok(Expr::if_then_else(&branches, else_expr))
     })
 }
 
 fn require_if_branch<'a>(tokens: &mut TokenSeq<'a>) -> Result<syntax::IfBranch, Error<'a>> {
     let cond_expr = require_selector_expr(tokens)?;
-    require_token(tokens, TkThen)?;
+    tokens.require_token(TkThen)?;
     let consequent_expr = require_block_expr(tokens)?;
     Ok(syntax::IfBranch {
         cond_expr,
@@ -1031,16 +1087,16 @@ fn require_if_branch<'a>(tokens: &mut TokenSeq<'a>) -> Result<syntax::IfBranch, 
 
 fn expect_lambda_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
     parse_guarded(outer, |tokens| {
-        expect_token(tokens, TkLambda)?;
+        tokens.expect_token( TkLambda)?;
         let mut extra_param_pats = Vec::with_capacity(1);
         let first_param_pat = require_pattern(tokens)?;
-        while peek_token(tokens) != TkHeavyArrow {
+        while tokens.peek_token() != TkHeavyArrow {
             let extra_param_pat = require_pattern(tokens)?;
             extra_param_pats.push(extra_param_pat)
         }
-        require_token(tokens, TkHeavyArrow)?;
+        tokens.require_token(TkHeavyArrow)?;
         let body_expr = require_block_expr(tokens)?;
-        require_token(tokens, TkEnd)?;
+        tokens.require_token(TkEnd)?;
         Ok(Expr::lambda(first_param_pat, &extra_param_pats, body_expr))
     })
 }
@@ -1048,7 +1104,7 @@ fn expect_lambda_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
 /* Parse a pattern */
 
 fn require_pattern<'a>(outer: &mut TokenSeq<'a>) -> Result<Pattern, Error<'a>> {
-    parse_guarded(outer, |tokens| match peek_token(tokens) {
+    parse_guarded(outer, |tokens| match tokens.peek_token() {
         TkUnderscoreIdent => {
             let name = expect_name(tokens, TkUnderscoreIdent)?;
             Ok(Pattern::blank(name))
@@ -1058,7 +1114,7 @@ fn require_pattern<'a>(outer: &mut TokenSeq<'a>) -> Result<Pattern, Error<'a>> {
             Ok(Pattern::var(var_name))
         }
         TkLeftParen => expect_parenthesized(tokens, require_pattern),
-        _ => Err(Error::FailureParsingPattern(tokens)),
+        _ => Err(Error::FailureParsingPattern(*tokens)),
     })
 }
 
@@ -1073,11 +1129,11 @@ fn parse_apply<'a>(
 ) -> Result<Expr, Error<'a>> {
     let mut arg_exprs = Vec::with_capacity(0);
     loop {
-        match peek_token(tokens) {
-            TkIf => return Err(Error::IfExpressionAsParameter(tokens)),
-            TkLambda => return Err(Error::LambdaExpressionAsParameter(tokens)),
-            TkDo => return Err(Error::DoExpressionAsParameter(tokens)),
-            TkLet => return Err(Error::LetStatementAsParameter(tokens)),
+        match tokens.peek_token() {
+            TkIf => return Err(Error::IfExpressionAsParameter(*tokens)),
+            TkLambda => return Err(Error::LambdaExpressionAsParameter(*tokens)),
+            TkDo => return Err(Error::DoExpressionAsParameter(*tokens)),
+            TkLet => return Err(Error::LetStatementAsParameter(*tokens)),
             TkLeftParen => {
                 let arg_expr = expect_parenthesized_expr(tokens, expr_level)?;
                 arg_exprs.push(arg_expr);
@@ -1089,7 +1145,7 @@ fn parse_apply<'a>(
                 continue;
             }
             TkConstant => {
-                advance(tokens);
+                tokens.advance();
                 let type_name = require_type_name(tokens)?;
                 arg_exprs.push(Expr::const_expr(type_name));
                 continue;

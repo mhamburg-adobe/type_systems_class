@@ -359,7 +359,7 @@ impl WantTypeInstance {
         }
     }
 
-    pub fn new_from_type_instance(type_instance: TypeInstance) -> Self {
+    fn new_from_type_instance(type_instance: TypeInstance) -> Self {
         Self { t: type_instance }
     }
 
@@ -413,7 +413,7 @@ pub struct HaveTypeInstance {
 }
 
 impl HaveTypeInstance {
-    pub fn new_from_type_instance(type_instance: TypeInstance) -> Self {
+    fn new_from_type_instance(type_instance: TypeInstance) -> Self {
         Self { t: type_instance }
     }
 

@@ -250,8 +250,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 let base_have_type_instance =
                     self.instantiate_var_type(element_name, base_type_decl)?;
                 // The types according to the pattern
-                let (pattern_want_type_instance, var_have_types) =
-                    self.construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(pattern)?;
+                let (pattern_want_type_instance, var_have_types) = self
+                    .construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(
+                        pattern,
+                    )?;
                 match var_have_types
                     .into_iter()
                     .find(|(bound_name, _)| bound_name == element_name)
@@ -522,8 +524,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             (None, pattern) => {
                 // Make sure that the definition expression satisfies unit, but we don't actually
                 // care beyond that.
-                let (pattern_want_type_instance, body_var_types) =
-                    self.construct_pattern_want_type_instance_and_variable_bindings_at_current_scope(pattern)?;
+                let (pattern_want_type_instance, body_var_types) = self
+                    .construct_pattern_want_type_instance_and_variable_bindings_at_current_scope(
+                        pattern,
+                    )?;
                 let def_var_types = if allow_recursion(def_expr) {
                     body_var_types.clone()
                 } else {
@@ -542,8 +546,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 // The variable bindings don't work here because we the type declaration means that
                 // the let bound type may be polymorphic and hence we will need to rebind for
                 // each usage.
-                let (pattern_want_type_instance, pattern_have_types) =
-                    self.construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(pattern)?;
+                let (pattern_want_type_instance, pattern_have_types) = self
+                    .construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(
+                        pattern,
+                    )?;
                 let instantiated_type_decl = self.instantiate_type_decl_unscoped(&type_decl);
                 self.check_want_have(pattern_want_type_instance, instantiated_type_decl)?;
                 // We use pattern_have_types to build the variable bindings
@@ -578,8 +584,10 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         &mut self,
         pattern: &Pattern,
     ) -> Result<(WantTypeInstance, Vec<VariableBinding>), Error> {
-        let (pattern_want_type_instance, pattern_var_have_types) =
-            self.construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(pattern)?;
+        let (pattern_want_type_instance, pattern_var_have_types) = self
+            .construct_pattern_want_type_instance_and_variable_have_types_at_current_scope(
+                pattern,
+            )?;
         let var_bindings = utils::map_second(
             pattern_var_have_types,
             VariableType::new_from_have_type_instance,

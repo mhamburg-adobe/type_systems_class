@@ -517,7 +517,7 @@ enum ResolutionResult<E> {
 /* Inference variables */
 
 impl Context {
-    fn create_inference_id(&mut self, at_scope_depth: ScopeDepth) -> InferenceId {
+    fn create_inference_id_at_scope_depth(&mut self, at_scope_depth: ScopeDepth) -> InferenceId {
         let inference_id = InferenceId {
             id: self.inferences.len(),
         };
@@ -528,18 +528,18 @@ impl Context {
         inference_id
     }
 
-    fn create_inference_variable_meta_var(&mut self, at_scope_depth: ScopeDepth) -> MetaVar {
-        MetaVar::Inference(self.create_inference_id(at_scope_depth))
+    fn create_inference_variable_meta_var_at_scope_depth(&mut self, at_scope_depth: ScopeDepth) -> MetaVar {
+        MetaVar::Inference(self.create_inference_id_at_scope_depth(at_scope_depth))
     }
 
     fn create_inference_variable_type_instance_at_scope_depth(
         &mut self,
         at_scope_depth: ScopeDepth,
     ) -> TypeInstance {
-        TypeInstance::meta_var(self.create_inference_variable_meta_var(at_scope_depth))
+        TypeInstance::meta_var(self.create_inference_variable_meta_var_at_scope_depth(at_scope_depth))
     }
 
-    fn create_inference_variable_type_instance_at_current_scope(&mut self) -> TypeInstance {
+    fn create_inference_variable_type_instance_at_current_scope_depth(&mut self) -> TypeInstance {
         self.create_inference_variable_type_instance_at_scope_depth(self.current_scope_depth)
     }
 
@@ -547,10 +547,10 @@ impl Context {
         self.create_inference_variable_type_instance_at_scope_depth(ScopeDepth::MAX)
     }
 
-    pub fn create_inference_variable_want_have_type_instances_at_current_scope(
+    pub fn create_inference_variable_want_have_type_instances_at_current_scope_depth(
         &mut self,
     ) -> (WantTypeInstance, HaveTypeInstance) {
-        let type_instance = self.create_inference_variable_type_instance_at_current_scope();
+        let type_instance = self.create_inference_variable_type_instance_at_current_scope_depth();
         (
             WantTypeInstance::new_from_type_instance(type_instance.clone()),
             HaveTypeInstance::new_from_type_instance(type_instance),
@@ -581,7 +581,7 @@ impl Context {
         // This function is going to return type information tied from the resolution
         // (if any) of this inference. That puts it at risk for leakng a skolem
         // constant. Hence, create the id at the current scope.
-        let inference_id = self.create_inference_id(self.current_scope_depth);
+        let inference_id = self.create_inference_id_at_scope_depth(self.current_scope_depth);
         inner(self, UnresolvedInference { inference_id })?;
         // Do a little pruning in case this inference existed only to be resolved.
         match self.get_opt_resolution(inference_id) {
@@ -1269,7 +1269,7 @@ impl Context {
     ) -> HaveTypeInstance {
         let (type_instance, _) =
             TypeInstance::via_free_type_var_replacement(&type_decl.type_expr, &mut |_| {
-                self.create_inference_variable_meta_var(at_scope_depth)
+                self.create_inference_variable_meta_var_at_scope_depth(at_scope_depth)
             });
         HaveTypeInstance::new_from_type_instance(type_instance)
     }

@@ -371,9 +371,6 @@ impl WantTypeInstance {
         Self::new_from_type_instance(TypeInstance::named(type_name))
     }
 
-    fn meta_var(mv: MetaVar) -> Self {
-        Self::new_from_type_instance(TypeInstance::meta_var(mv))
-    }
     /* We can construct a want type instance by placing a normal type
     instance ahead of it. */
 

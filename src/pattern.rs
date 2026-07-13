@@ -30,36 +30,3 @@ impl Pattern {
         Self::Tuple(elements.into())
     }
 }
-
-/* Iterate the variables */
-
-pub struct VarIter<'a> {
-    stack: Vec<&'a Pattern>,
-}
-
-impl<'a> core::iter::Iterator for VarIter<'a> {
-    type Item = &'a ValueName;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while let Some(top_element) = self.stack.pop() {
-            match top_element {
-                Pattern::Var(var_name) => return Some(var_name),
-                Pattern::Blank(_) => (),
-                Pattern::Unit => (),
-                Pattern::Tuple(elements) => {
-                    elements
-                        .iter()
-                        .rev()
-                        .for_each(|element| self.stack.push(element));
-                }
-            }
-        }
-        None
-    }
-}
-
-impl Pattern {
-    pub fn iter_vars(&self) -> VarIter<'_> {
-        VarIter { stack: vec![self] }
-    }
-}

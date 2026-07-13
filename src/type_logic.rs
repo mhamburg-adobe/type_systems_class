@@ -1108,11 +1108,11 @@ impl Context {
     where
         F: FnOnce(&mut Self, Vec<WantTypeInstance>) -> Result<(), Error<E>>,
     {
-        self.with_unquantified_want_type_instance(
+        self.with_pruned_unquantified_want_type_instance(
             tuple_want_type_instance,
-            |inner_self, unquantified_tuple_want_type_instance| {
+            |inner_self, pruned_unquantified_tuple_want_type_instance| {
                 let element_type_exprs = inner_self
-                    .split_type_expr_tuple(tuple_size, unquantified_tuple_want_type_instance.t.t)?;
+                    .split_type_expr_tuple(tuple_size, pruned_unquantified_tuple_want_type_instance.t.t)?;
                 // We split a type instance -- something that is defined by not having type variables -- so the
                 // pieces must not have type variables.
                 let type_instance_elements: Vec<TypeInstance> = element_type_exprs
@@ -1127,6 +1127,8 @@ impl Context {
             },
         )
     }
+
+    // FIXME: See if we can simplify where and how we use split_type_expr_tuple
 
     fn split_type_expr_tuple<E>(
         &mut self,
@@ -1199,7 +1201,7 @@ impl Context {
         }
     }
 
-    fn with_unquantified_want_type_instance<E, F>(
+    fn with_pruned_unquantified_want_type_instance<E, F>(
         &mut self,
         want_type_instance: WantTypeInstance,
         inner: F,
@@ -1207,9 +1209,10 @@ impl Context {
     where
         F: FnOnce(&mut Self, WantTypeInstance) -> Result<(), Error<E>>,
     {
-        if let TypeExpr::ForAll(for_all_expr) = &want_type_instance.t.t {
+        let pruned_instance = self.prune_instance(want_type_instance.t);
+        if let TypeExpr::ForAll(for_all_expr) = &pruned_instance.t {
             self.with_skolemized_for_all(for_all_expr, |inner_self, skolemized_sub_expr| {
-                inner_self.with_unquantified_want_type_instance(
+                inner_self.with_pruned_unquantified_want_type_instance(
                     WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
                         skolemized_sub_expr,
                     )),
@@ -1217,7 +1220,7 @@ impl Context {
                 )
             })
         } else {
-            inner(self, want_type_instance)
+            inner(self, WantTypeInstance::new_from_type_instance(pruned_instance))
         }
     }
 
@@ -1403,11 +1406,11 @@ impl Context {
     where
         F: FnOnce(&mut Self, HaveTypeInstance, WantTypeInstance) -> Result<(), Error<E>>,
     {
-        self.with_unquantified_want_type_instance(
+        self.with_pruned_unquantified_want_type_instance(
             fn_wanted_type_instance,
-            |inner_self, unquantified_fn_want_type_instance| {
+            |inner_self, pruned_unquantified_fn_want_type_instance| {
                 let (param_type_instance, result_type_instance) = inner_self
-                    .split_function_type_instance(unquantified_fn_want_type_instance.t)?;
+                    .split_function_type_instance(pruned_unquantified_fn_want_type_instance.t)?;
                 inner(
                     inner_self,
                     HaveTypeInstance::new_from_type_instance(param_type_instance),

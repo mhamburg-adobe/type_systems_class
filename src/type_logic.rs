@@ -1111,8 +1111,10 @@ impl Context {
         self.with_pruned_unquantified_want_type_instance(
             tuple_want_type_instance,
             |inner_self, pruned_unquantified_tuple_want_type_instance| {
-                let element_type_exprs = inner_self
-                    .split_type_expr_tuple(tuple_size, pruned_unquantified_tuple_want_type_instance.t.t)?;
+                let element_type_exprs = inner_self.split_type_expr_tuple(
+                    tuple_size,
+                    pruned_unquantified_tuple_want_type_instance.t.t,
+                )?;
                 // We split a type instance -- something that is defined by not having type variables -- so the
                 // pieces must not have type variables.
                 let type_instance_elements: Vec<TypeInstance> = element_type_exprs
@@ -1191,11 +1193,17 @@ impl Context {
         (TypeInstance::tuple(&elements), elements)
     }
 
-    fn convert_to_unquantified_have_type_instance(&mut self, have_type_instance: HaveTypeInstance) -> HaveTypeInstance {
+    fn convert_to_unquantified_have_type_instance(
+        &mut self,
+        have_type_instance: HaveTypeInstance,
+    ) -> HaveTypeInstance {
         let pruned_type_instance = self.prune_instance(have_type_instance.t);
         if let MetaVarTypeExpr::ForAll(have_for_all_expr) = &pruned_type_instance.t {
-            let have_instantiated_sub_expr = self.instantiate_for_all(have_for_all_expr, ScopeDepth::MAX);
-            HaveTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(have_instantiated_sub_expr))
+            let have_instantiated_sub_expr =
+                self.instantiate_for_all(have_for_all_expr, ScopeDepth::MAX);
+            HaveTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
+                have_instantiated_sub_expr,
+            ))
         } else {
             HaveTypeInstance::new_from_type_instance(pruned_type_instance)
         }
@@ -1220,7 +1228,10 @@ impl Context {
                 )
             })
         } else {
-            inner(self, WantTypeInstance::new_from_type_instance(pruned_instance))
+            inner(
+                self,
+                WantTypeInstance::new_from_type_instance(pruned_instance),
+            )
         }
     }
 
@@ -1359,7 +1370,9 @@ impl Context {
         fn_have_type_instance: HaveTypeInstance,
     ) -> Result<(WantTypeInstance, HaveTypeInstance), Error<E>> {
         let pruned_instance = self.prune_instance(fn_have_type_instance.t);
-        let unquantified_have_type_instance = self.convert_to_unquantified_have_type_instance(HaveTypeInstance::new_from_type_instance(pruned_instance));
+        let unquantified_have_type_instance = self.convert_to_unquantified_have_type_instance(
+            HaveTypeInstance::new_from_type_instance(pruned_instance),
+        );
         match &unquantified_have_type_instance.t.t {
             MetaVarTypeExpr::Func(func_expr) => Ok((
                 WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
@@ -1391,7 +1404,15 @@ impl Context {
                     ResolutionResult::BadResolution(error) => Err(error),
                 }
             }
-            MetaVarTypeExpr::Unit | MetaVarTypeExpr::Tuple(_) | MetaVarTypeExpr::TypeVar(_) | MetaVarTypeExpr::Ext(MetaVar::Skolem(_)) | MetaVarTypeExpr::Apply(_) | MetaVarTypeExpr::ForAll(_) | MetaVarTypeExpr::Named(_) => Err(Error::TypeIsNotAFunction(unquantified_have_type_instance.t)),
+            MetaVarTypeExpr::Unit
+            | MetaVarTypeExpr::Tuple(_)
+            | MetaVarTypeExpr::TypeVar(_)
+            | MetaVarTypeExpr::Ext(MetaVar::Skolem(_))
+            | MetaVarTypeExpr::Apply(_)
+            | MetaVarTypeExpr::ForAll(_)
+            | MetaVarTypeExpr::Named(_) => {
+                Err(Error::TypeIsNotAFunction(unquantified_have_type_instance.t))
+            }
         }
     }
 

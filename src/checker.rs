@@ -438,7 +438,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 }
                 CheckType::Check(want_type_instance) => {
                     // We split the want type as a function and then check its logic.
-                    self.with_split_want_function(want_type_instance,
+                    self.with_split_function_want_type_instance(want_type_instance,
                     |inner_self, param_have_type_instance, result_want_type_instance| {
                         let ( param_pat_want_type_instance, param_pat_have_types ) =
                             /* Check the parameter type against the pattern type.  */
@@ -830,7 +830,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     /* Split a want type instance into a paramter and a result want type instance.
     Further split the parameter type instance into a set of variable bindings. */
 
-    fn with_split_want_function<F>(
+    fn with_split_function_want_type_instance<F>(
         &mut self,
         fn_want_type_instance: WantTypeInstance,
         inner: F,
@@ -839,7 +839,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         F: FnOnce(&mut Self, HaveTypeInstance, WantTypeInstance) -> Result<(), Error>,
     {
         let type_logic_context = unsafe { &mut *self.type_logic_context.get() };
-        type_logic_context.with_split_want_function(
+        type_logic_context.with_split_function_want_type_instance(
             fn_want_type_instance,
             |_, param_have_type_instance, result_want_type_instance| {
                 inner(self, param_have_type_instance, result_want_type_instance)

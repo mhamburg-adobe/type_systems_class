@@ -1409,7 +1409,7 @@ impl Context {
     /* We can split a wanted function type into a have type for the parameter
     and a wanted type for the result. */
 
-    pub fn with_split_want_function<E, F>(
+    pub fn with_split_function_want_type_instance<E, F>(
         &mut self,
         fn_wanted_type_instance: WantTypeInstance,
         inner: F,

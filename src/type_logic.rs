@@ -1189,6 +1189,16 @@ impl Context {
         (TypeInstance::tuple(&elements), elements)
     }
 
+    fn convert_to_unquantified_have_type_instance(&mut self, have_type_instance: HaveTypeInstance) -> HaveTypeInstance {
+        let pruned_type_instance = self.prune_instance(have_type_instance.t);
+        if let MetaVarTypeExpr::ForAll(have_for_all_expr) = &pruned_type_instance.t {
+            let have_instantiated_sub_expr = self.instantiate_for_all(have_for_all_expr, ScopeDepth::MAX);
+            HaveTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(have_instantiated_sub_expr))
+        } else {
+            HaveTypeInstance::new_from_type_instance(pruned_type_instance)
+        }
+    }
+
     fn with_unquantified_want_type_instance<E, F>(
         &mut self,
         want_type_instance: WantTypeInstance,
@@ -1346,7 +1356,8 @@ impl Context {
         fn_have_type_instance: HaveTypeInstance,
     ) -> Result<(WantTypeInstance, HaveTypeInstance), Error<E>> {
         let pruned_instance = self.prune_instance(fn_have_type_instance.t);
-        match &pruned_instance.t {
+        let unquantified_have_type_instance = self.convert_to_unquantified_have_type_instance(HaveTypeInstance::new_from_type_instance(pruned_instance));
+        match &unquantified_have_type_instance.t.t {
             MetaVarTypeExpr::Func(func_expr) => Ok((
                 WantTypeInstance::new_from_type_instance(TypeInstance::new_trust_me(
                     func_expr.param.clone(),
@@ -1377,14 +1388,7 @@ impl Context {
                     ResolutionResult::BadResolution(error) => Err(error),
                 }
             }
-            MetaVarTypeExpr::ForAll(have_for_all_expr) => {
-                let instantiated_have_sub_expr =
-                    self.instantiate_for_all(have_for_all_expr, ScopeDepth::MAX);
-                self.split_function_have_type_instance(HaveTypeInstance::new_from_type_instance(
-                    TypeInstance::new_trust_me(instantiated_have_sub_expr),
-                ))
-            }
-            _ => Err(Error::TypeIsNotAFunction(pruned_instance)),
+            MetaVarTypeExpr::Unit | MetaVarTypeExpr::Tuple(_) | MetaVarTypeExpr::TypeVar(_) | MetaVarTypeExpr::Ext(MetaVar::Skolem(_)) | MetaVarTypeExpr::Apply(_) | MetaVarTypeExpr::ForAll(_) | MetaVarTypeExpr::Named(_) => Err(Error::TypeIsNotAFunction(unquantified_have_type_instance.t)),
         }
     }
 

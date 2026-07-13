@@ -528,7 +528,10 @@ impl Context {
         inference_id
     }
 
-    fn create_inference_variable_meta_var_at_scope_depth(&mut self, at_scope_depth: ScopeDepth) -> MetaVar {
+    fn create_inference_variable_meta_var_at_scope_depth(
+        &mut self,
+        at_scope_depth: ScopeDepth,
+    ) -> MetaVar {
         MetaVar::Inference(self.create_inference_id_at_scope_depth(at_scope_depth))
     }
 
@@ -536,7 +539,9 @@ impl Context {
         &mut self,
         at_scope_depth: ScopeDepth,
     ) -> TypeInstance {
-        TypeInstance::meta_var(self.create_inference_variable_meta_var_at_scope_depth(at_scope_depth))
+        TypeInstance::meta_var(
+            self.create_inference_variable_meta_var_at_scope_depth(at_scope_depth),
+        )
     }
 
     fn create_inference_variable_type_instance_at_current_scope_depth(&mut self) -> TypeInstance {

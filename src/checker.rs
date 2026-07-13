@@ -411,8 +411,9 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 CheckType::Check(result_want_type_instance) => {
                     // Create inference variable at current scope because we will be using it here and
                     // hence it is a point we could escape to.
-                    let (want_param_type_instance, have_param_type_instance) =
-                        self.create_inference_variable_want_have_type_instances_at_current_scope_depth();
+                    let (want_param_type_instance, have_param_type_instance) = self
+                        .create_inference_variable_want_have_type_instances_at_current_scope_depth(
+                        );
                     let fn_want_type_instance =
                         WantTypeInstance::func(have_param_type_instance, result_want_type_instance);
                     self.check_expr_want_type(fn_want_type_instance, &apply_expr.fn_expr)?;
@@ -616,8 +617,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         match pattern {
             Pattern::Unit => Ok(WantTypeInstance::unit()),
             Pattern::Blank(_) => {
-                let (want_type_instance, _) =
-                    self.create_inference_variable_want_have_type_instances_at_current_scope_depth();
+                let (want_type_instance, _) = self
+                    .create_inference_variable_want_have_type_instances_at_current_scope_depth();
                 Ok(want_type_instance)
             }
             Pattern::Var(var_name) => {
@@ -627,8 +628,8 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 {
                     return Err(Error::RepeatedVariableNameInPattern(var_name.clone()));
                 }
-                let (want_type_instance, have_type_instance) =
-                    self.create_inference_variable_want_have_type_instances_at_current_scope_depth();
+                let (want_type_instance, have_type_instance) = self
+                    .create_inference_variable_want_have_type_instances_at_current_scope_depth();
                 var_have_types.push((var_name.clone(), have_type_instance));
                 Ok(want_type_instance)
             }

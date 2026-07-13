@@ -1126,38 +1126,59 @@ impl Context {
                 match &pruned_unquantified_tuple_want_type_instance.t.t {
                     MetaVarTypeExpr::Tuple(element_type_exprs) => {
                         if element_type_exprs.len() == tuple_size {
-                            let element_want_type_instances = element_type_exprs.iter()
+                            let element_want_type_instances = element_type_exprs
+                                .iter()
                                 .map(|e| TypeInstance::new_trust_me(e.clone()))
                                 .map(WantTypeInstance::new_from_type_instance)
                                 .collect::<Vec<_>>();
                             inner(inner_self, element_want_type_instances)
                         } else {
-                            Err(Error::TupleSizeMismatch(tuple_size, element_type_exprs.len()))
+                            Err(Error::TupleSizeMismatch(
+                                tuple_size,
+                                element_type_exprs.len(),
+                            ))
                         }
                     }
                     MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
                         // Pruned inference inference should be unresolved, so try to resolve it.
                         let element_type_exprs: Vec<MetaVarTypeExpr> =
-                            std::iter::repeat_with(|| inner_self.create_inference_variable_type_expr(ScopeDepth::MAX))
-                                .take(tuple_size)
-                                .collect::<Vec<_>>();
-                        let tuple_type_expr =
-                            MetaVarTypeExpr::tuple(element_type_exprs.clone());
-                        let tuple_type_instance =
-                            TypeInstance::new_trust_me(tuple_type_expr);
-                        match inner_self.try_resolve_inference(*inference_id, &tuple_type_instance) {
-                            ResolutionResult::Success => inner(inner_self, element_type_exprs.iter().map(MetaVarTypeExpr::clone).map(TypeInstance::new_trust_me)
-                            .map(WantTypeInstance::new_from_type_instance).collect::<Vec<_>>()),
-                            ResolutionResult::AlreadyResolved(resolution) => inner_self.with_split_want_tuple(tuple_size,
-                                WantTypeInstance::new_from_type_instance(resolution), inner),
-                            ResolutionResult::BadResolution(error) => Err(error)
+                            std::iter::repeat_with(|| {
+                                inner_self.create_inference_variable_type_expr(ScopeDepth::MAX)
+                            })
+                            .take(tuple_size)
+                            .collect::<Vec<_>>();
+                        let tuple_type_expr = MetaVarTypeExpr::tuple(element_type_exprs.clone());
+                        let tuple_type_instance = TypeInstance::new_trust_me(tuple_type_expr);
+                        match inner_self.try_resolve_inference(*inference_id, &tuple_type_instance)
+                        {
+                            ResolutionResult::Success => inner(
+                                inner_self,
+                                element_type_exprs
+                                    .iter()
+                                    .map(MetaVarTypeExpr::clone)
+                                    .map(TypeInstance::new_trust_me)
+                                    .map(WantTypeInstance::new_from_type_instance)
+                                    .collect::<Vec<_>>(),
+                            ),
+                            ResolutionResult::AlreadyResolved(resolution) => inner_self
+                                .with_split_want_tuple(
+                                    tuple_size,
+                                    WantTypeInstance::new_from_type_instance(resolution),
+                                    inner,
+                                ),
+                            ResolutionResult::BadResolution(error) => Err(error),
                         }
-                        }
-                    MetaVarTypeExpr::Ext(MetaVar::Skolem(_)) |
-                    MetaVarTypeExpr::Unit | MetaVarTypeExpr::Named(_) | MetaVarTypeExpr::Func(_) | MetaVarTypeExpr::Apply(_)
-                    | MetaVarTypeExpr::TypeVar(_) | MetaVarTypeExpr::ForAll(_) =>
-                        Err(Error::TypeIsNotATuple(pruned_unquantified_tuple_want_type_instance.t.t))
                     }
+                    MetaVarTypeExpr::Ext(MetaVar::Skolem(_))
+                    | MetaVarTypeExpr::Unit
+                    | MetaVarTypeExpr::Named(_)
+                    | MetaVarTypeExpr::Func(_)
+                    | MetaVarTypeExpr::Apply(_)
+                    | MetaVarTypeExpr::TypeVar(_)
+                    | MetaVarTypeExpr::ForAll(_) => Err(Error::TypeIsNotATuple(
+                        pruned_unquantified_tuple_want_type_instance.t.t,
+                    )),
+                }
             },
         )
     }

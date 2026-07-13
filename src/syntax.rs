@@ -845,7 +845,7 @@ fn require_expr<'a>(outer: &mut TokenSeq<'a>, expr_level: ExprLevel) -> Result<E
             ExprLevel::Block | ExprLevel::Definition | ExprLevel::Computation => {
                 expect_do_expr(tokens)
             }
-            ExprLevel::Selector => Err(Error::IfExpressionInSelector(tokens)),
+            ExprLevel::Selector => Err(Error::DoExpressionInSelector(tokens)),
         },
         TkLet => match expr_level {
             ExprLevel::Block => expect_let_expr(tokens),

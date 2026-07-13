@@ -1123,86 +1123,43 @@ impl Context {
         self.with_pruned_unquantified_want_type_instance(
             tuple_want_type_instance,
             |inner_self, pruned_unquantified_tuple_want_type_instance| {
-                let element_type_exprs = inner_self.split_type_expr_tuple(
-                    tuple_size,
-                    pruned_unquantified_tuple_want_type_instance.t.t,
-                )?;
-                // We split a type instance -- something that is defined by not having type variables -- so the
-                // pieces must not have type variables.
-                let type_instance_elements: Vec<TypeInstance> = element_type_exprs
-                    .into_iter()
-                    .map(TypeInstance::new_trust_me)
-                    .collect();
-                let want_type_instance_elements = type_instance_elements
-                    .into_iter()
-                    .map(WantTypeInstance::new_from_type_instance)
-                    .collect::<Vec<_>>();
-                inner(inner_self, want_type_instance_elements)
+                match &pruned_unquantified_tuple_want_type_instance.t.t {
+                    MetaVarTypeExpr::Tuple(element_type_exprs) => {
+                        if element_type_exprs.len() == tuple_size {
+                            let element_want_type_instances = element_type_exprs.iter()
+                                .map(|e| TypeInstance::new_trust_me(e.clone()))
+                                .map(WantTypeInstance::new_from_type_instance)
+                                .collect::<Vec<_>>();
+                            inner(inner_self, element_want_type_instances)
+                        } else {
+                            Err(Error::TupleSizeMismatch(tuple_size, element_type_exprs.len()))
+                        }
+                    }
+                    MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
+                        // Pruned inference inference should be unresolved, so try to resolve it.
+                        let element_type_exprs: Vec<MetaVarTypeExpr> =
+                            std::iter::repeat_with(|| inner_self.create_inference_variable_type_expr(ScopeDepth::MAX))
+                                .take(tuple_size)
+                                .collect::<Vec<_>>();
+                        let tuple_type_expr =
+                            MetaVarTypeExpr::tuple(element_type_exprs.clone());
+                        let tuple_type_instance =
+                            TypeInstance::new_trust_me(tuple_type_expr);
+                        match inner_self.try_resolve_inference(*inference_id, &tuple_type_instance) {
+                            ResolutionResult::Success => inner(inner_self, element_type_exprs.iter().map(MetaVarTypeExpr::clone).map(TypeInstance::new_trust_me)
+                            .map(WantTypeInstance::new_from_type_instance).collect::<Vec<_>>()),
+                            ResolutionResult::AlreadyResolved(resolution) => inner_self.with_split_want_tuple(tuple_size,
+                                WantTypeInstance::new_from_type_instance(resolution), inner),
+                            ResolutionResult::BadResolution(error) => Err(error)
+                        }
+                        }
+                    MetaVarTypeExpr::Ext(MetaVar::Skolem(_)) |
+                    MetaVarTypeExpr::Unit | MetaVarTypeExpr::Named(_) | MetaVarTypeExpr::Func(_) | MetaVarTypeExpr::Apply(_)
+                    | MetaVarTypeExpr::TypeVar(_) | MetaVarTypeExpr::ForAll(_) =>
+                        Err(Error::TypeIsNotATuple(pruned_unquantified_tuple_want_type_instance.t.t))
+                    }
             },
         )
-    }
-
-    // FIXME: See if we can simplify where and how we use split_type_expr_tuple
-
-    fn split_type_expr_tuple<E>(
-        &mut self,
-        tuple_size: usize,
-        entry_type_expr: MetaVarTypeExpr,
-    ) -> Result<Vec<MetaVarTypeExpr>, Error<E>> {
-        let pruned_type_expr = self.prune_type_expr(entry_type_expr);
-        match &pruned_type_expr {
-            MetaVarTypeExpr::Ext(MetaVar::Inference(inference_id)) => {
-                let (tuple_type_instance, tuple_elements) = self.infer_tuple_type_instance(
-                    tuple_size,
-                    self.get_reachable_from_depth(*inference_id),
-                );
-                match self.try_resolve_inference(*inference_id, &tuple_type_instance) {
-                    ResolutionResult::Success => Ok(tuple_elements
-                        .into_iter()
-                        .map(|instance| instance.t)
-                        .collect()),
-                    ResolutionResult::BadResolution(error) => Err(error),
-                    ResolutionResult::AlreadyResolved(existing_resolution) => {
-                        self.split_type_expr_tuple(tuple_size, existing_resolution.t)
-                    }
-                }
-            }
-            MetaVarTypeExpr::Tuple(elements) => {
-                if elements.len() == tuple_size {
-                    Ok(elements.to_vec())
-                } else {
-                    Err(Error::TupleSizeMismatch(tuple_size, elements.len()))
-                }
-            }
-            MetaVarTypeExpr::ForAll(for_all) => {
-                /* Push the quantization down into the elements */
-                let tuple_elements =
-                    self.split_type_expr_tuple(tuple_size, for_all.sub_expr.clone())?;
-                let quantified_elements = tuple_elements
-                    .into_iter()
-                    .map(|element| TypeExpr::for_all(&for_all.type_vars, element))
-                    .collect();
-                Ok(quantified_elements)
-            }
-            MetaVarTypeExpr::Unit
-            | MetaVarTypeExpr::TypeVar(_)
-            | MetaVarTypeExpr::Ext(MetaVar::Skolem(_))
-            | MetaVarTypeExpr::Named(_)
-            | MetaVarTypeExpr::Func(_)
-            | MetaVarTypeExpr::Apply(_) => Err(Error::TypeIsNotATuple(pruned_type_expr)),
-        }
-    }
-
-    fn infer_tuple_type_instance(
-        &mut self,
-        tuple_size: usize,
-        at_scope_depth: ScopeDepth,
-    ) -> (TypeInstance, Vec<TypeInstance>) {
-        let elements: Vec<TypeInstance> =
-            std::iter::repeat_with(|| self.create_inference_variable_type_instance(at_scope_depth))
-                .take(tuple_size)
-                .collect();
-        (TypeInstance::tuple(&elements), elements)
     }
 
     fn convert_to_pruned_unquantified_have_type_instance_unscoped(

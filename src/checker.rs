@@ -249,7 +249,11 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 // The base type according to the type declaration
                 let base_have_type_instance =
                     self.instantiate_var_type(element_name, base_type_decl)?;
-                self.project_have_type_instance_through_pattern(base_have_type_instance, pattern, element_name)
+                self.project_have_type_instance_through_pattern(
+                    base_have_type_instance,
+                    pattern,
+                    element_name,
+                )
             }
         }
     }
@@ -564,8 +568,12 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
 
     /* Project a have type instance through a pattern. */
 
-    fn project_have_type_instance_through_pattern(&mut self, have_type_instance: HaveTypeInstance,
-        pattern: &Pattern, pattern_var_name: &ValueName ) -> Result<HaveTypeInstance,Error> {
+    fn project_have_type_instance_through_pattern(
+        &mut self,
+        have_type_instance: HaveTypeInstance,
+        pattern: &Pattern,
+        pattern_var_name: &ValueName,
+    ) -> Result<HaveTypeInstance, Error> {
         // The types according to the pattern
         let (pattern_want_type_instance, var_have_types) = self
             .construct_pattern_want_type_instance_and_variable_have_types_at_current_scope_depth(
@@ -575,7 +583,9 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             .into_iter()
             .find(|(bound_name, _)| bound_name == pattern_var_name)
         {
-            None => Err(Error::Ext(ErrorExt::VariableNotFound(pattern_var_name.clone()))),
+            None => Err(Error::Ext(ErrorExt::VariableNotFound(
+                pattern_var_name.clone(),
+            ))),
             Some((_, pattern_var_have_type_instance)) => {
                 // Unify base_have_type_instance with the want type instance
                 self.check_want_have(pattern_want_type_instance, have_type_instance)?;

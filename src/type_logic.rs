@@ -83,30 +83,56 @@ impl<E: std::fmt::Display> std::fmt::Display for Error<E> {
     }
 }
 
-// FIXME: Update and revise
+/*
 
-/* We track scope levels when reasoning. This is primarily used to detect skolem
-escape. It could be used to do generalization at let statements. For inference
-variables, we want to know what scope level they are reachable from. When a
-variables is no longer reachable from the current scope or higher (i.e., lower level
-number), then we know that there is no way to update it. Note that whole we
-start out identifying reachability with the current level when creating variables,
-as soon as we resolve a variable X any variables in its resolution are reachable
-from X and hence reachable from the same level as X (or higher if it was already
-reachable from higher). Skolem constants are only meaningful within the scope
-where they were created and any scopes nested within that scope. To detect cases
-where this would fail, skolem constants are tagged with the scope level at which they
-were created and we need to make sure that they do not become reachable via inference
-variables from an outer scope.
+When checking universal quantification, we are checking that for any
+type we substitute for a universally quantified type variable, the code will
+be able to type check correctly. If it will work for any type, then it will
+work for a type we just made up. And if it will work for a type we just
+made up with no other special properties, then it should work for any type
+— given that we have no way of writing code that checks the type at runtime
+and alters the behavior. This is born the "skolem constant". Skolem constants
+represent made up types and to check universal quantification, we make up
+a type (represented by a skolem constant) and substitute it in for the type
+variable. Such an imaginary type must not, however, escape the bounds in
+which it was imagined. For example, how would code beyond that scope be able
+to accept or produce such an imaginary type? So, to introduce skolem constants,
+we need to introduce scopes around their creation. There are a couple of places
+one could do this, but, for our current concerns, the most logical place is when
+converting a type declaration to a checkable form by skolemizing the universal
+type variables in that declaration. Since lambda calculus expressions form
+trees, these scopes will nest and we can track scope identity — for any scopes
+that matter — based on depth. We create a skolem constant at a particular
+depth and we need to make sure it enters into no computations in the type
+checker outside of that depth. We do this in two ways. First, we make sure
+that the code that generates a scope returns unit (or error). This means that
+the skolem constant will not escape via the return from the code managing
+the nested scope. This leaves inference variable resolution as a way to build
+a path from an outer scope to the skolem constant in an inner scope. Hence,
+we track what scope an inference variable is reachable from and disallow
+a resolution that will expose a more deeply nested skolem constant. If
+inference variable A resolves to a type expression that leads to inference
+variable B, then the reachable from depth for B must be less than or equal
+to that for A. We assign an initial reachable from depth value to inference
+variables as we create them based on the current scope depth and then revise
+this downward as they become reachable from less deeply nested inference
+variables. We forbid exposing a skolem constant to a variable that is less
+deeply nested than itself. Or this is almost the story. When we implement
+universal quantification, it is possible that as part of type checking, we
+will need to introduce new skolem constants and these might need to unify
+with inference variables from instantiating variable references. This all
+happens in one place, but the sequencing may not be right for our purposes
+since we will not know whether we need to skolemize a wanted universal
+quantification. We observe, however, that, at instantiation, the new type
+instances have not established their scope since they are neither directly
+accessible (without walking the type expression) nor tied to another reachable
+inference variable via resolution. So, we instantiate variables at infinite
+scope which is effectively unscoped.
 
-One consequence of this logic is that any inference variables that remain reachable
-will have a reachable_from_level values that are less than or equal to the current
-scope level.
-
-This is also why we hide the inference variable used on the infer path within the
-infer logic. This keeps the variable from escaping the inference except through
-being used to resolve a variable in an outer scope which will result in its
-reachable_from_level value being adjusted.
+Finally, while we do not use this, this mechanism would also enable local
+let generalization because it provides a way to tell whether an inference
+variable will be permanently unresolved and hence should/could be populated
+with a type variable.
 
 */
 

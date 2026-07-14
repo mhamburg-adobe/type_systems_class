@@ -1,9 +1,9 @@
 mod checker;
 mod expr;
 mod global_type_decl;
-mod import;
 mod names;
 mod never;
+mod normalize;
 mod pattern;
 mod syntax;
 mod tokenizer;
@@ -97,17 +97,17 @@ fn process_value_decl(
     use syntax::ValueDeclCase as VDC;
     let result_type_decl = match value_decl_case {
         VDC::DefOnly { def_expr } => {
-            let def_expr = import::import_global_expr(def_expr);
+            let def_expr = normalize::import_global_expr(def_expr);
             checker::check_value_definition(env, value_name, None, &def_expr)
                 .map_err(Error::Checker)
         }
-        VDC::TypeOnly { type_expr } => Ok(import::import_type_decl(type_expr)),
+        VDC::TypeOnly { type_expr } => Ok(normalize::import_type_decl(type_expr)),
         VDC::TypeAndDef {
             type_expr,
             def_expr,
         } => {
-            let def_type_decl = import::import_type_decl(type_expr);
-            let def_expr = import::import_global_expr(def_expr);
+            let def_type_decl = normalize::import_type_decl(type_expr);
+            let def_expr = normalize::import_global_expr(def_expr);
             checker::check_value_definition(env, value_name, Some(&def_type_decl), &def_expr)
                 .map_err(Error::Checker)
         }

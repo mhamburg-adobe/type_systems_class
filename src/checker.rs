@@ -249,23 +249,7 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 // The base type according to the type declaration
                 let base_have_type_instance =
                     self.instantiate_var_type(element_name, base_type_decl)?;
-                // The types according to the pattern
-                let (pattern_want_type_instance, var_have_types) = self
-                    .construct_pattern_want_type_instance_and_variable_have_types_at_current_scope_depth(
-                        pattern,
-                    )?;
-                match var_have_types
-                    .into_iter()
-                    .find(|(bound_name, _)| bound_name == element_name)
-                {
-                    None => Err(Error::Ext(ErrorExt::VariableNotFound(element_name.clone()))),
-                    Some((_, have_type_instance)) => {
-                        // Unify base_have_type_instance with the want type instance
-                        self.check_want_have(pattern_want_type_instance, base_have_type_instance)?;
-                        // And extract the have type instance from it
-                        Ok(have_type_instance)
-                    }
-                }
+                self.project_have_type_instance_through_pattern(base_have_type_instance, pattern, element_name)
             }
         }
     }
@@ -574,6 +558,29 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
                 };
                 self.with_vars_check_expr_type_decl(def_var_types, type_decl, def_expr)?;
                 Ok(body_var_types)
+            }
+        }
+    }
+
+    /* Project a have type instance through a pattern. */
+
+    fn project_have_type_instance_through_pattern(&mut self, have_type_instance: HaveTypeInstance,
+        pattern: &Pattern, pattern_var_name: &ValueName ) -> Result<HaveTypeInstance,Error> {
+        // The types according to the pattern
+        let (pattern_want_type_instance, var_have_types) = self
+            .construct_pattern_want_type_instance_and_variable_have_types_at_current_scope_depth(
+                pattern,
+            )?;
+        match var_have_types
+            .into_iter()
+            .find(|(bound_name, _)| bound_name == pattern_var_name)
+        {
+            None => Err(Error::Ext(ErrorExt::VariableNotFound(pattern_var_name.clone()))),
+            Some((_, pattern_var_have_type_instance)) => {
+                // Unify base_have_type_instance with the want type instance
+                self.check_want_have(pattern_want_type_instance, have_type_instance)?;
+                // And extract the have type instance from it
+                Ok(pattern_var_have_type_instance)
             }
         }
     }

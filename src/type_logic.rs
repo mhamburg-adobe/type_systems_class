@@ -170,7 +170,7 @@ impl TypeInstance {
             });
         (Self { t: final_type_expr }, var_replacements)
     }
-    
+
     fn new_trust_me(t: MetaVarTypeExpr) -> Self {
         Self { t }
     }

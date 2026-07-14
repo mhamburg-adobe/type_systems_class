@@ -1,6 +1,8 @@
 use crate::names::{Name, TypeName, TypeVarName, ValueName};
 
-/* FIXME? The let syntax probably has nesting problems unless we recognize
+/*
+
+DEFERRED: The let syntax probably has nesting problems unless we recognize
 expressions without lets as terminal to blocks.
 
     let x =
@@ -8,8 +10,8 @@ expressions without lets as terminal to blocks.
         <expr2>; -- semicolon for end let x
     let z = <expr4>;
 
-If we don't allow free-standing expressions in a block, then this problem goes
-away.
+If we don't allow free-standing expressions in a block (which we currently don't),
+then this problem goes away.
 
 */
 

@@ -14,7 +14,6 @@ pub enum TypeExpr<X: Clone> {
     Tuple(Rc<[TypeExpr<X>]>),
     Func(Rc<Func<X>>),
     Apply(Rc<Apply<X>>),
-    ForAll(Rc<ForAll<X>>),
     Ext(X),
 }
 
@@ -28,12 +27,6 @@ pub struct Func<X: Clone> {
 pub struct Apply<X: Clone> {
     pub constructor: TypeExpr<X>,
     pub arg: TypeExpr<X>,
-}
-
-#[derive(Clone)]
-pub struct ForAll<X: Clone> {
-    pub type_vars: Rc<[TypeVarName]>,
-    pub sub_expr: TypeExpr<X>,
 }
 
 impl<X: Clone> TypeExpr<X> {
@@ -67,17 +60,6 @@ impl<X: Clone> TypeExpr<X> {
 
     pub fn apply(constructor: Self, arg: Self) -> Self {
         Self::Apply(Apply { constructor, arg }.into())
-    }
-
-    pub fn for_all(type_vars: &[TypeVarName], sub_expr: Self) -> Self {
-        // FIXME? Trim down on type vars copying?
-        Self::ForAll(
-            ForAll {
-                type_vars: type_vars.into(),
-                sub_expr,
-            }
-            .into(),
-        )
     }
 }
 
@@ -130,16 +112,6 @@ impl<X: Clone> TypeExpr<X> {
                 for element in elements.iter() {
                     element.do_find_free_type_vars(type_vars, locally_quantized);
                 }
-            }
-            TypeExpr::ForAll(for_all_expr) => {
-                let old_height = locally_quantized.len();
-                for local_type_var_name in for_all_expr.type_vars.iter() {
-                    locally_quantized.push(local_type_var_name.clone())
-                }
-                for_all_expr
-                    .sub_expr
-                    .do_find_free_type_vars(type_vars, locally_quantized);
-                locally_quantized.truncate(old_height);
             }
         }
     }
@@ -199,17 +171,6 @@ impl<X: Clone> TypeExpr<X> {
                     .collect::<Vec<_>>();
                 Self::tuple(mapped_elements)
             }
-            TypeExpr::ForAll(for_all_expr) => {
-                let old_height = locally_quantized.len();
-                for local_type_var_name in for_all_expr.type_vars.iter() {
-                    locally_quantized.push(local_type_var_name.clone())
-                }
-                let sub_expr = for_all_expr
-                    .sub_expr
-                    .do_replace_free_type_vars(replacements, locally_quantized);
-                locally_quantized.truncate(old_height);
-                Self::for_all(&for_all_expr.type_vars, sub_expr)
-            }
         }
     }
 }
@@ -242,10 +203,6 @@ impl<X: Clone> TypeExpr<X> {
                 let constructor = apply.constructor.bind(f);
                 let arg = apply.arg.bind(f);
                 TypeExpr::apply(constructor, arg)
-            }
-            Self::ForAll(for_all) => {
-                let sub_expr = for_all.sub_expr.bind(f);
-                TypeExpr::for_all(&for_all.type_vars, sub_expr)
             }
         }
     }
@@ -293,9 +250,6 @@ impl<'a, X: Clone> core::iter::Iterator for IterExtensions<'a, X> {
                         self.stack.push(element)
                     }
                 }
-                TE::ForAll(for_all_expr) => {
-                    self.stack.push(&for_all_expr.sub_expr);
-                }
             }
         }
 
@@ -333,25 +287,18 @@ impl<X: Clone + std::fmt::Display> std::fmt::Display for TypeExpr<X> {
                 write!(f, " )")
             }
             TE::Apply(apply) => {
-                if matches!(apply.arg, TE::Func(_) | TE::Apply(_) | TE::ForAll(_)) {
+                if matches!(apply.arg, TE::Func(_) | TE::Apply(_)) {
                     write!(f, "{} ({})", &apply.constructor, &apply.arg)
                 } else {
                     write!(f, "{} {}", &apply.constructor, &apply.arg)
                 }
             }
             TE::Func(func) => {
-                if matches!(func.param, TE::Func(_) | TE::ForAll(_)) {
+                if matches!(func.param, TE::Func(_)) {
                     write!(f, "({}) -> {}", &func.param, &func.result)
                 } else {
                     write!(f, "{} -> {}", &func.param, &func.result)
                 }
-            }
-            TE::ForAll(for_all) => {
-                write!(f, "forall")?;
-                for type_var_name in for_all.type_vars.iter() {
-                    write!(f, " {}", type_var_name)?;
-                }
-                write!(f, " . {}", for_all.sub_expr)
             }
         }
     }
@@ -391,13 +338,6 @@ impl<X: Clone + std::fmt::Debug> std::fmt::Debug for TypeExpr<X> {
                 } else {
                     write!(f, "{:#?} -> {:#?}", &func.param, &func.result)
                 }
-            }
-            TE::ForAll(for_all) => {
-                write!(f, "forall")?;
-                for type_var_name in for_all.type_vars.iter() {
-                    write!(f, " {:#?}", type_var_name)?;
-                }
-                write!(f, " . {:#?}", for_all.sub_expr)
             }
         }
     }

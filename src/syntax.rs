@@ -190,7 +190,6 @@ pub enum TypeExpr {
     Var(TypeVarName),
     Func(Box<TypeExprFunc>),
     Apply(Box<TypeExprApply>),
-    ForAll(Box<TypeExprForAll>),
 }
 
 #[derive(Debug, Clone)]
@@ -203,12 +202,6 @@ pub struct TypeExprFunc {
 pub struct TypeExprApply {
     pub constructor_type_expr: TypeExpr,
     pub arg_type_exprs: Box<[TypeExpr]>,
-}
-
-#[derive(Debug, Clone)]
-pub struct TypeExprForAll {
-    pub type_vars: Box<[TypeVarName]>,
-    pub sub_expr: TypeExpr,
 }
 
 impl Parenthesized for TypeExpr {
@@ -246,16 +239,6 @@ impl TypeExpr {
             constructor_type_expr,
             arg_type_exprs: arg_type_exprs.into(),
         }))
-    }
-
-    fn for_all(type_vars: &[TypeVarName], sub_expr: TypeExpr) -> Self {
-        TypeExpr::ForAll(
-            TypeExprForAll {
-                type_vars: type_vars.into(),
-                sub_expr,
-            }
-            .into(),
-        )
     }
 }
 
@@ -827,21 +810,7 @@ fn match_type_param<'a>(tokens: &mut TokenSeq<'a>) -> Result<Option<TypeParam>, 
 // The top level of type expression matching is based on recognizing function application.
 
 fn require_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Error<'a>> {
-    parse_guarded(outer_tokens, |tokens| {
-        let mut quantified_type_vars = Vec::new();
-        if tokens.match_token(TkForAll) {
-            while !tokens.match_token(TkPeriod) {
-                let type_var = require_type_var_name(tokens)?;
-                quantified_type_vars.push(type_var)
-            }
-        }
-        let sub_expr = require_function_type_expr(tokens)?;
-        if quantified_type_vars.is_empty() {
-            Ok(sub_expr)
-        } else {
-            Ok(TypeExpr::for_all(&quantified_type_vars, sub_expr))
-        }
-    })
+    require_function_type_expr(outer_tokens)
 }
 
 fn require_function_type_expr<'a>(outer_tokens: &mut TokenSeq<'a>) -> Result<TypeExpr, Error<'a>> {

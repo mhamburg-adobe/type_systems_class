@@ -179,10 +179,6 @@ impl Context {
                 }
                 result_type_decl_expr
             }
-            STE::ForAll(type_expr_for_all) => {
-                let sub_expr = self.import_global_type_decl_expr(&type_expr_for_all.sub_expr);
-                GlobalTypeDeclExpr::for_all(&type_expr_for_all.type_vars, sub_expr)
-            }
         }
     }
 }

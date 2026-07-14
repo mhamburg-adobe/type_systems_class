@@ -159,7 +159,6 @@ def writeVar : STVar t a -> a -> ST t ()
 def fbindST : ST t a -> (a -> ST t b) -> ST t b
 def fmapST : ST t a -> (a -> b) -> ST t b
 def successST : a -> ST t a
-def runST : (forall t . ST t a) -> a
 
 def progST =
     lam y =>
@@ -189,32 +188,10 @@ def prog_instantiate =
 def prog_instantiate_fail =
     progST #String
 
-def prog_result =
-    runST (progST #Int)
-
-def run_test =
-    lam q => runST q end
-
-def run_prog =
-    lam z => runST (progST z) end
-
 def check_unquantified_lambda =
     lam x => 
         let qlam = lam y => ( y, y ) end;
         ( qlam, x, qlam x, qlam ( x, x ) )
-    end
-
-def check_quantified_lambda =
-    lam x => 
-        let qlam : forall u . u -> ( u, u ) = lam y => ( y, y ) end;
-        ( qlam, x, qlam x, qlam ( x, x ) )
-    end
-
-def check_local_and_quantified_lambda =
-    lam x => 
-        let qlam : forall u . u -> ( u, u ) = lam y => ( y, y ) end;
-        let qqlam : t -> ( t, t ) = lam y => ( y, y ) end;
-        ( qlam, qqlam, x, qlam x, qlam ( x, x ), qqlam x )
     end
 
 def delayed =
@@ -239,80 +216,3 @@ def concat =
     lam f g =>
         lam x => g (f x) end
     end
-
-def universal_identity : forall x . x -> x
-
-def universal_list =
-    list_cons universal_identity list_empty
-
-def identity =
-    lam x => x end
-
-def list_id_around_universal =
-    list_cons identity (list_cons universal_identity list_empty)
-
-def list_universal_around_id =
-    list_cons universal_identity (list_cons identity list_empty)
-
-def list_id_around_universal_in_stages =
-    let list_inner = list_cons universal_identity list_empty;
-    list_cons identity list_inner
-
-def list_universal_in_stages =
-    let list_inner = list_cons universal_identity list_empty;
-    list_inner
-
-def list_id_around_universal_in_stages =
-    let list_inner = list_cons universal_identity list_empty;
-    list_cons identity list_inner
-
-def list_universal_via_defs =
-    list_cons identity list_universal_in_stages
-
-def list_id_and_add =
-    list_cons (add #Int) (list_cons identity list_empty)
-
-def list_add_and_id =
-    list_cons identity (list_cons (add #Int) list_empty)
-
-def universal_st_1 : forall t . ST t a
-
-def universal_st_2 : forall t . ST t b
-
-def list_universal_st =
-    list_cons universal_st_1 (list_cons universal_st_2 list_empty)
-
-def universal_id : forall q . q -> q
-
-def mixed_list =
-    list_cons identity (list_cons universal_id list_empty)
-
-def mixed_list_2 =
-    list_cons universal_id (list_cons identity list_empty)
-
-def mixed_list_3 =
-    list_cons (add #Int) mixed_list
-
-def mixed_list_4 =
-    list_cons (add #Int) mixed_list_2
-
-def mixed_list_5 =
-    list_cons (add #Int) (list_cons identity (list_cons universal_id list_empty))
-
-def mixed_list_6 =
-    list_cons (add #Int) (list_cons universal_id (list_cons identity list_empty))
-
-def mixed_list_7 =
-    list_cons identity (list_cons universal_id (list_cons (add #Int) list_empty))
-
-def mixed_list_8 =
-    list_cons identity (list_cons (add #Int) (list_cons universal_id list_empty))
-
-def mixed_list_9 =
-    list_cons universal_id (list_cons identity (list_cons (add #Int) list_empty))
-
-def mixed_list_10 =
-    list_cons universal_id (list_cons (add #Int) (list_cons identity list_empty))
-
-def mixed_list_11 : List (Int -> Int) =
-    list_cons universal_id (list_cons (add #Int) (list_cons identity list_empty))

@@ -555,9 +555,6 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
             VariableType::HaveInstance(have_type_instance) => {
                 self.mark_have_type_instance_reachable_from_current_scope(have_type_instance)
             }
-            VariableType::PatternProjection(_, _, base_variable_type) => {
-                self.mark_variable_type_reachable_from_current_scope(base_variable_type)
-            }
             VariableType::IllegalRecursion => Ok(()),
         }
     }

@@ -266,7 +266,7 @@ pub struct ApplyExpr {
 
 #[derive(Debug, Clone)]
 pub struct LetExpr {
-    pub pattern: Pattern,
+    pub value_name: ValueName,
     pub opt_type_expr: Option<TypeExpr>,
     pub def_expr: Expr,
     pub body_expr: Expr,
@@ -274,8 +274,8 @@ pub struct LetExpr {
 
 #[derive(Debug, Clone)]
 pub struct LambdaExpr {
-    pub first_param_pat: Pattern,
-    pub extra_param_pats: Box<[Pattern]>,
+    pub first_param_name: ValueName,
+    pub extra_param_names: Box<[ValueName]>,
     pub body_expr: Expr,
 }
 
@@ -307,14 +307,14 @@ impl Parenthesized for Expr {
 
 impl Expr {
     fn let_expr(
-        pattern: Pattern,
+        value_name: ValueName,
         opt_type_expr: Option<TypeExpr>,
         def_expr: Expr,
         body_expr: Expr,
     ) -> Self {
         Self::Let(
             LetExpr {
-                pattern,
+                value_name,
                 opt_type_expr,
                 def_expr,
                 body_expr,
@@ -323,11 +323,11 @@ impl Expr {
         )
     }
 
-    fn lambda(first_param_pat: Pattern, extra_param_pats: &[Pattern], body_expr: Expr) -> Self {
+    fn lambda(first_param_name: ValueName, extra_param_names: &[ValueName], body_expr: Expr) -> Self {
         Self::Lambda(
             LambdaExpr {
-                first_param_pat,
-                extra_param_pats: extra_param_pats.into(),
+                first_param_name,
+                extra_param_names: extra_param_names.into(),
                 body_expr,
             }
             .into(),
@@ -1056,7 +1056,7 @@ fn require_selector_expr<'a>(tokens: &mut TokenSeq<'a>) -> Result<Expr, Error<'a
 fn expect_let_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
     parse_guarded(outer, |tokens| {
         tokens.expect_token(TkLet)?;
-        let pattern = require_pattern(tokens)?;
+        let value_name = require_value_name(tokens)?;
         let opt_type_expr = if tokens.match_token(TkColon) {
             let type_expr = require_type_expr(tokens)?;
             Some(type_expr)
@@ -1067,7 +1067,7 @@ fn expect_let_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
         let def_expr = require_let_def_expr(tokens)?;
         tokens.require_token(TkSemicolon)?;
         let body_expr = require_block_expr(tokens)?;
-        Ok(Expr::let_expr(pattern, opt_type_expr, def_expr, body_expr))
+        Ok(Expr::let_expr(value_name, opt_type_expr, def_expr, body_expr))
     })
 }
 
@@ -1110,33 +1110,16 @@ fn require_if_branch<'a>(tokens: &mut TokenSeq<'a>) -> Result<syntax::IfBranch, 
 fn expect_lambda_expr<'a>(outer: &mut TokenSeq<'a>) -> Result<Expr, Error<'a>> {
     parse_guarded(outer, |tokens| {
         tokens.expect_token(TkLambda)?;
-        let mut extra_param_pats = Vec::with_capacity(1);
-        let first_param_pat = require_pattern(tokens)?;
+        let mut extra_param_names = Vec::with_capacity(1);
+        let first_param_name = require_value_name(tokens)?;
         while tokens.peek_token() != TkHeavyArrow {
-            let extra_param_pat = require_pattern(tokens)?;
-            extra_param_pats.push(extra_param_pat)
+            let extra_param_name = require_value_name(tokens)?;
+            extra_param_names.push(extra_param_name)
         }
         tokens.require_token(TkHeavyArrow)?;
         let body_expr = require_block_expr(tokens)?;
         tokens.require_token(TkEnd)?;
-        Ok(Expr::lambda(first_param_pat, &extra_param_pats, body_expr))
-    })
-}
-
-/* Parse a pattern */
-
-fn require_pattern<'a>(outer: &mut TokenSeq<'a>) -> Result<Pattern, Error<'a>> {
-    parse_guarded(outer, |tokens| match tokens.peek_token() {
-        TkUnderscoreIdent => {
-            let name = expect_name(tokens, TkUnderscoreIdent)?;
-            Ok(Pattern::blank(name))
-        }
-        TkLowerIdent => {
-            let var_name = expect_value_name(tokens)?;
-            Ok(Pattern::var(var_name))
-        }
-        TkLeftParen => expect_parenthesized(tokens, require_pattern),
-        _ => Err(Error::FailureParsingPattern(*tokens)),
+        Ok(Expr::lambda(first_param_name, &extra_param_names, body_expr))
     })
 }
 

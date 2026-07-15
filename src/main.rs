@@ -4,7 +4,6 @@ mod global_type_decl;
 mod names;
 mod never;
 mod normalize;
-mod pattern;
 mod syntax;
 mod tokenizer;
 mod type_expr;

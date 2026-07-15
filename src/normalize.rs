@@ -3,7 +3,6 @@
 use crate::expr::Expr;
 use crate::global_type_decl::{GlobalTypeDecl, GlobalTypeDeclExpr};
 use crate::names::{TypeName, ValueName};
-use crate::pattern::Pattern;
 use crate::syntax as S;
 
 /* The primary function provided by this module converts "external" syntax
@@ -42,14 +41,14 @@ impl Context {
                 self.import_apply(&apply_expr.func_expr, &apply_expr.arg_exprs)
             }
             SE::Let(let_expr) => self.import_let(
-                &let_expr.pattern,
+                &let_expr.value_name,
                 &let_expr.opt_type_expr,
                 &let_expr.def_expr,
                 &let_expr.body_expr,
             ),
             SE::Lambda(lambda_expr) => self.import_lambda(
-                &lambda_expr.first_param_pat,
-                &lambda_expr.extra_param_pats,
+                &lambda_expr.first_param_name,
+                &lambda_expr.extra_param_names,
                 &lambda_expr.body_expr,
             ),
             SE::IfThenElse(if_expr) => self.import_if(&if_expr.branches, &if_expr.else_expr),
@@ -78,34 +77,17 @@ impl Context {
 
     fn import_let(
         &mut self,
-        s_pattern: &S::Pattern,
+        value_name: &ValueName,
         opt_type_expr: &Option<S::TypeExpr>,
         s_def_expr: &S::Expr,
         s_body_expr: &S::Expr,
     ) -> Expr {
-        let pattern = self.import_pattern(s_pattern);
         let opt_global_type_decl = opt_type_expr
             .as_ref()
             .map(|td| self.import_global_type_decl(td));
         let def_expr = self.import_expr(s_def_expr);
         let body_expr = self.import_expr(s_body_expr);
-        Expr::let_pat(pattern, opt_global_type_decl, def_expr, body_expr)
-    }
-
-    fn import_pattern(&mut self, pattern: &S::Pattern) -> Pattern {
-        match pattern {
-            S::Pattern::Blank(name) => Pattern::blank(name.clone()),
-            S::Pattern::Unit => Pattern::unit(),
-            S::Pattern::Parens(sub_pat) => self.import_pattern(sub_pat),
-            S::Pattern::Tuple(elements) => {
-                let pattern_elements: Vec<Pattern> = elements
-                    .iter()
-                    .map(|element| self.import_pattern(element))
-                    .collect::<Vec<Pattern>>();
-                Pattern::tuple(pattern_elements)
-            }
-            S::Pattern::Var(var_name) => Pattern::var(var_name.clone()),
-        }
+        Expr::let_value(value_name.clone(), opt_global_type_decl, def_expr, body_expr)
     }
 
     fn import_tuple(&mut self, elements: &[S::Expr]) -> Expr {
@@ -118,17 +100,16 @@ impl Context {
 
     fn import_lambda(
         &mut self,
-        first_param_pat: &S::Pattern,
-        extra_param_pats: &[S::Pattern],
+        first_param_name: &ValueName,
+        extra_param_names: &[ValueName],
         body_expr: &S::Expr,
     ) -> Expr {
-        let param_pat = self.import_pattern(first_param_pat);
-        let inner_expr = if extra_param_pats.is_empty() {
+        let inner_expr = if extra_param_names.is_empty() {
             self.import_expr(body_expr)
         } else {
-            self.import_lambda(&extra_param_pats[0], &extra_param_pats[1..], body_expr)
+            self.import_lambda(&extra_param_names[0], &extra_param_names[1..], body_expr)
         };
-        Expr::lambda(param_pat, inner_expr)
+        Expr::lambda(first_param_name.clone(), inner_expr)
     }
 
     fn import_if(&mut self, branches: &[S::IfBranch], else_expr: &S::Expr) -> Expr {

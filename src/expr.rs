@@ -2,7 +2,6 @@
 
 use crate::global_type_decl::GlobalTypeDecl;
 use crate::names::{TypeName, ValueName};
-use crate::pattern::Pattern;
 
 /* For types and type variables, we just use the types defined in syntax. */
 
@@ -12,7 +11,7 @@ pub enum Expr {
     Const(TypeName),
     Apply(Box<ApplyExpr>),
     Lambda(Box<LambdaExpr>),
-    LetPat(Box<LetExpr>),
+    LetValue(Box<LetExpr>),
     IfThenElse(Box<IfThenElseExpr>),
     Unit,
     Tuple(Box<[Expr]>),
@@ -26,13 +25,13 @@ pub struct ApplyExpr {
 
 #[derive(Debug, Clone)]
 pub struct LambdaExpr {
-    pub param_pat: Pattern,
+    pub param_name: ValueName,
     pub body_expr: Expr,
 }
 
 #[derive(Debug, Clone)]
 pub struct LetExpr {
-    pub pattern: Pattern,
+    pub value_name: ValueName,
     pub opt_type_decl: Option<GlobalTypeDecl>,
     pub def_expr: Expr,
     pub body_expr: Expr,
@@ -61,15 +60,15 @@ impl Expr {
         Self::Apply(ApplyExpr { fn_expr, arg_expr }.into())
     }
 
-    pub fn let_pat(
-        pattern: Pattern,
+    pub fn let_value(
+        value_name: ValueName,
         opt_type_decl: Option<GlobalTypeDecl>,
         def_expr: Expr,
         body_expr: Expr,
     ) -> Self {
-        Self::LetPat(
+        Self::LetValue(
             LetExpr {
-                pattern,
+                value_name,
                 opt_type_decl,
                 def_expr,
                 body_expr,
@@ -78,10 +77,10 @@ impl Expr {
         )
     }
 
-    pub fn lambda(param_pat: Pattern, body_expr: Expr) -> Self {
+    pub fn lambda(param_name: ValueName, body_expr: Expr) -> Self {
         Self::Lambda(
             LambdaExpr {
-                param_pat,
+                param_name,
                 body_expr,
             }
             .into(),

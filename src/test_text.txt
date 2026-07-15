@@ -7,25 +7,6 @@ type Bool
 def list_empty : List a
 
 def list_cons : a -> List a -> List a
-
-def list_case : ((a, List a) -> r) -> (() -> r) -> List a -> r
-
-def list_map =
-    lam fn list =>
-        list_case
-            (lam (x, xs) => list_cons (fn x) (list_map fn xs) end)
-            (lam () => list_empty end)
-            list
-    end
-
-def an_integer =
-    let ( f, ( g, h ), j ) = ( #String, ( #Bool, #Int ), #Baz );
-    h
-
-def not_an_integer =
-    let ( f, ( g, h ), j ) : ( Float, Float, Float ) = ( #String, ( #Bool, #Int ), #Baz );
-    h
-
 def select: Bool -> a -> a -> a =
     lam cond true_branch false_branch =>
         if cond then
@@ -119,33 +100,7 @@ def pair_up_good : List a -> List ( (a, a), (a, a) ) =
         list_map map_one paired
     end
 
-def test_pair =
-    let x = #Int;
-    ( x, list_cons x list_empty )
-
-def test_let_pair_fst =
-    let ( y, _ ) = test_pair;
-    y
-
-def test_let_pair_snd =
-    let ( _, y ) = test_pair;
-    y
-
 def add : Int -> Int -> Int
-
-def snd =
-    lam p =>
-        let ( q, r ) = p;
-        r
-    end
-
-def test_mutual_rec =
-    let ( f, g ) = ( lam x => add x (snd (g x x)) end, lam y z => ( f y, f z ) end );
-    g
-
-def test_rep_tuple_var_failure =
-    let ( f, g, f ) = ( #Int, #Int, #Int );
-    g
 
 def long_type_args_list : a -> LotsOfParams a b c d ( List a )
 
@@ -164,9 +119,9 @@ def progST =
     lam y =>
         fbindST (newVar y) (lam var =>
         fbindST (readVar var) (lam val =>
-        fbindST (writeVar var (add val val)) (lam () =>
+        fbindST (writeVar var (add val val)) (lam u =>
         fbindST (readVar var) (lam val2 =>
-        successST ( val2, val2) end) end) end) end)
+        successST val2 end) end) end) end)
     end
 
 def doubleSTVar =
@@ -178,7 +133,7 @@ def doubleSTVar =
 def genAndDoubleSTVar =
     lam y =>
         fbindST (newVar y) (lam var =>
-        fbindST (doubleSTVar var) (lam () =>
+        fbindST (doubleSTVar var) (lam u =>
         successST var end) end)
     end
 
@@ -188,29 +143,8 @@ def prog_instantiate =
 def prog_instantiate_fail =
     progST #String
 
-def check_unquantified_lambda =
-    lam x => 
-        let qlam = lam y => ( y, y ) end;
-        ( qlam, x, qlam x, qlam ( x, x ) )
-    end
-
 def delayed =
-    lam () => add #Int #Int end
-
-def uncurried_add =
-    lam ( x, y ) => add x y end
-
-def bad_pattern_param : a -> ( Int, String ) =
-    lam ( x, y ) => ( #Int, #String ) end
-
-def good_pattern_param : ( a, b ) -> ( Int, String ) =
-    lam ( x, y ) => ( #Int, #String ) end
-
-def inferred_good_pattern_param =
-    lam ( x, ( u, v ) ) => ( #Int, #String ) end
-
-def complex_good_pattern_param =
-    lam ( x, ( u, v ) ) => ( add x v, u ) end
+    lam u => add #Int #Int end
 
 def concat =
     lam f g =>

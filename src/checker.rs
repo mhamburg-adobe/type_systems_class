@@ -1,17 +1,3 @@
-// FIXME: We should treat the variables stack as a path to skolem exposure.
-// This could be based on pushing a nested context around variable usage. Either
-// way, we want to adjust the reachability depth for any active variables.
-
-// FIXME: Review inference variable skolem depth decisions -- particularly for the new
-// pattern logic. Essentially, we need to assign a level for anything that
-// escapes the current scope depth or could enable data to escape to this scope
-// depth — e.g., via variables. On the other hand, when we just use it to
-// instantiate and then mix it with a want type, we do not need a scope depth because
-// it will escape via the want type. In other words, want types need to be "rooted"
-// but have types do not. This is true even when we choose to resolve a have
-// instance because it still cannot escape unless the have instance came from a
-// variable binding.
-
 /* Type Checker */
 
 use crate::expr;
@@ -718,6 +704,13 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
     {
         let old_height = self.vars.len();
 
+        // Adding variable bindings to the stack can expose those variables
+        // to other uses which can create risks for skolem exposure.
+
+        for (_, var_type) in &var_types {
+            self.mark_variable_type_reachable_from_current_scope(var_type)?
+        }
+
         for (var_name, var_type) in var_types {
             self.vars.push((var_name, var_type));
         }
@@ -727,6 +720,24 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         self.vars.truncate(old_height);
 
         rx
+    }
+
+    fn mark_variable_type_reachable_from_current_scope(
+        &mut self,
+        var_type: &VariableType,
+    ) -> Result<(), Error> {
+        match var_type {
+            VariableType::Declaration(type_decl) => {
+                self.mark_type_decl_reachable_from_current_scope(type_decl)
+            }
+            VariableType::HaveInstance(have_type_instance) => {
+                self.mark_have_type_instance_reachable_from_current_scope(have_type_instance)
+            }
+            VariableType::PatternProjection(_, _, base_variable_type) => {
+                self.mark_variable_type_reachable_from_current_scope(base_variable_type)
+            }
+            VariableType::IllegalRecursion => Ok(()),
+        }
     }
 }
 
@@ -941,5 +952,25 @@ impl<'a, ENV: EnvLookup> Context<'a, ENV> {
         self.type_logic_context
             .get_mut()
             .generalize_type_instance(have_type_instance)
+    }
+
+    /* Mark a type declaration reachable from the current scope. */
+    fn mark_type_decl_reachable_from_current_scope(
+        &mut self,
+        type_decl: &TypeDecl,
+    ) -> Result<(), Error> {
+        self.type_logic_context
+            .get_mut()
+            .mark_type_decl_reachable_from_current_scope(type_decl)
+    }
+
+    /* Mark a have type instance reachable from the current scope. */
+    fn mark_have_type_instance_reachable_from_current_scope(
+        &mut self,
+        have_type_instance: &HaveTypeInstance,
+    ) -> Result<(), Error> {
+        self.type_logic_context
+            .get_mut()
+            .mark_have_type_instance_reachable_from_current_scope(have_type_instance)
     }
 }

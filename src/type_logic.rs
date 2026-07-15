@@ -1366,4 +1366,52 @@ impl Context {
             },
         )
     }
+
+    pub fn mark_type_decl_reachable_from_current_scope<E>(
+        &mut self,
+        type_decl: &TypeDecl,
+    ) -> Result<(), Error<E>> {
+        self.mark_meta_var_type_expr_reachable_from_current_scope(&type_decl.type_expr)
+    }
+
+    /* Mark a have type instance reachable from the current scope. */
+    pub fn mark_have_type_instance_reachable_from_current_scope<E>(
+        &mut self,
+        have_type_instance: &HaveTypeInstance,
+    ) -> Result<(), Error<E>> {
+        self.mark_meta_var_type_expr_reachable_from_current_scope(&have_type_instance.t.t)
+    }
+
+    fn mark_meta_var_type_expr_reachable_from_current_scope<E>(
+        &mut self,
+        type_expr: &MetaVarTypeExpr,
+    ) -> Result<(), Error<E>> {
+        self.check_mark_meta_var_type_expr_reachable_from_current_scope(type_expr)?;
+        self.reduce_reachable_from_depth_for_type_instance(self.current_scope_depth, type_expr);
+        Ok(())
+    }
+
+    fn check_mark_meta_var_type_expr_reachable_from_current_scope<E>(
+        &self,
+        type_expr: &MetaVarTypeExpr,
+    ) -> Result<(), Error<E>> {
+        let _ = type_expr.iter_extensions().try_for_each(|mv| match mv {
+            MetaVar::Inference(inference_id) => match self.get_opt_resolution(*inference_id) {
+                Some(resolution) => self
+                    .check_mark_meta_var_type_expr_reachable_from_current_scope::<E>(&resolution.t),
+                None => Ok(()),
+            },
+            MetaVar::Skolem(skolem_id) => {
+                if self.current_scope_depth < self.skolems[skolem_id.id].depth {
+                    Err(Error::SkolemEscape(
+                        skolem_id.id,
+                        self.skolems[skolem_id.id].type_var_name.clone(),
+                    ))
+                } else {
+                    Ok(())
+                }
+            }
+        });
+        Ok(())
+    }
 }
